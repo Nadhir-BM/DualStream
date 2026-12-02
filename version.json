@@ -1,0 +1,16 @@
+{
+  "tag_name": "v1.0.0",
+  "name": "DualStream v1.0.0",
+  "body": "### Nouveautés DualStream v1.0.0\n- **Lecture à distance PS4 & PS5 native macOS** en Swift / SwiftUI basée sur `libchiaki`.\n- **Décodage vidéo matériel VideoToolbox** (H.264, H.265 et H.265 HDR) + **Audio & Micro Opus** via `AVAudioEngine`.\n- **Support DualSense & manettes natif** (`GameController`, gâchettes adaptatives, `CoreHaptics`, pavé tactile, LED, gyroscope) + clavier/souris.\n- **Remote Play local & PSN Internet** (découverte LAN, Wake-on-LAN, Holepunching, RUDP).\n- **Mises à jour automatiques** via GitHub Releases.",
+  "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
+  "assets": [
+    {
+      "name": "DualStream-v1.0.0.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.0.dmg"
+    },
+    {
+      "name": "DualStream-v1.0.0.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.0.zip"
+    }
+  ]
+}
