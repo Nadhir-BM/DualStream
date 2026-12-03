@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.7",
-  "name": "DualStream v1.0.7 — Connexion du flux plus robuste",
-  "body": "### DualStream v1.0.7 — Connexion du flux plus robuste\n\n- **Moins de coupures « Flux audio/vidéo interrompu »** : une erreur réseau passagère (message ICMP, micro-coupure Wi-Fi) ne coupe plus la partie.\n- **Connexion plus patiente** : DualStream laisse jusqu'à ~12 secondes à la console pour ouvrir le flux vidéo (utile juste après un réveil).\n- **Message d'erreur précis** : en cas d'échec, l'app indique maintenant la vraie cause (console qui ne répond pas, socket fermé…), et le journal est enregistré dans le journal système de macOS pour le diagnostic.\n- Inclut les correctifs de la v1.0.6 et les nouveautés de la v1.0.5.",
+  "tag_name": "v1.0.8",
+  "name": "DualStream v1.0.8 — Remote Play réparé",
+  "body": "### DualStream v1.0.8 — Remote Play réparé\n\n- **L'image s'affiche enfin en continu** : le décodeur vidéo jetait des images de référence au démarrage. Toutes les images suivantes devenaient alors indécodables (écran figé ou noir). Le flux est maintenant décodé sans interruption, en 60 FPS.\n- **Récupération automatique après une perte réseau** : si une image est perdue, DualStream redemande immédiatement une image complète à la console (toutes les secondes jusqu'à la recevoir), comme chiaki-ng. Plus d'écran bloqué.\n- **Connexion plus rapide** (~0,5 s) : suppression de la sonde MTU qui faisait perdre plus de 2 secondes à chaque connexion.\n- **Relance après une session précédente** : si la console termine encore la session d'avant (« Une autre session Remote Play est déjà active »), DualStream réessaie automatiquement pendant 20 s.\n- **Stabilité** : correction d'accès mémoire invalides (sockets, verrous) qui pouvaient couper le flux UDP ou faire planter l'app.\n- Inclut les nouveautés des versions 1.0.5 à 1.0.7.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.7.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.7.dmg"
+      "name": "DualStream-v1.0.8.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.8.dmg"
     },
     {
-      "name": "DualStream-v1.0.7.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.7.zip"
+      "name": "DualStream-v1.0.8.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.8.zip"
     }
   ]
 }

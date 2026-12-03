@@ -34,6 +34,7 @@
 		F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */; };
 		9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7195FE8462C9AF755678C4A3 /* TakionTransport.swift */; };
 		D61572E6356F7475163F741A /* TelemetryLogger.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 98B018191D1FF681CBFA838F /* TelemetryLogger.swift */; };
+		B297294C54EDD1BD7AC30A90 /* UnfairLock.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = D0B0335314852DECC3F8DEFC /* UnfairLock.swift */; };
 		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
 		693BE50207B941477AD45573 /* DualStreamKitTests.swift in DualStreamKitTests */ = {isa = PBXBuildFile; fileRef = 63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */; };
 		84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in DualStream_res */ = {isa = PBXBuildFile; fileRef = AF7463A94F0C1411B2A00070 /* AppIcon.icns */; };
@@ -92,6 +93,7 @@
 		37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionProtobufCodec.swift"; path = "Sources/DualStreamKit/TakionProtobufCodec.swift"; sourceTree = "<group>"; };
 		7195FE8462C9AF755678C4A3 /* TakionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionTransport.swift"; path = "Sources/DualStreamKit/TakionTransport.swift"; sourceTree = "<group>"; };
 		98B018191D1FF681CBFA838F /* TelemetryLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryLogger.swift"; path = "Sources/DualStreamKit/TelemetryLogger.swift"; sourceTree = "<group>"; };
+		D0B0335314852DECC3F8DEFC /* UnfairLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnfairLock.swift"; path = "Sources/DualStreamKit/UnfairLock.swift"; sourceTree = "<group>"; };
 		6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoFrameAssembler.swift"; path = "Sources/DualStreamKit/VideoFrameAssembler.swift"; sourceTree = "<group>"; };
 		63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamKitTests.swift"; path = "Tests/DualStreamKitTests/DualStreamKitTests.swift"; sourceTree = "<group>"; };
 		BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libDualStreamKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -170,6 +172,7 @@
 				37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */,
 				7195FE8462C9AF755678C4A3 /* TakionTransport.swift */,
 				98B018191D1FF681CBFA838F /* TelemetryLogger.swift */,
+				D0B0335314852DECC3F8DEFC /* UnfairLock.swift */,
 				6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */,
 			);
 			name = DualStreamKit;
@@ -309,6 +312,7 @@
 				F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in Sources */,
 				9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in Sources */,
 				D61572E6356F7475163F741A /* TelemetryLogger.swift in Sources */,
+				B297294C54EDD1BD7AC30A90 /* UnfairLock.swift in Sources */,
 				4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

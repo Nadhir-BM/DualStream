@@ -65,7 +65,7 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
     private var wakePipeReadFD: Int32 = -1
     private var wakePipeWriteFD: Int32 = -1
     private var workerThread: Thread?
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
     private var running = false
     private var beaconsByID: [String: DSDiscoveredBeacon] = [:]
     private var manualEndpoints: [String] = []
@@ -79,20 +79,20 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
     }
 
     public func setManualEndpoints(_ endpoints: [String]) {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         manualEndpoints = endpoints
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         sendProbeBurst()
     }
 
     public func start() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if running {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         running = true
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         var pfds: [Int32] = [-1, -1]
         guard Darwin.pipe(&pfds) == 0 else { return }
@@ -150,10 +150,10 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
     }
 
     public func stop() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let wasRunning = running
         running = false
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         if wasRunning && wakePipeWriteFD >= 0 {
             var b: UInt8 = 1
@@ -237,9 +237,9 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         var rxBuf = [UInt8](repeating: 0, count: 2048)
 
         while true {
-            os_unfair_lock_lock(&lock)
+            lock.lock()
             let isRun = running
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             if !isRun { break }
 
             let nowNs = DispatchTime.now().uptimeNanoseconds
@@ -253,8 +253,8 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
                 pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0),
                 pollfd(fd: wakePipeReadFD, events: Int16(POLLIN), revents: 0)
             )
-            let rc = withUnsafeMutablePointer(to: &pfds.0) {
-                Darwin.poll($0, 2, 600)
+            let rc = withUnsafeMutableBytes(of: &pfds) { raw in
+                Darwin.poll(raw.baseAddress!.assumingMemoryBound(to: pollfd.self), 2, 600)
             }
             if rc <= 0 { continue }
             if (pfds.1.revents & Int16(POLLIN)) != 0 { break }
@@ -283,9 +283,9 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         let fd = socketFD
         guard fd >= 0 else { return }
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let extras = manualEndpoints
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         var targets = Self.localBroadcastAddresses()
         if !targets.contains("255.255.255.255") {
@@ -350,10 +350,10 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
             lastSeenAt: Date()
         )
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         beaconsByID[beacon.id] = beacon
         let snapshot = Array(beaconsByID.values).sorted { $0.hostName < $1.hostName }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         onBeaconsUpdated?(snapshot)
     }
@@ -361,13 +361,13 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
     private func pruneExpiredBeacons() {
         let now = Date()
         var changed = false
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         for (k, v) in beaconsByID where now.timeIntervalSince(v.lastSeenAt) > 12.0 {
             beaconsByID.removeValue(forKey: k)
             changed = true
         }
         let snapshot = changed ? Array(beaconsByID.values).sorted { $0.hostName < $1.hostName } : []
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         if changed {
             onBeaconsUpdated?(snapshot)

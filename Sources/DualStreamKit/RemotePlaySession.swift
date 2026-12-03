@@ -282,7 +282,7 @@ internal final class DSControlChannel: @unchecked Sendable {
     private var wakePipeWriteFD: Int32 = -1
     private var workerThread: Thread?
 
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
     private var stopping = false
     private var localCounter: UInt64 = 0
     private var remoteCounter: UInt64 = 0
@@ -481,10 +481,10 @@ internal final class DSControlChannel: @unchecked Sendable {
     }
 
     func stop() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let wasStopping = stopping
         stopping = true
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         if !wasStopping && wakePipeWriteFD >= 0 {
             var b: UInt8 = 1
@@ -530,10 +530,10 @@ internal final class DSControlChannel: @unchecked Sendable {
     func submitRemoteKeyboardText(_ text: String) {
         let utf8 = Data(text.utf8)
         let lenBE = UInt32(utf8.count).bigEndian
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         keyboardCounter &+= 1
         let cntBE = keyboardCounter.bigEndian
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         var packet = Data(count: 36 + utf8.count)
         packet.withUnsafeMutableBytes { raw in
@@ -552,18 +552,18 @@ internal final class DSControlChannel: @unchecked Sendable {
     }
 
     private func nextLocalCounter() -> UInt64 {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let c = localCounter
         localCounter &+= 1
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return c
     }
 
     private func nextRemoteCounter() -> UInt64 {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let c = remoteCounter
         remoteCounter &+= 1
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         return c
     }
 
@@ -606,16 +606,18 @@ internal final class DSControlChannel: @unchecked Sendable {
         drainFrames(from: &streamBuf)
 
         while true {
-            os_unfair_lock_lock(&lock)
+            lock.lock()
             let isStop = stopping
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             if isStop { break }
 
             var pfds = (
                 pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0),
                 pollfd(fd: wakePipeReadFD, events: Int16(POLLIN), revents: 0)
             )
-            let rc = withUnsafeMutablePointer(to: &pfds.0) { Darwin.poll($0, 2, 1000) }
+            let rc = withUnsafeMutableBytes(of: &pfds) { raw in
+                Darwin.poll(raw.baseAddress!.assumingMemoryBound(to: pollfd.self), 2, 1000)
+            }
             if rc < 0 {
                 if errno == EINTR { continue }
                 break
@@ -630,9 +632,9 @@ internal final class DSControlChannel: @unchecked Sendable {
             }
         }
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let intentional = stopping
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
         if !intentional {
             onChannelClosed?("Le canal de contrôle avec la console a été interrompu")
         }
@@ -742,7 +744,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private static let stateIntervalNs: UInt64 = 8_000_000 // 8 ms = 125 Hz continuous motion/sticks
 
     private let transport: DSTakionTransport
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
     private var running = false
     private var workerThread: Thread?
 
@@ -760,13 +762,13 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     }
 
     func start() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if running {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             return
         }
         running = true
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         let thread = Thread { [weak self] in
             self?.loop()
@@ -778,16 +780,16 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     }
 
     func stop() {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         running = false
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     func updateGamepadState(_ newState: DSGamepadState) {
         let nowNs = DispatchTime.now().uptimeNanoseconds
         var immediateFlush = false
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let prev = latestState
         latestState = newState
 
@@ -849,7 +851,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         if immediateFlush {
             pendingImmediateHistory = true
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         if immediateFlush {
             flushHistoryNow()
@@ -868,7 +870,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         var count: UInt8 = 0
         var seq: UInt16 = 0
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         pendingImmediateHistory = false
         if !historyRing.isEmpty {
             wireBytes.reserveCapacity(historyRing.count * 5)
@@ -883,7 +885,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             seq = historySeq
             historySeq &+= 1
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         guard count > 0 else { return }
         wireBytes.withUnsafeBufferPointer { ptr in
@@ -896,7 +898,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         var lastStateSentNs: UInt64 = 0
 
         while true {
-            os_unfair_lock_lock(&lock)
+            lock.lock()
             let isRun = running
             let curState = latestState
             var dueHistoryTail = false
@@ -915,7 +917,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             } else {
                 sSeq = 0
             }
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
 
             if !isRun { break }
 
@@ -945,7 +947,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     public let configuration: DSSessionConfiguration
     public let logger: DSTelemetryLogger
 
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
     private var isStopped = false
     private var stage: StreamStage = .awaitingConnection
     private var negotiatedPlatform: DSConsolePlatform
@@ -1026,7 +1028,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     public func stop(enterConsoleStandby: Bool = false) {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let alreadyStopped = isStopped
         isStopped = true
         stage = .terminated
@@ -1035,7 +1037,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let fb = feedbackSender
         let timer = heartbeatTimer
         heartbeatTimer = nil
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         guard !alreadyStopped else { return }
 
@@ -1141,12 +1143,10 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             self.sessionKeyString = sessionKey
             guard !checkStopped() else { return }
 
-            // Step 4: Run Fast Path-MTU & RTT Probe (UDP 9297, Takion v7)
-            let probeResult = DSPathMTUProber.probe(
-                hostAddress: configuration.hostAddress,
-                logger: logger
-            )
-            guard !checkStopped() else { return }
+            // Step 4: Path-MTU / RTT. Our 9297 probe does not implement the full "senkusha" exchange
+            // (version + BIG/BANG), so the console never completed it and it only cost ~2.2 s per
+            // connection. chiaki-ng falls back to exactly these LAN values when senkusha fails.
+            let probeResult: (mtuIn: UInt32, mtuOut: UInt32, rttUs: UInt64, dontFragment: Bool) = (1454, 1454, 1000, false)
 
             // Step 5: Connect High-Throughput Media Transport (UDP 9296, Takion v12 for PS5 / v9 for PS4)
             try startStreamConnection(
@@ -1169,12 +1169,35 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     private func checkStopped() -> Bool {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
+        lock.lock()
+        defer { lock.unlock() }
         return isStopped
     }
 
+    /// The console still holds the previous session for a few seconds after a disconnect
+    /// (or refuses TCP 9295 briefly): wait and retry instead of failing.
+    private struct ConsoleBusyError: Error { let message: String }
+
     private func requestSessionNonceWithAutoRetry() throws -> Data {
+        let deadline = Date().addingTimeInterval(20)
+        var announced = false
+        while true {
+            do {
+                return try requestSessionNonceOnce()
+            } catch let busy as ConsoleBusyError {
+                guard Date() < deadline, !checkStopped() else {
+                    throw DualStreamError.handshakeFailed(busy.message)
+                }
+                if !announced {
+                    announced = true
+                    logger.log(.info, category: "Session", "La console termine la session précédente, nouvelle tentative…")
+                }
+                Thread.sleep(forTimeInterval: 1.5)
+            }
+        }
+    }
+
+    private func requestSessionNonceOnce() throws -> Data {
         if negotiatedPlatform == .ps4Unknown {
             negotiatedPlatform = .ps4Modern
         } else if negotiatedPlatform == .ps5Unknown {
@@ -1203,12 +1226,21 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 + "RP-Registkey: \(regKeyHex)\r\n"
                 + "Rp-Version: \(rpVer)\r\n\r\n"
 
-            let respData = try DSConsolePairingClient.sendTCPRequestAndReadAll(
-                hostAddress: configuration.hostAddress,
-                port: 9295,
-                request: Data(reqText.utf8),
-                timeoutMs: 5000
-            )
+            let respData: Data
+            do {
+                respData = try DSConsolePairingClient.sendTCPRequestAndReadAll(
+                    hostAddress: configuration.hostAddress,
+                    port: 9295,
+                    request: Data(reqText.utf8),
+                    timeoutMs: 5000
+                )
+            } catch let err as DualStreamError {
+                // Port 9295 is briefly closed while the console tears down the previous session.
+                if err.localizedDescription.contains("refusée") {
+                    throw ConsoleBusyError(message: err.localizedDescription)
+                }
+                throw err
+            }
 
             let headSlice: Data
             if let sep = respData.range(of: Data("\r\n\r\n".utf8)) {
@@ -1242,7 +1274,12 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             }
 
             let reasonHex = parsed.value(caseInsensitive: "RP-Application-Reason") ?? ""
-            throw DualStreamError.handshakeFailed(Self.describeApplicationReason(reasonHex, httpCode: parsed.statusCode))
+            let reasonCode = UInt32(reasonHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
+            let message = Self.describeApplicationReason(reasonHex, httpCode: parsed.statusCode)
+            if reasonCode == 0x80108b10 || reasonCode == 0x80108b15 {
+                throw ConsoleBusyError(message: message)
+            }
+            throw DualStreamError.handshakeFailed(message)
         }
 
         throw DualStreamError.handshakeFailed("Impossible de négocier la version Remote Play avec la console")
@@ -1417,9 +1454,9 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 ecdhSignature: sig
             )
 
-            os_unfair_lock_lock(&lock)
+            lock.lock()
             stage = .awaitingBang
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
 
             try transport.sendProtobufMessage(bigData, channel: 1, pathMTU: pathMTU)
         } catch {
@@ -1469,9 +1506,9 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             return
         }
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         let currentStage = stage
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         switch currentStage {
         case .awaitingBang:
@@ -1504,11 +1541,11 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                     sharedSecret: secret
                 )
 
-                os_unfair_lock_lock(&lock)
+                lock.lock()
                 stage = .awaitingStreamInfo
                 let pendingStreamInfo = earlyStreamInfoPayload
                 earlyStreamInfoPayload = nil
-                os_unfair_lock_unlock(&lock)
+                lock.unlock()
 
                 // Install hardware AES-CTR + GMAC stream ciphers IMMEDIATELY on the RX thread
                 transport.installStreamCiphers(local: localStreamCipher, remote: remoteStreamCipher)
@@ -1556,9 +1593,9 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             fb.start()
             startHeartbeatAndCongestionLoop()
 
-            os_unfair_lock_lock(&lock)
+            lock.lock()
             stage = .activeStreaming
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
 
             onEvent?(.streamConnected)
 
@@ -1578,7 +1615,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
 
     // MARK: - Live network telemetry (bitrate / real packet loss, for the HUD)
 
-    private var networkStatsLock = os_unfair_lock_s()
+    private let networkStatsLock = DSUnfairLock()
     private var smoothedBitrateMbps: Double = 0
     private var smoothedLossRatio: Double = 0
 
@@ -1586,16 +1623,16 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let mbps = Double(bytes) * 8.0 / intervalSeconds / 1_000_000.0
         let total = Double(received) + Double(lost)
         let loss = total > 0 ? Double(lost) / total : 0
-        os_unfair_lock_lock(&networkStatsLock)
+        networkStatsLock.lock()
         smoothedBitrateMbps = smoothedBitrateMbps == 0 ? mbps : smoothedBitrateMbps * 0.8 + mbps * 0.2
         smoothedLossRatio = smoothedLossRatio * 0.8 + loss * 0.2
-        os_unfair_lock_unlock(&networkStatsLock)
+        networkStatsLock.unlock()
     }
 
     /// Measured incoming media bitrate (Mbps) and real (uncapped) packet loss ratio, smoothed.
     public func networkSnapshot() -> (bitrateMbps: Double, packetLossRatio: Double) {
-        os_unfair_lock_lock(&networkStatsLock)
-        defer { os_unfair_lock_unlock(&networkStatsLock) }
+        networkStatsLock.lock()
+        defer { networkStatsLock.unlock() }
         return (smoothedBitrateMbps, smoothedLossRatio)
     }
 

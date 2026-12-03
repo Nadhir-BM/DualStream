@@ -86,7 +86,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
     /// redundancy heal the gap, while keeping audio dropouts to ~30 ms instead of ~70 ms.
     private static let gapSkipThreshold = 3
 
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
     private var header = DSAudioStreamHeader()
     private var converter: AudioConverterRef?
     private let callbackCtx = DecoderCallbackContext()
@@ -107,12 +107,12 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
     public init() {}
 
     deinit {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if let conv = converter {
             AudioConverterDispose(conv)
             converter = nil
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     public func configure(with streamHeader: DSAudioStreamHeader) {
@@ -120,7 +120,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         let rate = streamHeader.sampleRate > 0 ? streamHeader.sampleRate : 48_000
         let frameSamples = streamHeader.samplesPerFrame > 0 ? streamHeader.samplesPerFrame : 480
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if let old = converter {
             AudioConverterDispose(old)
             converter = nil
@@ -166,7 +166,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         if pcmScratch.count < neededPCM {
             pcmScratch = [Int16](repeating: 0, count: neededPCM)
         }
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
 
         onFormatConfigured?(ch, rate)
     }
@@ -202,10 +202,10 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
                     let fecIdx = i - srcUnits
                     seq = unit.frameIndex &- UInt16(fecUnits) &+ UInt16(fecIdx)
                 }
-                os_unfair_lock_lock(&lock)
+                lock.lock()
                 let isNew = DSSeq16.greaterThan(seq, latestHapticsSeq)
                 if isNew { latestHapticsSeq = seq }
-                os_unfair_lock_unlock(&lock)
+                lock.unlock()
                 if isNew {
                     let slice = UnsafeBufferPointer(start: unit.payloadPtr + i * unitBytes, count: unitBytes)
                     onHapticsFrame?(slice)
@@ -214,7 +214,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             return
         }
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if unit.frameIndex > 0x8000 {
             startupWrapGuard = false
         }
@@ -234,7 +234,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         }
 
         drainDecodableFramesLocked()
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 
     private func insertAudioFrameLocked(seq: UInt16, ptr: UnsafePointer<UInt8>, length: Int) {
@@ -416,7 +416,7 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
     public static let samplesPerPacket = 480 // 10 ms at 48 kHz mono
     public static let targetOpusUnitBytes = 40
 
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
     private var converter: AudioConverterRef?
     private let callbackCtx = EncoderCallbackContext()
 
@@ -486,8 +486,8 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
     ) {
         guard !samples.isEmpty else { return }
 
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
+        lock.lock()
+        defer { lock.unlock() }
 
         guard let conv = converter else { return }
         sampleRing.append(contentsOf: samples)
