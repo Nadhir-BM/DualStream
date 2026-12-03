@@ -2,6 +2,8 @@ import Foundation
 import SwiftUI
 import AppKit
 import Combine
+import os
+import Network
 import DualStreamKit
 import DualStreamCrypto
 
@@ -35,6 +37,13 @@ public final class AppState: ObservableObject {
     @Published public var framesLostTotal: UInt64 = 0
     @Published public var isWaitingForIDR: Bool = false
     @Published public var isAWDLRunning: Bool = false
+    /// Measured incoming media bitrate (Mbps) and real packet loss (%), refreshed twice a second.
+    @Published public var streamBitrateMbps: Double = 0
+    @Published public var packetLossPercent: Double = 0
+    /// True when the Mac reaches the network over a cable (used by automatic quality).
+    @Published public var isWiredNetwork: Bool = false
+    /// Card id of the console currently being woken up by "Jouer" (nil when idle).
+    @Published public var wakingConsoleID: String? = nil
 
     @Published public var logs: [DSLogRecord] = []
     @Published public var isAudioMuted: Bool = false
@@ -48,9 +57,15 @@ public final class AppState: ObservableObject {
 
     private var beaconScanner: DSConsoleBeaconScanner?
     private var activeSession: DSRemotePlaySession?
-    private var activeAudioChannels: Int = 2
+    /// Read on the network thread for every audio packet, written on main: must be thread-safe.
+    private let activeAudioChannels = OSAllocatedUnfairLock(initialState: 2)
+    /// Log lines are buffered and flushed to SwiftUI at most 4×/s instead of re-rendering per line.
+    private let pendingLogs = OSAllocatedUnfairLock(initialState: [DSLogRecord]())
+    private var logFlushScheduled = OSAllocatedUnfairLock(initialState: false)
     private var activeConsoleMAC: Data?
     private var telemetryTimer: Timer?
+    private let pathMonitor = NWPathMonitor()
+    private var wakeAndPlayTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
 
     private var lastControllerState = DSGamepadState()
@@ -64,12 +79,19 @@ public final class AppState: ObservableObject {
         self.isAWDLRunning = ds_is_awdl_interface_running()
 
         telemetryLogger.severityMask = settings.effectiveLogMask
+        let pendingLogs = self.pendingLogs
+        let logFlushScheduled = self.logFlushScheduled
         telemetryLogger.setSink { [weak self] record in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.logs.append(record)
-                if self.logs.count > 500 {
-                    self.logs.removeFirst(self.logs.count - 500)
+            pendingLogs.withLock { $0.append(record) }
+            let needsSchedule = logFlushScheduled.withLock { scheduled -> Bool in
+                if scheduled { return false }
+                scheduled = true
+                return true
+            }
+            guard needsSchedule else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.flushPendingLogs()
                 }
             }
         }
@@ -89,16 +111,14 @@ public final class AppState: ObservableObject {
             }
         }
 
+        // Input callbacks already arrive on the main thread: forward them immediately instead of
+        // queueing a Task (which waited behind any pending SwiftUI work and added input lag).
         controllerManager.onStateChanged = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.pushCombinedGamepadState()
-            }
+            Self.runOnMainNow { self?.pushCombinedGamepadState() }
         }
 
         keyboardMapper.onStateChanged = { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.pushCombinedGamepadState()
-            }
+            Self.runOnMainNow { self?.pushCombinedGamepadState() }
         }
 
         powerManager.onSystemWillSleep = { [weak self] in
@@ -127,11 +147,44 @@ public final class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let wired = path.usesInterfaceType(.wiredEthernet)
+            Task { @MainActor [weak self] in
+                guard let self, self.isWiredNetwork != wired else { return }
+                self.isWiredNetwork = wired
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "com.nadhir.dualstream.netpath", qos: .utility))
+
         rebuildConsoleCards()
         startDiscovery()
         if settings.preferences.psnCredentials != nil {
             refreshPSNCloudConsoles()
         }
+    }
+
+    nonisolated private static func runOnMainNow(_ body: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { body() }
+        } else {
+            Task { @MainActor in body() }
+        }
+    }
+
+    private func flushPendingLogs() {
+        logFlushScheduled.withLock { $0 = false }
+        let batch = pendingLogs.withLock { pending -> [DSLogRecord] in
+            let b = pending
+            pending.removeAll(keepingCapacity: true)
+            return b
+        }
+        guard !batch.isEmpty else { return }
+        var merged = logs
+        merged.append(contentsOf: batch.suffix(500))
+        if merged.count > 500 {
+            merged.removeFirst(merged.count - 500)
+        }
+        logs = merged
     }
 
     // MARK: - PSN Cloud Console Sync
@@ -351,7 +404,74 @@ public final class AppState: ObservableObject {
             ))
         }
 
-        consoleCards = cards
+        // Last played console first, then consoles ready to play.
+        let lastMAC = settings.preferences.lastConsoleMAC
+        cards = cards.enumerated().sorted { lhs, rhs in
+            let lLast = lastMAC != nil && lhs.element.pairedConsole?.serverMAC == lastMAC
+            let rLast = lastMAC != nil && rhs.element.pairedConsole?.serverMAC == lastMAC
+            if lLast != rLast { return lLast }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+        if consoleCards != cards {
+            consoleCards = cards
+        }
+    }
+
+    public func isLastPlayedConsole(_ card: ConsoleCardModel) -> Bool {
+        guard let mac = settings.preferences.lastConsoleMAC else { return false }
+        return card.pairedConsole?.serverMAC == mac
+    }
+
+    // MARK: - One-click Play (wake if needed, then connect)
+
+    /// Single entry point for the "Jouer" button: wakes the console if it is asleep, waits until it
+    /// reports ready on the network, then connects. The caller opens the stream window right away.
+    public func play(_ card: ConsoleCardModel) {
+        wakeAndPlayTask?.cancel()
+        wakeAndPlayTask = nil
+
+        guard card.state == .standby else {
+            connect(to: card)
+            return
+        }
+
+        disconnect(enterStandby: false)
+        wakeConsole(card)
+        wakingConsoleID = card.id
+        activeConsoleName = card.name
+        isConnecting = true
+        statusMessage = "Réveil de \(card.name)…"
+
+        let cardID = card.id
+        wakeAndPlayTask = Task { @MainActor [weak self] in
+            let deadline = Date().addingTimeInterval(45)
+            var resent = false
+            while !Task.isCancelled, Date() < deadline {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard self.wakingConsoleID == cardID else { return } // cancelled by the user
+                if let fresh = self.consoleCards.first(where: { $0.id == cardID }), fresh.state == .ready {
+                    self.wakingConsoleID = nil
+                    self.statusMessage = "\(fresh.name) est prête, connexion…"
+                    // Give the console a moment to open its Remote Play service after waking.
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard !Task.isCancelled, self.isConnecting else { return }
+                    self.connect(to: fresh)
+                    return
+                }
+                if !resent, deadline.timeIntervalSinceNow < 30 {
+                    resent = true
+                    if let fresh = self.consoleCards.first(where: { $0.id == cardID }) {
+                        self.wakeConsole(fresh)
+                    }
+                }
+            }
+            guard let self, !Task.isCancelled, self.wakingConsoleID == cardID else { return }
+            self.wakingConsoleID = nil
+            self.isConnecting = false
+            self.lastError = "\(card.name) ne s'est pas réveillée. Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé."
+            self.statusMessage = "Réveil impossible"
+        }
     }
 
     // MARK: - Pairing & Manual Endpoints
@@ -414,7 +534,14 @@ public final class AppState: ObservableObject {
 
         disconnect(enterStandby: false)
 
-        let profile = settings.videoProfile(isPS5: card.isPS5)
+        let profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork)
+        if settings.preferences.lastConsoleMAC != paired.serverMAC {
+            settings.preferences.lastConsoleMAC = paired.serverMAC
+        }
+        telemetryLogger.info(
+            "Qualité \(settings.preferences.useAutomaticQuality ? "automatique" : "manuelle") (\(isWiredNetwork ? "Ethernet" : "Wi-Fi")) : \(profile.resolution.displayName) \(profile.frameRate.displayName) \(profile.bitrateKbps / 1000) Mbps \(profile.codec.displayName)",
+            subsystem: "Session"
+        )
         var muteFlags: DSMediaMuteFlags = []
         if settings.preferences.isAudioMuted {
             muteFlags.insert(.audioMuted)
@@ -431,7 +558,7 @@ public final class AppState: ObservableObject {
             enableKeyboard: settings.preferences.enableRemoteKeyboard,
             enableDualSenseFeatures: settings.preferences.enableDualSenseFeatures,
             requestIDROnFECFailure: settings.preferences.requestIDROnFECFailure,
-            maxReportedPacketLoss: 0.015,
+            maxReportedPacketLoss: 0.015, // FEC absorbs small loss: don't let the console cut bitrate for it
             loginPasscode: paired.consolePasscode
         )
 
@@ -447,8 +574,10 @@ public final class AppState: ObservableObject {
         fecRecoveredFrames = 0
         framesLostTotal = 0
         isWaitingForIDR = false
+        streamBitrateMbps = 0
+        packetLossPercent = 0
         isAWDLRunning = ds_is_awdl_interface_running()
-        statusMessage = "Connexion sécurisée à \(card.name) (\(card.hostAddress))…"
+        statusMessage = "Connexion à \(card.name)…"
 
         videoRenderer.updateCodec(profile.codec)
         videoRenderer.reset()
@@ -481,9 +610,9 @@ public final class AppState: ObservableObject {
         session.onAudioConfigured = { [weak self] channels, sampleRate in
             guard let self else { return }
             let ch = max(1, Int(channels))
+            self.activeAudioChannels.withLock { $0 = ch }
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.activeAudioChannels = ch
                 self.audioEngine.configure(
                     channels: channels,
                     sampleRate: sampleRate,
@@ -496,7 +625,8 @@ public final class AppState: ObservableObject {
 
         session.onAudioPCM = { [weak self] pcmPtr, frameCount in
             guard let self else { return }
-            self.audioEngine.enqueuePCM(samples: pcmPtr, sampleCount: frameCount * self.activeAudioChannels)
+            let channels = self.activeAudioChannels.withLock { $0 }
+            self.audioEngine.enqueuePCM(samples: pcmPtr, sampleCount: frameCount * channels)
         }
 
         session.onEvent = { [weak self] event in
@@ -515,6 +645,9 @@ public final class AppState: ObservableObject {
     }
 
     public func disconnect(enterStandby: Bool = false) {
+        wakeAndPlayTask?.cancel()
+        wakeAndPlayTask = nil
+        wakingConsoleID = nil
         telemetryTimer?.invalidate()
         telemetryTimer = nil
 
@@ -546,9 +679,15 @@ public final class AppState: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, let session = self.activeSession else { return }
                 let snap = session.telemetrySnapshot()
-                self.fecRecoveredFrames = snap.fecRecovered
-                self.framesLostTotal = snap.framesLost
-                self.isWaitingForIDR = snap.waitingForIDR
+                let net = session.networkSnapshot()
+                // Only publish real changes: every @Published write re-renders the windows.
+                if self.fecRecoveredFrames != snap.fecRecovered { self.fecRecoveredFrames = snap.fecRecovered }
+                if self.framesLostTotal != snap.framesLost { self.framesLostTotal = snap.framesLost }
+                if self.isWaitingForIDR != snap.waitingForIDR { self.isWaitingForIDR = snap.waitingForIDR }
+                let mbps = (net.bitrateMbps * 10).rounded() / 10
+                if abs(self.streamBitrateMbps - mbps) >= 0.1 { self.streamBitrateMbps = mbps }
+                let loss = (net.packetLossRatio * 1000).rounded() / 10
+                if abs(self.packetLossPercent - loss) >= 0.1 { self.packetLossPercent = loss }
             }
         }
     }
@@ -687,6 +826,7 @@ public final class AppState: ObservableObject {
     }
 
     public func clearLogs() {
+        pendingLogs.withLock { $0.removeAll() }
         logs.removeAll()
     }
 

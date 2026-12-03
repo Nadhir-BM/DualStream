@@ -34,6 +34,8 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         var frameIndex: UInt16 = 0
         var firstSeenNs: UInt64 = 0
 
+        @inline(__always) var isReady: Bool { sourceReceived + fecReceived >= sourceExpected }
+
         var sourceExpected: Int = 0
         var fecExpected: Int = 0
         var sourceReceived: Int = 0
@@ -86,8 +88,12 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
 
     private static let ringCapacity = 4
     private static let maxUnitsPerFrame = 512
-    private static let stragglerGraceNs: UInt64 = 2_500_000   // 2.5 ms grace before retiring incomplete older frame
-    private static let fastIDRRetryNs: UInt64 = 200_000_000   // 200 ms fast IDR retry (5x faster than legacy 1000 ms)
+    /// Grace granted to an incomplete older frame once a NEWER frame is already complete.
+    /// Absorbs Wi-Fi packet reordering instead of declaring a loss (which costs a corrupt report + artifacts).
+    private static let stragglerGraceNs: UInt64 = 4_000_000
+    /// Minimum spacing between two IDR requests. IDRs are large and re-sending them too often
+    /// causes bitrate spikes that create *more* packet loss.
+    private static let idrRequestSpacingNs: UInt64 = 500_000_000
 
     public let codec: DSVideoCodec
     public let requestIDROnFECFailure: Bool
@@ -101,6 +107,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
     private var lastCompletedFrameIndex: UInt16 = 0
     private var lastRetiredFrameIndex: Int = -1
     private var pendingLostFramesCount: Int = 0
+    /// Time at which a newer complete frame started waiting behind an incomplete older one (0 = none).
+    private var stragglerWaitStartNs: UInt64 = 0
+    private var presentFlagsScratch = [UInt8](repeating: 0, count: 512)
 
     private var stateLock = os_unfair_lock_s()
     private var waitingForIDR: Bool = false
@@ -147,11 +156,10 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         onRequestIDR?()
     }
 
-    /// Periodic 2 ms tick hook from `DSTakionTransport` to flush aged-out incomplete slots & retry IDR if needed.
+    /// Periodic tick hook from `DSTakionTransport` to flush aged-out incomplete slots.
     public func pollTimeouts() {
         let nowNs = DispatchTime.now().uptimeNanoseconds
-        expireStaleIncompleteSlots(nowNs: nowNs, forceOlderThanNewestReady: false)
-        retryIDRIfOverdue(nowNs: nowNs)
+        expireStaleIncompleteSlots(nowNs: nowNs)
     }
 
     /// Ingests a decrypted `DSTakionMediaUnit` with zero heap allocations and immediate Cauchy Reed-Solomon FEC.
@@ -221,10 +229,10 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         // ZERO-WAIT EARLY FEC FLUSH:
         // As soon as total received shards (source + parity) >= sourceExpected, we have 100% mathematical certainty
         // to assemble the frame right now without waiting for missing UDP packets!
-        if slot.sourceReceived + slot.fecReceived >= slot.sourceExpected {
+        if slot.isReady {
             flushReadyFramesInOrder(nowNs: nowNs)
         } else {
-            expireStaleIncompleteSlots(nowNs: nowNs, forceOlderThanNewestReady: false)
+            expireStaleIncompleteSlots(nowNs: nowNs)
         }
     }
 
@@ -250,7 +258,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         guard derivedUnitSize > 0 else { return nil }
 
         // Prefer an inactive or already-flushed slot
-        if let freeSlot = slots.first(where: { !$0.active }) {
+        var freeSlotFound: FrameSlot?
+        for s in slots where !s.active { freeSlotFound = s; break }
+        if let freeSlot = freeSlotFound {
             freeSlot.prepare(
                 frameIndex: unit.frameIndex,
                 nowNs: nowNs,
@@ -295,25 +305,54 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         return oldestSlot
     }
 
+    /// Earliest (in sequence order) active, not-yet-flushed slot, plus whether any newer slot is already complete.
+    /// Allocation-free: runs on every packet and every transport tick.
+    @inline(__always)
+    private func earliestPendingSlot() -> (slot: FrameSlot?, newerReady: Bool) {
+        var earliest: FrameSlot?
+        for s in slots where s.active && !s.flushed {
+            if let e = earliest {
+                if DSSeq16.lessThan(s.frameIndex, e.frameIndex) { earliest = s }
+            } else {
+                earliest = s
+            }
+        }
+        guard let e = earliest else { return (nil, false) }
+        var newerReady = false
+        for s in slots where s.active && !s.flushed && s !== e && s.isReady
+            && DSSeq16.greaterThan(s.frameIndex, e.frameIndex) {
+            newerReady = true
+            break
+        }
+        return (e, newerReady)
+    }
+
     private func flushReadyFramesInOrder(nowNs: UInt64) {
         while true {
-            let activeUnflushed = slots.filter { $0.active && !$0.flushed }
-            guard let earliest = activeUnflushed.min(by: { DSSeq16.lessThan($0.frameIndex, $1.frameIndex) }) else {
+            let (earliestOpt, newerReady) = earliestPendingSlot()
+            guard let earliest = earliestOpt else {
+                stragglerWaitStartNs = 0
                 break
             }
 
-            let earliestReady = (earliest.sourceReceived + earliest.fecReceived) >= earliest.sourceExpected
-            if earliestReady {
+            if earliest.isReady {
+                stragglerWaitStartNs = 0
                 completeAndDeliverSlot(earliest, nowNs: nowNs)
                 continue
             }
 
-            // Earliest slot is NOT ready yet, check if a newer slot IS ready and grace period expired
-            let anyNewerReady = activeUnflushed.contains {
-                DSSeq16.greaterThan($0.frameIndex, earliest.frameIndex)
-                    && ($0.sourceReceived + $0.fecReceived) >= $0.sourceExpected
+            guard newerReady else {
+                stragglerWaitStartNs = 0
+                break
             }
-            if anyNewerReady && (nowNs - earliest.firstSeenNs >= Self.stragglerGraceNs) {
+
+            // A newer frame is complete but an older one is still missing packets: give the
+            // straggler a short grace (Wi-Fi reordering) measured from the moment we started blocking.
+            if stragglerWaitStartNs == 0 {
+                stragglerWaitStartNs = nowNs
+            }
+            if nowNs &- stragglerWaitStartNs >= Self.stragglerGraceNs {
+                stragglerWaitStartNs = 0
                 retireIncompleteSlot(earliest, nowNs: nowNs)
                 continue
             }
@@ -321,12 +360,10 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         }
     }
 
-    private func expireStaleIncompleteSlots(nowNs: UInt64, forceOlderThanNewestReady: Bool) {
-        let activeUnflushed = slots.filter { $0.active && !$0.flushed }
-        guard !activeUnflushed.isEmpty else { return }
-
-        let hasReadyNewer = activeUnflushed.contains { ($0.sourceReceived + $0.fecReceived) >= $0.sourceExpected }
-        if hasReadyNewer || forceOlderThanNewestReady {
+    private func expireStaleIncompleteSlots(nowNs: UInt64) {
+        var hasReady = false
+        for s in slots where s.active && !s.flushed && s.isReady { hasReady = true; break }
+        if hasReady {
             flushReadyFramesInOrder(nowNs: nowNs)
         }
     }
@@ -352,13 +389,12 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         // Reconstruct missing source shards via ARM64 NEON Cauchy Reed-Solomon if needed
         if slot.sourceReceived < slot.sourceExpected {
             let totalShards = slot.sourceExpected + slot.fecExpected
-            var presentFlags = [UInt8](repeating: 0, count: totalShards)
             for i in 0..<totalShards {
-                presentFlags[i] = slot.unitDataSizes[i] > 0 ? 1 : 0
+                presentFlagsScratch[i] = slot.unitDataSizes[i] > 0 ? 1 : 0
             }
 
             let rc: Int32 = slot.slab.withUnsafeMutableBufferPointer { slabBuf in
-                presentFlags.withUnsafeBufferPointer { presBuf in
+                presentFlagsScratch.withUnsafeBufferPointer { presBuf in
                     guard let slabBase = slabBuf.baseAddress,
                           let presBase = presBuf.baseAddress else { return -1 }
                     return ds_reed_solomon_reconstruct(
@@ -413,6 +449,7 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         }
         guard totalPayloadBytes > 0 else {
             lastRetiredFrameIndex = Int(slot.frameIndex)
+            markFrameAccountedFor(slot.frameIndex)
             return
         }
 
@@ -439,17 +476,14 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             inspectIsKeyframe(ptr: buf.baseAddress!, count: writeCursor)
         }
 
-        os_unfair_lock_lock(&stateLock)
-        let currentlyWaitingIDR = waitingForIDR
-        if currentlyWaitingIDR && isKeyframe {
+        // NOTE: frames are never withheld while waiting for an IDR. Freezing the picture until a
+        // keyframe round-trip completes was the main source of visible stutter. The console reacts to
+        // our corrupt-frame report with an intra refresh; meanwhile we keep decoding (brief artifacts
+        // instead of a frozen image), exactly like chiaki-ng.
+        if isKeyframe {
+            os_unfair_lock_lock(&stateLock)
             waitingForIDR = false
-        }
-        os_unfair_lock_unlock(&stateLock)
-
-        if currentlyWaitingIDR && !isKeyframe {
-            retryIDRIfOverdue(nowNs: nowNs)
-            lastRetiredFrameIndex = Int(slot.frameIndex)
-            return
+            os_unfair_lock_unlock(&stateLock)
         }
 
         let meta = DSAssembledVideoFrame(
@@ -465,12 +499,24 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         }
 
         lastRetiredFrameIndex = Int(slot.frameIndex)
+        markFrameAccountedFor(slot.frameIndex)
         if decodedOK {
-            hasCompletedAnyFrame = true
-            lastCompletedFrameIndex = slot.frameIndex
             pendingLostFramesCount = 0
-        } else if requestIDROnFECFailure {
-            requestImmediateIDR(nowNs: nowNs)
+        } else {
+            // Decoder rejected the frame: report it once and ask for a refresh.
+            onCorruptFrameRange?(slot.frameIndex, slot.frameIndex)
+            if requestIDROnFECFailure {
+                requestImmediateIDR(nowNs: nowNs)
+            }
+        }
+    }
+
+    /// Advances the "last accounted" frame so the same gap is never reported or counted twice.
+    @inline(__always)
+    private func markFrameAccountedFor(_ frameIndex: UInt16) {
+        if !hasCompletedAnyFrame || DSSeq16.greaterThan(frameIndex, lastCompletedFrameIndex) {
+            hasCompletedAnyFrame = true
+            lastCompletedFrameIndex = frameIndex
         }
     }
 
@@ -486,48 +532,34 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
 
     private func retireFailedFECSlot(_ slot: FrameSlot, nowNs: UInt64) {
         let startCorrupt = hasCompletedAnyFrame ? (lastCompletedFrameIndex &+ 1) : slot.frameIndex
+        var lostCount = 1
+        if DSSeq16.lessOrEqual(startCorrupt, slot.frameIndex) {
+            lostCount = Int(slot.frameIndex &- startCorrupt) + 1
+        }
+        // One report for the whole gap; the console answers with an intra refresh.
         onCorruptFrameRange?(startCorrupt, slot.frameIndex)
 
-        pendingLostFramesCount += 1
+        pendingLostFramesCount += lostCount
         os_unfair_lock_lock(&stateLock)
-        totalFramesLost &+= 1
+        totalFramesLost &+= UInt64(lostCount)
+        waitingForIDR = true // telemetry only: "recovering", frames keep flowing
         os_unfair_lock_unlock(&stateLock)
 
         lastRetiredFrameIndex = Int(slot.frameIndex)
-
-        if requestIDROnFECFailure {
-            requestImmediateIDR(nowNs: nowNs)
-        }
+        markFrameAccountedFor(slot.frameIndex)
     }
 
     private func requestImmediateIDR(nowNs: UInt64) {
         var shouldSend = false
         os_unfair_lock_lock(&stateLock)
-        if !waitingForIDR {
+        if lastIDRRequestNs == 0 || nowNs &- lastIDRRequestNs >= Self.idrRequestSpacingNs {
             waitingForIDR = true
-            lastIDRRequestNs = nowNs
-            shouldSend = true
-        } else if nowNs - lastIDRRequestNs >= Self.fastIDRRetryNs {
             lastIDRRequestNs = nowNs
             shouldSend = true
         }
         os_unfair_lock_unlock(&stateLock)
 
         if shouldSend {
-            onRequestIDR?()
-        }
-    }
-
-    private func retryIDRIfOverdue(nowNs: UInt64) {
-        var shouldRetry = false
-        os_unfair_lock_lock(&stateLock)
-        if waitingForIDR && (nowNs - lastIDRRequestNs >= Self.fastIDRRetryNs) {
-            lastIDRRequestNs = nowNs
-            shouldRetry = true
-        }
-        os_unfair_lock_unlock(&stateLock)
-
-        if shouldRetry {
             onRequestIDR?()
         }
     }

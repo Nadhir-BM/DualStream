@@ -28,23 +28,23 @@ public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, S
 
     public var title: String {
         switch self {
-        case .appleSiliconUltraLowLatency: return "Apple Silicon • Zéro Perte (Recommandé)"
-        case .maximumQuality: return "Qualité Maximale Ethernet (30 Mbps)"
-        case .hdrCinema: return "Cinéma HDR10 BT.2020 (Écran XDR)"
-        case .unstableWiFi: return "Wi-Fi Chargé (H.264 Ultra-Stable)"
+        case .appleSiliconUltraLowLatency: return "Équilibré"
+        case .maximumQuality: return "Qualité maximale (câble Ethernet)"
+        case .hdrCinema: return "HDR (écran compatible HDR)"
+        case .unstableWiFi: return "Wi-Fi faible / instable"
         }
     }
 
     public var summary: String {
         switch self {
         case .appleSiliconUltraLowLatency:
-            return "HEVC 1080p 60 FPS à 22 Mbps, FEC immédiat NEON et tampon noyau 6 Mo."
+            return "1080p 60 FPS, 22 Mbps. Bon compromis qualité / stabilité."
         case .maximumQuality:
-            return "HEVC 1080p 60 FPS à 30 Mbps pour une netteté maximale sur Ethernet ou Wi-Fi 6E."
+            return "1080p 60 FPS, 30 Mbps. Image la plus nette, idéal en Ethernet ou Wi-Fi 6."
         case .hdrCinema:
-            return "HEVC 10 bits HDR10 BT.2020 PQ à 28 Mbps pour MacBook Pro Liquid Retina XDR."
+            return "1080p 60 FPS HDR, 28 Mbps. Pour les écrans HDR (MacBook Pro XDR…)."
         case .unstableWiFi:
-            return "H.264 1080p 60 FPS à 14 Mbps avec récupération instantanée sur réseau encombré."
+            return "1080p 60 FPS, 12 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé."
         }
     }
 }
@@ -106,6 +106,13 @@ public final class SettingsStore: ObservableObject {
         public var requestIDROnFECFailure: Bool = true
         public var verboseLogging: Bool = false
 
+        /// Automatic quality (default): picks resolution / bitrate from the network type at each connection.
+        public var useAutomaticQuality: Bool = true
+        /// MAC of the console the user played on last, shown first with a "Reprendre" button.
+        public var lastConsoleMAC: Data? = nil
+        /// Keep the stats bar visible instead of auto-hiding the HUD.
+        public var keepHUDVisible: Bool = false
+
         public var psnCredentials: DSPSNCredentials? = nil
         public var manualPSNAccountIDBase64: String = ""
 
@@ -136,6 +143,9 @@ public final class SettingsStore: ObservableObject {
             self.autoDowngradeBitrate = (try? c.decodeIfPresent(Bool.self, forKey: .autoDowngradeBitrate)) ?? false
             self.requestIDROnFECFailure = (try? c.decodeIfPresent(Bool.self, forKey: .requestIDROnFECFailure)) ?? true
             self.verboseLogging = (try? c.decodeIfPresent(Bool.self, forKey: .verboseLogging)) ?? false
+            self.useAutomaticQuality = (try? c.decodeIfPresent(Bool.self, forKey: .useAutomaticQuality)) ?? true
+            self.lastConsoleMAC = try? c.decodeIfPresent(Data.self, forKey: .lastConsoleMAC)
+            self.keepHUDVisible = (try? c.decodeIfPresent(Bool.self, forKey: .keepHUDVisible)) ?? false
             self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
             self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
@@ -282,6 +292,32 @@ public final class SettingsStore: ObservableObject {
         isPS5 ? preferences.localPS5Profile : preferences.localPS4Profile
     }
 
+    /// Profile to use for a connection: automatic (network-based) or the user's manual settings.
+    public func effectiveVideoProfile(isPS5: Bool, wiredNetwork: Bool) -> DSVideoEncodingProfile {
+        guard preferences.useAutomaticQuality else { return videoProfile(isPS5: isPS5) }
+        return Self.automaticProfile(isPS5: isPS5, wiredNetwork: wiredNetwork)
+    }
+
+    /// Automatic quality:
+    /// - Ethernet: high bitrate, HEVC on PS5 (best image).
+    /// - Wi-Fi: a bitrate that leaves headroom for FEC so packets are not lost when the radio gets busy.
+    nonisolated public static func automaticProfile(isPS5: Bool, wiredNetwork: Bool) -> DSVideoEncodingProfile {
+        if isPS5 {
+            return DSVideoEncodingProfile(
+                resolution: .p1080,
+                frameRate: .fps60,
+                bitrateKbps: wiredNetwork ? 30_000 : 18_000,
+                codec: .hevc
+            )
+        }
+        return DSVideoEncodingProfile(
+            resolution: .p1080,
+            frameRate: .fps60,
+            bitrateKbps: wiredNetwork ? 18_000 : 12_000,
+            codec: .avc
+        )
+    }
+
     public func upsertPairedConsole(_ console: DSPairedConsole) {
         if let idx = preferences.pairedConsoles.firstIndex(where: { $0.serverMAC == console.serverMAC }) {
             preferences.pairedConsoles[idx] = console
@@ -321,6 +357,7 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func applyPerformancePreset(_ preset: MacPerformancePreset) {
+        preferences.useAutomaticQuality = false
         switch preset {
         case .appleSiliconUltraLowLatency:
             preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 22_000, codec: .hevc)
@@ -344,13 +381,30 @@ public final class SettingsStore: ObservableObject {
             preferences.autoDowngradeBitrate = false
             preferences.preventMacSleepDuringStream = true
         case .unstableWiFi:
-            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 14_000, codec: .avc)
+            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 12_000, codec: .hevc)
             preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p720, frameRate: .fps60, bitrateKbps: 10_000, codec: .avc)
             preferences.audioBufferFrames = 1440
             preferences.requestIDROnFECFailure = true
             preferences.autoDowngradeBitrate = true
             preferences.preventMacSleepDuringStream = true
         }
+    }
+
+    /// Preset whose values match the current manual settings (for highlighting), if any.
+    public var matchingPreset: MacPerformancePreset? {
+        guard !preferences.useAutomaticQuality else { return nil }
+        let p5 = preferences.localPS5Profile
+        for preset in MacPerformancePreset.allCases {
+            let expected: (UInt32, DSVideoCodec)
+            switch preset {
+            case .appleSiliconUltraLowLatency: expected = (22_000, .hevc)
+            case .maximumQuality: expected = (30_000, .hevc)
+            case .hdrCinema: expected = (28_000, .hevcHDR10)
+            case .unstableWiFi: expected = (12_000, .hevc)
+            }
+            if p5.bitrateKbps == expected.0 && p5.codec == expected.1 { return preset }
+        }
+        return nil
     }
 
     public var effectiveLogMask: UInt32 {

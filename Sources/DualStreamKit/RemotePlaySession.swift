@@ -1572,6 +1572,29 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         }
     }
 
+    // MARK: - Live network telemetry (bitrate / real packet loss, for the HUD)
+
+    private var networkStatsLock = os_unfair_lock_s()
+    private var smoothedBitrateMbps: Double = 0
+    private var smoothedLossRatio: Double = 0
+
+    private func recordNetworkSample(received: UInt16, lost: UInt16, bytes: UInt64, intervalSeconds: Double) {
+        let mbps = Double(bytes) * 8.0 / intervalSeconds / 1_000_000.0
+        let total = Double(received) + Double(lost)
+        let loss = total > 0 ? Double(lost) / total : 0
+        os_unfair_lock_lock(&networkStatsLock)
+        smoothedBitrateMbps = smoothedBitrateMbps == 0 ? mbps : smoothedBitrateMbps * 0.8 + mbps * 0.2
+        smoothedLossRatio = smoothedLossRatio * 0.8 + loss * 0.2
+        os_unfair_lock_unlock(&networkStatsLock)
+    }
+
+    /// Measured incoming media bitrate (Mbps) and real (uncapped) packet loss ratio, smoothed.
+    public func networkSnapshot() -> (bitrateMbps: Double, packetLossRatio: Double) {
+        os_unfair_lock_lock(&networkStatsLock)
+        defer { os_unfair_lock_unlock(&networkStatsLock) }
+        return (smoothedBitrateMbps, smoothedLossRatio)
+    }
+
     private func startHeartbeatAndCongestionLoop() {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
         var tickCount = 0
@@ -1580,8 +1603,14 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             guard let self, !self.checkStopped(), let transport = self.takionTransport else { return }
             tickCount += 1
 
-            let stats = transport.drainCongestionCounters()
-            try? transport.sendCongestionReport(received: stats.received, lost: stats.lost)
+            let stats = transport.drainCongestionCountersWithBytes()
+            self.recordNetworkSample(received: stats.received, lost: stats.lost, bytes: stats.bytes, intervalSeconds: 0.2)
+            let reportedLost = DSTakionTransport.cappedLossForReport(
+                received: stats.received,
+                lost: stats.lost,
+                maxRatio: self.configuration.maxReportedPacketLoss
+            )
+            try? transport.sendCongestionReport(received: stats.received, lost: reportedLost)
 
             if tickCount % 5 == 0 { // Every 1.0 second
                 let hb = TakionWireProtobuf.encodeHeartbeat()

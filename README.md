@@ -23,5 +23,5 @@ Client PlayStation 4 & PlayStation 5 Remote Play **100 % natif macOS** écrit en
 swift test
 
 # Build Release + génération du DMG et du ZIP
-./Scripts/build_dmg.sh 1.0.2
+./Scripts/build_dmg.sh 1.0.3
 ```
