@@ -287,6 +287,11 @@ internal final class DSControlChannel: @unchecked Sendable {
     private var localCounter: UInt64 = 0
     private var remoteCounter: UInt64 = 0
     private var keyboardCounter: UInt32 = 0
+    private var sessionIDDelivered = false
+    /// Last login state sent by the console (0 = OK). Non-zero with no session ID means the
+    /// console refused to start the game session (screen waiting on the PS5 side).
+    private(set) var lastLoginStatus: UInt8?
+    private(set) var usedFallbackSessionID = false
 
     var onSessionIDReceived: ((String) -> Void)?
     var onLoginPINRequested: ((Bool) -> Void)?
@@ -462,6 +467,15 @@ internal final class DSControlChannel: @unchecked Sendable {
             throw DualStreamError.handshakeFailed("Échec d'ouverture du canal de contrôle (HTTP != 200)")
         }
 
+        logger?.log(.debug, category: "Control", "Canal de contrôle ouvert (HTTP 200), \(initialBuffer.count - bodyStart) octets déjà reçus")
+        // The console encrypts RP-Server-Type with remote counter 0 (chiaki-ng ctrl.c): it must be
+        // consumed even if unused, otherwise every following control message is decrypted with
+        // the wrong keystream (garbage login status / session ID).
+        if let serverTypeB64 = parsedResp.value(caseInsensitive: "RP-Server-Type"),
+           let serverTypeEnc = Data(base64Encoded: serverTypeB64), serverTypeEnc.count == 16 {
+            let serverType = try? cipher.decrypt(counter: nextRemoteCounter(), data: serverTypeEnc)
+            logger?.log(.debug, category: "Control", "Type de console : \(serverType?.first.map { String($0) } ?? "?") (0 = PS4, 1 = PS4 Pro, 2 = PS5)")
+        }
         if parsedResp.value(caseInsensitive: "RP-Prohibit") == "1" {
             stop()
             throw DualStreamError.handshakeFailed("Lecture à distance temporairement interdite par l'écran actif de la console")
@@ -670,6 +684,7 @@ internal final class DSControlChannel: @unchecked Sendable {
     }
 
     private func handleControlFrame(rawType: UInt16, payload: Data) {
+        logger?.log(.debug, category: "Control", String(format: "Trame contrôle 0x%04X (%d octets)", rawType, payload.count))
         guard let msgType = MessageType(rawValue: rawType) else { return }
 
         switch msgType {
@@ -682,8 +697,7 @@ internal final class DSControlChannel: @unchecked Sendable {
             } else {
                 sessionKey = Self.generateFallbackSessionID()
             }
-            enableConsoleFeatures()
-            onSessionIDReceived?(sessionKey)
+            deliverSessionID(sessionKey)
 
         case .heartbeatRequest:
             try? sendFramedMessage(type: .heartbeatReply, payload: nil)
@@ -692,6 +706,8 @@ internal final class DSControlChannel: @unchecked Sendable {
             onLoginPINRequested?(false)
 
         case .loginStatus:
+            logger?.log(.debug, category: "Control", "Statut de connexion console : \(payload.first.map { String($0) } ?? "vide")")
+            lock.lock(); lastLoginStatus = payload.first; lock.unlock()
             if let first = payload.first, first == 0x01 {
                 onLoginPINRequested?(true)
             }
@@ -705,6 +721,25 @@ internal final class DSControlChannel: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    /// Delivers the session ID exactly once (real or fallback) and enables console features.
+    private func deliverSessionID(_ sessionKey: String) {
+        lock.lock()
+        let alreadyDelivered = sessionIDDelivered
+        sessionIDDelivered = true
+        lock.unlock()
+        guard !alreadyDelivered else { return }
+        enableConsoleFeatures()
+        onSessionIDReceived?(sessionKey)
+    }
+
+    /// Recent PS5 firmware may never send a session ID: like chiaki-ng, continue with a
+    /// locally generated one (seconds + 48 random bytes base64) so the stream can start.
+    func applyFallbackSessionID() {
+        logger?.log(.info, category: "Control", "Aucun identifiant de session reçu : utilisation d'un identifiant de secours")
+        lock.lock(); usedFallbackSessionID = true; lock.unlock()
+        deliverSessionID(Self.generateFallbackSessionID())
     }
 
     private func enableConsoleFeatures() {
@@ -959,6 +994,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private var ecdhAgreement: DSECDHKeyAgreement?
 
     private var controlChannel: DSControlChannel?
+    private var onLoginPasscodeSubmitted: (() -> Void)?
     private var takionTransport: DSTakionTransport?
     private var feedbackSender: DSFeedbackLoopSender?
     private let videoAssembler: DSVideoFrameAssembler
@@ -1069,6 +1105,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
 
     public func submitLoginPasscode(_ passcode: String) {
         controlChannel?.submitLoginPasscode(passcode)
+        onLoginPasscodeSubmitted?()
     }
 
     public func sendHomeButtonCommand() {
@@ -1335,10 +1372,36 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 finishOnce(.success(sessionKey))
             }
 
+            // chiaki-ng waits 5 s for the session ID, then falls back to a local one.
+            // A PIN prompt suspends that wait until the PIN has been submitted.
+            let fallbackLock = NSLock()
+            var fallbackGeneration = 0
+            func scheduleFallback(after seconds: Double) {
+                fallbackLock.lock()
+                fallbackGeneration += 1
+                let generation = fallbackGeneration
+                fallbackLock.unlock()
+                DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
+                    fallbackLock.lock()
+                    let current = generation == fallbackGeneration
+                    fallbackLock.unlock()
+                    guard current, let self, !self.checkStopped() else { return }
+                    ctrl.applyFallbackSessionID()
+                }
+            }
+            func suspendFallback() {
+                fallbackLock.lock()
+                fallbackGeneration += 1
+                fallbackLock.unlock()
+            }
+            self.onLoginPasscodeSubmitted = { scheduleFallback(after: 5) }
+
             ctrl.onLoginPINRequested = { [weak self] incorrect in
                 guard let self else { return }
+                suspendFallback()
                 if !incorrect, let savedPin = self.configuration.loginPasscode, !savedPin.isEmpty {
                     ctrl.submitLoginPasscode(savedPin)
+                    scheduleFallback(after: 5)
                 } else {
                     self.onEvent?(.loginPasscodeRequested(previousIncorrect: incorrect))
                 }
@@ -1365,6 +1428,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 finishOnce(.failure(error))
                 return
             }
+            scheduleFallback(after: 5)
 
             DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(15)) {
                 finishOnce(.failure(DualStreamError.timeout("Délai dépassé en attente de l'identifiant de session PS5/PS4")))
@@ -1415,7 +1479,13 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 self.handleStreamTakionConnected(pathMTU: pathMTU, rttUs: rttUs)
             case .disconnected:
                 guard !self.checkStopped() else { return }
-                let reason = transport?.lastDisconnectReason ?? "Flux UDP Takion interrompu"
+                var reason = transport?.lastDisconnectReason ?? "Flux UDP Takion interrompu"
+                if let ctrl = self.controlChannel, ctrl.usedFallbackSessionID,
+                   let status = ctrl.lastLoginStatus, status != 0 {
+                    reason = "la PS5 n'a pas ouvert la session de jeu (état \(status)). Regardez l'écran de la console "
+                        + "(choix de l'utilisateur, message ou mise à jour en attente) puis réessayez ; "
+                        + "si rien ne s'affiche, redémarrez la PS5"
+                }
                 self.logger.log(.error, category: "Session", "Flux interrompu : \(reason)")
                 self.stop()
                 self.onEvent?(.terminated(reason: .streamTransportDisconnected, detail: reason))

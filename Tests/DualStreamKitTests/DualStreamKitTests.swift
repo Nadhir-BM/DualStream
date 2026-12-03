@@ -1,4 +1,5 @@
 import XCTest
+import AudioToolbox
 import DualStreamCrypto
 @testable import DualStreamKit
 
@@ -301,5 +302,85 @@ final class DualStreamKitTests: XCTestCase {
         // Loss under the cap is reported unchanged.
         XCTAssertEqual(DSTakionTransport.cappedLossForReport(received: 1000, lost: 5, maxRatio: 0.015), 5)
         XCTAssertEqual(DSTakionTransport.cappedLossForReport(received: 1000, lost: 0, maxRatio: 0.015), 0)
+    }
+
+    /// Regression: the Opus decoder input callback used to signal end-of-stream after the first
+    /// packet, so only ~360 samples of game audio were ever played.
+    func testOpusReceiverDecodesEveryPacket() throws {
+        let rate = 48_000.0
+        var pcmDesc = AudioStreamBasicDescription(
+            mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+            mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
+        var opusDesc = AudioStreamBasicDescription(
+            mSampleRate: rate, mFormatID: kAudioFormatOpus, mFormatFlags: 0,
+            mBytesPerPacket: 0, mFramesPerPacket: 480, mBytesPerFrame: 0,
+            mChannelsPerFrame: 2, mBitsPerChannel: 0, mReserved: 0)
+        var encoder: AudioConverterRef?
+        XCTAssertEqual(AudioConverterNew(&pcmDesc, &opusDesc, &encoder), noErr)
+        let enc = try XCTUnwrap(encoder)
+        defer { AudioConverterDispose(enc) }
+
+        final class Source { var samples: [Int16] = []; var position = 0 }
+        let source = Source()
+        source.samples = (0..<(48_000 * 2)).map { i in
+            Int16(12_000 * sin(2 * Double.pi * 440 * Double(i / 2) / rate))
+        }
+        let inputProc: AudioConverterComplexInputDataProc = { _, count, data, _, user in
+            let src = Unmanaged<Source>.fromOpaque(user!).takeUnretainedValue()
+            let remaining = (src.samples.count - src.position) / 2
+            guard remaining > 0 else { count.pointee = 0; return 1 }
+            let take = min(Int(count.pointee), remaining)
+            src.samples.withUnsafeMutableBufferPointer {
+                data.pointee.mBuffers.mData = UnsafeMutableRawPointer($0.baseAddress! + src.position)
+            }
+            data.pointee.mBuffers.mDataByteSize = UInt32(take * 4)
+            data.pointee.mBuffers.mNumberChannels = 2
+            count.pointee = UInt32(take)
+            src.position += take * 2
+            return noErr
+        }
+        var packets: [[UInt8]] = []
+        for _ in 0..<60 {
+            var out = [UInt8](repeating: 0, count: 1500)
+            var desc = AudioStreamPacketDescription()
+            var packetCount: UInt32 = 1
+            _ = out.withUnsafeMutableBytes { raw -> OSStatus in
+                var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                    mNumberChannels: 2, mDataByteSize: 1500, mData: raw.baseAddress))
+                return AudioConverterFillComplexBuffer(
+                    enc, inputProc, Unmanaged.passUnretained(source).toOpaque(), &packetCount, &list, &desc)
+            }
+            guard packetCount == 1 else { break }
+            let start = Int(desc.mStartOffset)
+            packets.append(Array(out[start..<(start + Int(desc.mDataByteSize))]))
+        }
+        XCTAssertEqual(packets.count, 60)
+
+        let receiver = DSOpusAudioReceiver()
+        receiver.configure(with: DSAudioStreamHeader(channels: 2, bitsPerSample: 16, sampleRate: 48_000, samplesPerFrame: 480))
+        var decodedFrames = 0
+        var loudPackets = 0
+        receiver.onPCMDecoded = { pcm, frames in
+            decodedFrames += frames
+            var peak: Int16 = 0
+            for i in 0..<(frames * 2) { peak = max(peak, abs(pcm[i])) }
+            if peak > 6_000 { loudPackets += 1 }
+        }
+        for (index, packet) in packets.enumerated() where packet.count <= 255 {
+            packet.withUnsafeBufferPointer { buf in
+                let unit = DSTakionMediaUnit(
+                    packetIndex: UInt16(index), frameIndex: UInt16(index + 1), unitIndex: 0,
+                    unitsInFrameTotal: 1, unitsInFrameFEC: UInt16(packet.count) << 8 | 1,
+                    codec: 5, isVideo: false, isHaptics: false, hasNALUInfo: false,
+                    wordAt0x18: 0, adaptiveStreamIndex: 0, byteAt0x2C: 0, keyPosition: 0,
+                    payloadPtr: buf.baseAddress!, payloadCount: packet.count)
+                receiver.ingestMediaUnit(unit)
+            }
+        }
+        // Everything except the jitter prefill / Opus priming must come out as audible PCM.
+        XCTAssertGreaterThan(decodedFrames, 50 * 480, "decoded \(decodedFrames) frames")
+        XCTAssertGreaterThan(loudPackets, 50)
     }
 }
