@@ -1,0 +1,224 @@
+import XCTest
+import DualStreamCrypto
+@testable import DualStreamKit
+
+final class DualStreamKitTests: XCTestCase {
+
+    func testSecp256k1KeyAgreementRoundTrip() throws {
+        let alice = try DSECDHKeyAgreement()
+        let bob = try DSECDHKeyAgreement()
+        let handshakeKey = Data((0..<16).map { UInt8($0 * 7) })
+
+        let aliceSig = alice.localPublicKeySignature(handshakeKey: handshakeKey)
+        let bobSig = bob.localPublicKeySignature(handshakeKey: handshakeKey)
+
+        let secretAlice = try alice.deriveSharedSecret(
+            remotePublicKey: bob.localPublicKey,
+            handshakeKey: handshakeKey,
+            remoteSignature: bobSig
+        )
+        let secretBob = try bob.deriveSharedSecret(
+            remotePublicKey: alice.localPublicKey,
+            handshakeKey: handshakeKey,
+            remoteSignature: aliceSig
+        )
+
+        XCTAssertEqual(secretAlice.count, 32)
+        XCTAssertEqual(secretAlice, secretBob)
+
+        // Tampered signature must be rejected
+        var badSig = bobSig
+        badSig[0] ^= 0xFF
+        XCTAssertThrowsError(
+            try alice.deriveSharedSecret(
+                remotePublicKey: bob.localPublicKey,
+                handshakeKey: handshakeKey,
+                remoteSignature: badSig
+            )
+        )
+    }
+
+    func testCauchyReedSolomonNEONMultiErasureRecovery() {
+        let k = 8
+        let m = 4
+        let unitSize = 1317
+        let stride = (unitSize + 15) & ~15
+        var slab = [UInt8](repeating: 0, count: (k + m) * stride)
+
+        // Populate deterministic pseudo-random source shards
+        for s in 0..<k {
+            for b in 0..<unitSize {
+                slab[s * stride + b] = UInt8((s * 37 + b * 13 + 7) & 0xFF)
+            }
+        }
+        let originalSources = Array(slab.prefix(k * stride))
+
+        let encRC = slab.withUnsafeMutableBufferPointer { buf in
+            ds_reed_solomon_encode(buf.baseAddress!, unitSize, stride, UInt32(k), UInt32(m))
+        }
+        XCTAssertEqual(encRC, 0)
+
+        // Erase 4 shards (3 source + 1 parity = maximum m erasures)
+        var present = [UInt8](repeating: 1, count: k + m)
+        let erasures = [0, 3, 6, 9]
+        for e in erasures {
+            present[e] = 0
+            let off = e * stride
+            for b in 0..<stride { slab[off + b] = 0 }
+        }
+
+        let decRC = slab.withUnsafeMutableBufferPointer { buf in
+            present.withUnsafeBufferPointer { presPtr in
+                ds_reed_solomon_reconstruct(buf.baseAddress!, unitSize, stride, UInt32(k), UInt32(m), presPtr.baseAddress!)
+            }
+        }
+        XCTAssertEqual(decRC, 0)
+
+        // Verify bit-for-bit restoration of every single source byte
+        for s in 0..<k {
+            for b in 0..<unitSize {
+                XCTAssertEqual(slab[s * stride + b], originalSources[s * stride + b], "Mismatch at shard \(s) byte \(b)")
+            }
+        }
+    }
+
+    func testAnnexBStartCodeScanner() {
+        let stream: [UInt8] = [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1E,
+            0x00, 0x00, 0x01, 0x68, 0xCE, 0x3C,
+            0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21
+        ]
+        var spans = [DSNALUnitSpan](repeating: DSNALUnitSpan(), count: 8)
+        let count = stream.withUnsafeBufferPointer { sPtr in
+            spans.withUnsafeMutableBufferPointer { spPtr in
+                ds_scan_annexb_units(sPtr.baseAddress!, stream.count, spPtr.baseAddress!, spPtr.count)
+            }
+        }
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(spans[0].offset, 4)
+        XCTAssertEqual(spans[0].length, 4)
+        XCTAssertEqual(spans[1].offset, 11)
+        XCTAssertEqual(spans[1].length, 3)
+        XCTAssertEqual(spans[2].offset, 18)
+        XCTAssertEqual(spans[2].length, 4)
+    }
+
+    func testHandshakeAndStreamCipherRoundTrip() throws {
+        let nonce = Data((0..<16).map { UInt8($0 + 1) })
+        let morning = Data((0..<16).map { UInt8(0xA0 ^ $0) })
+        let hs = try DSHandshakeCipher(authPlatform: .ps5, nonce: nonce, morningKey: morning)
+
+        let plain = Data("DualStream Native Engine Zero-Loss Verification Payload 1234567890".utf8)
+        let enc = try hs.encrypt(counter: 7, data: plain)
+        XCTAssertNotEqual(enc, plain)
+        let dec = try hs.decrypt(counter: 7, data: enc)
+        XCTAssertEqual(dec, plain)
+
+        let secret = Data((0..<32).map { UInt8($0 * 5 + 3) })
+        let scEnc = try DSStreamCipher(streamIndex: 2, handshakeKey: nonce, sharedSecret: secret)
+        let scDec = try DSStreamCipher(streamIndex: 2, handshakeKey: nonce, sharedSecret: secret)
+
+        var packet = plain
+        try scEnc.transform(&packet, keyPosition: 48_000 + 5)
+        XCTAssertNotEqual(packet, plain)
+        try scDec.transform(&packet, keyPosition: 48_000 + 5)
+        XCTAssertEqual(packet, plain)
+
+        var tagA = [UInt8](repeating: 0, count: 4)
+        var tagB = [UInt8](repeating: 0, count: 4)
+        try plain.withUnsafeBytes { raw in
+            try scEnc.computeGMAC(keyPosition: 90_000, buffer: raw.baseAddress!, count: plain.count, tagOut: &tagA)
+            try scDec.computeGMAC(keyPosition: 90_000, buffer: raw.baseAddress!, count: plain.count, tagOut: &tagB)
+        }
+        XCTAssertEqual(tagA, tagB)
+    }
+
+    func testTakionProtobufRoundTrip() throws {
+        let pubKey = Data(repeating: 0x04, count: 65)
+        let sig = Data(repeating: 0x5A, count: 32)
+        let encodedBig = TakionWireProtobuf.encodeBig(
+            clientVersion: 12,
+            sessionKey: "test-session-key",
+            launchSpec: "dGVzdC1sYXVuY2gtc3BlYw==",
+            encryptedKey: Data([0, 0, 0, 0]),
+            ecdhPubKey: pubKey,
+            ecdhSignature: sig
+        )
+        XCTAssertGreaterThan(encodedBig.count, 100)
+
+        let encodedDisconnect = TakionWireProtobuf.encodeDisconnect(reason: "Session Closed")
+        let decoded = try XCTUnwrap(TakionWireProtobuf.decode(encodedDisconnect))
+        XCTAssertEqual(decoded.type, .disconnect)
+        XCTAssertEqual(decoded.disconnectReason, "Session Closed")
+    }
+
+    func testZeroWaitVideoFrameAssemblerFEC() {
+        let assembler = DSVideoFrameAssembler(codec: .hevc, requestIDROnFECFailure: true)
+        var deliveredPayload: Data?
+        var deliveredMeta: DSAssembledVideoFrame?
+
+        assembler.onVideoFrame = { slice, meta in
+            deliveredPayload = Data(slice)
+            deliveredMeta = meta
+            return true
+        }
+
+        // Build a 3-source + 1-FEC HEVC IDR frame (4 shards total, shard 1 lost on UDP!)
+        let k = 3
+        let m = 1
+        let unitSize = 64
+        let stride = 64
+        var slab = [UInt8](repeating: 0, count: (k + m) * stride)
+
+        // Shard 0: padding=0, Annex-B HEVC IDR (type 19 -> header byte = 19 << 1 = 0x26)
+        slab[0] = 0; slab[1] = 0
+        slab[2] = 0x00; slab[3] = 0x00; slab[4] = 0x00; slab[5] = 0x01; slab[6] = 0x26; slab[7] = 0x01
+        for b in 8..<64 { slab[b] = UInt8(b) }
+
+        // Shard 1 (will be dropped): padding=0
+        slab[stride + 0] = 0; slab[stride + 1] = 0
+        for b in 2..<64 { slab[stride + b] = UInt8((b + 100) & 0xFF) }
+
+        // Shard 2: padding=10 (so real data_size = 54 bytes, payload = 52 bytes)
+        slab[2 * stride + 0] = 0; slab[2 * stride + 1] = 10
+        for b in 2..<54 { slab[2 * stride + b] = UInt8((b + 200) & 0xFF) }
+
+        let encRC = slab.withUnsafeMutableBufferPointer {
+            ds_reed_solomon_encode($0.baseAddress!, unitSize, stride, UInt32(k), UInt32(m))
+        }
+        XCTAssertEqual(encRC, 0)
+
+        // Deliver shard 0, shard 2 (out of order / missing shard 1), and parity shard 3 -> MUST reconstruct immediately!
+        let arrivals: [(Int, Int)] = [(2, 54), (0, 64), (3, 64)]
+        for (uIdx, dataLen) in arrivals {
+            slab.withUnsafeBufferPointer { buf in
+                let unit = DSTakionMediaUnit(
+                    packetIndex: UInt16(uIdx),
+                    frameIndex: 1,
+                    unitIndex: UInt16(uIdx),
+                    unitsInFrameTotal: UInt16(k + m),
+                    unitsInFrameFEC: UInt16(m),
+                    codec: 0,
+                    isVideo: true,
+                    isHaptics: false,
+                    hasNALUInfo: true,
+                    wordAt0x18: 0,
+                    adaptiveStreamIndex: 0,
+                    byteAt0x2C: 0,
+                    keyPosition: 0,
+                    payloadPtr: buf.baseAddress! + uIdx * stride,
+                    payloadCount: dataLen
+                )
+                assembler.ingestMediaUnit(unit)
+            }
+        }
+
+        XCTAssertNotNil(deliveredPayload)
+        XCTAssertEqual(deliveredMeta?.recoveredViaFEC, true)
+        XCTAssertEqual(deliveredMeta?.isKeyframe, true)
+        // Expected assembled payload: 62 + 62 + 52 = 176 bytes
+        XCTAssertEqual(deliveredPayload?.count, 176)
+        // Check recovered byte from dropped shard 1 (offset 62 in assembled frame)
+        XCTAssertEqual(deliveredPayload?[62], UInt8(102))
+    }
+}

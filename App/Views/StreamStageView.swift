@@ -1,0 +1,297 @@
+import SwiftUI
+import AppKit
+import DualStreamKit
+
+public struct StreamStageView: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showHUD: Bool = true
+    @State private var hideHUDWorkItem: DispatchWorkItem?
+    @State private var passcodeDraft: String = ""
+    @State private var keyboardDraft: String = ""
+
+    public init() {}
+
+    public var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VideoRendererView(
+                renderer: appState.videoRenderer,
+                displayMode: appState.settings.preferences.displayMode,
+                onMouseDown: { event, size in
+                    appState.handleMouseDown(event, viewSize: size)
+                    revealHUDTemporarily()
+                },
+                onMouseUp: { event, size in
+                    appState.handleMouseUp(event, viewSize: size)
+                },
+                onMouseDragged: { event, size in
+                    appState.handleMouseDragged(event, viewSize: size)
+                }
+            )
+            .ignoresSafeArea()
+
+            if appState.isConnecting {
+                connectingOverlay
+            } else if appState.showVideoContentProtected {
+                protectedContentOverlay
+            }
+
+            if showHUD || !appState.isStreaming {
+                VStack {
+                    floatingHUD
+                        .padding(.top, 14)
+                        .padding(.horizontal, 18)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if appState.isRemoteKeyboardOpen {
+                VStack {
+                    Spacer()
+                    remoteKeyboardBar
+                        .padding(18)
+                }
+            }
+
+            if appState.showPasscodePrompt {
+                passcodeOverlay
+            }
+        }
+        .onContinuousHover { phase in
+            if case .active = phase {
+                revealHUDTemporarily()
+            }
+        }
+        .onAppear {
+            revealHUDTemporarily()
+        }
+        .onDisappear {
+            if appState.isStreaming || appState.isConnecting {
+                appState.disconnect(enterStandby: false)
+            }
+        }
+        .onChange(of: appState.remoteKeyboardText) { _, newValue in
+            keyboardDraft = newValue
+        }
+    }
+
+    // MARK: - Floating Translucent HUD Pill
+
+    private var floatingHUD: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(appState.isStreaming ? Color.green : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text(appState.activeConsoleName.isEmpty ? "DualStream" : appState.activeConsoleName)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+            }
+
+            if appState.settings.preferences.showHUDStats && appState.isStreaming {
+                Divider().frame(height: 16).overlay(.white.opacity(0.25))
+                HStack(spacing: 10) {
+                    statChip("\(Int(appState.videoStats.fps.rounded())) FPS", color: .green)
+                    if appState.videoStats.width > 0 {
+                        statChip("\(appState.videoStats.width)×\(appState.videoStats.height)", color: .white.opacity(0.85))
+                    }
+                    statChip(appState.videoStats.codecName + (appState.videoStats.isHardwareAccelerated ? " HW" : ""), color: .cyan)
+                    statChip(String(format: "%.1f ms", appState.videoStats.decodeTimeMs), color: .white.opacity(0.85))
+                    if appState.fecRecoveredFrames > 0 {
+                        statChip("FEC +\(appState.fecRecoveredFrames)", color: .mint)
+                    }
+                    if appState.framesLostTotal > 0 {
+                        statChip("Pertes \(appState.framesLostTotal)", color: .orange)
+                    }
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 6) {
+                hudButton(icon: appState.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: "Son") {
+                    appState.toggleAudioMute()
+                }
+                hudButton(icon: (appState.isMicEnabled && !appState.isMicMuted) ? "mic.fill" : "mic.slash.fill", help: "Microphone") {
+                    appState.toggleMicrophone()
+                }
+                hudButton(icon: "arrow.clockwise", help: "Image clé IDR") {
+                    appState.requestIDRKeyframe()
+                }
+                hudButton(icon: "playstation.logo", help: "Bouton PS") {
+                    appState.sendPSButton()
+                }
+                hudButton(icon: "arrow.up.left.and.arrow.down.right", help: "Plein écran") {
+                    NSApp.keyWindow?.toggleFullScreen(nil)
+                }
+
+                Divider().frame(height: 16).overlay(.white.opacity(0.25))
+
+                hudButton(icon: "moon.zzz.fill", help: "Mettre la console en repos et quitter") {
+                    appState.disconnect(enterStandby: true)
+                    dismiss()
+                }
+                Button {
+                    appState.disconnect(enterStandby: false)
+                    dismiss()
+                } label: {
+                    Label("Quitter", systemImage: "xmark.circle.fill")
+                        .font(.callout.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.red.opacity(0.85), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(.ultraThinMaterial.opacity(0.92), in: Capsule())
+        .environment(\.colorScheme, .dark)
+        .overlay(
+            Capsule()
+                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+    }
+
+    private func statChip(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(.caption, design: .monospaced).weight(.semibold))
+            .foregroundStyle(color)
+    }
+
+    private func hudButton(icon: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .background(.white.opacity(0.12), in: Circle())
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: - Overlays
+
+    private var connectingOverlay: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.large)
+                .tint(.white)
+            Text(appState.statusMessage)
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("Négociation cryptographique ECDH + probing MTU + initialisation décodeur matériel…")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.7))
+        }
+        .padding(28)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var protectedContentOverlay: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "lock.tv.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(.white)
+            Text("Scène protégée par la console")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("La PlayStation masque temporairement l'affichage vidéo sur cet écran.")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.75))
+        }
+        .padding(24)
+        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var remoteKeyboardBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "keyboard.fill")
+                .foregroundStyle(.white)
+            TextField("Clavier distant PlayStation…", text: $keyboardDraft)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    appState.submitRemoteKeyboard(keyboardDraft)
+                    appState.closeRemoteKeyboard(accepted: true)
+                }
+            Button("Envoyer") {
+                appState.submitRemoteKeyboard(keyboardDraft)
+                appState.closeRemoteKeyboard(accepted: true)
+            }
+            .buttonStyle(.borderedProminent)
+            Button("Annuler") {
+                appState.closeRemoteKeyboard(accepted: false)
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(14)
+        .frame(maxWidth: 560)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var passcodeOverlay: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock.fill")
+                .font(.title)
+                .foregroundStyle(.white)
+            Text("Code d'accès PlayStation requis")
+                .font(.headline)
+                .foregroundStyle(.white)
+            if appState.passcodeError {
+                Text("Code incorrect, veuillez réessayer.")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            SecureField("Code à 4 chiffres", text: $passcodeDraft)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 180)
+                .onSubmit {
+                    appState.submitLoginPasscode(passcodeDraft)
+                    passcodeDraft = ""
+                }
+            HStack(spacing: 10) {
+                Button("Annuler") {
+                    appState.disconnect(enterStandby: false)
+                    dismiss()
+                }
+                Button("Valider") {
+                    appState.submitLoginPasscode(passcodeDraft)
+                    passcodeDraft = ""
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(passcodeDraft.count < 4)
+            }
+        }
+        .padding(24)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .environment(\.colorScheme, .dark)
+    }
+
+    // MARK: - HUD Auto-Hide & Keyboard Monitors
+
+    private func revealHUDTemporarily() {
+        withAnimation(.easeOut(duration: 0.18)) {
+            showHUD = true
+        }
+        hideHUDWorkItem?.cancel()
+        let item = DispatchWorkItem {
+            if appState.isStreaming {
+                withAnimation(.easeIn(duration: 0.35)) {
+                    showHUD = false
+                }
+            }
+        }
+        hideHUDWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: item)
+    }
+}

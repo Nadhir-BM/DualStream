@@ -6,14 +6,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		416E86F1234A83FEA69B72D4 /* CChiakiShim.c in ChiakiCore */ = {isa = PBXBuildFile; fileRef = B35C12A2655BAC241FDD8B30 /* CChiakiShim.c */; };
-		0E3A9E797D588C025F10F633 /* ChiakiLogger.swift in ChiakiCore */ = {isa = PBXBuildFile; fileRef = 63CB136C3A13857BEAC64505 /* ChiakiLogger.swift */; };
-		378B6DA4EA3C4EC0B7C153D5 /* ChiakiSessionController.swift in ChiakiCore */ = {isa = PBXBuildFile; fileRef = 5EFC161D393ED0C51068097A /* ChiakiSessionController.swift */; };
-		D6B74E8876C346180290E6D4 /* ChiakiTypes.swift in ChiakiCore */ = {isa = PBXBuildFile; fileRef = 129D1FE118820019816B9458 /* ChiakiTypes.swift */; };
-		E0A7BDD2C26D69369F738ECA /* DiscoveryService.swift in ChiakiCore */ = {isa = PBXBuildFile; fileRef = CBE9954DD3BCBD37A878E8D6 /* DiscoveryService.swift */; };
-		6D0FE35EF636ECA69B702F00 /* PSNAuthService.swift in ChiakiCore */ = {isa = PBXBuildFile; fileRef = 65854B05D7D4E3D4F3337CCE /* PSNAuthService.swift */; };
-		6566E780318DF59DBD53ADE8 /* RegistrationService.swift in ChiakiCore */ = {isa = PBXBuildFile; fileRef = 12C0A346F8C153C25443833E /* RegistrationService.swift */; };
-		E2B78B18A1E83379B453CF55 /* ChiakiCoreTests.swift in ChiakiCoreTests */ = {isa = PBXBuildFile; fileRef = 98D97C7AFDB27EDC213A9B18 /* ChiakiCoreTests.swift */; };
 		C4EB253452925BF4302871F3 /* AppState.swift in DualStream */ = {isa = PBXBuildFile; fileRef = CA6D67E9A2F09AFBF1DADBE7 /* AppState.swift */; };
 		EC669367231B1475A7F1F871 /* DualStreamApp.swift in DualStream */ = {isa = PBXBuildFile; fileRef = FD87B4F35BF568878A2AF74E /* DualStreamApp.swift */; };
 		9DF03610737C84624338F26A /* GameControllerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */; };
@@ -26,32 +18,42 @@
 		4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 7B79D5AC399575770C8B81A9 /* SettingsStore.swift */; };
 		82704B33CE3016061EC8C880 /* MacPowerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */; };
 		71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */; };
-		E7DD44B0E92B885ED5EE8A32 /* AddManualHostSheet.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5146AEAEE555BF28B7BFED68 /* AddManualHostSheet.swift */; };
-		26BE0F2964BA206EDDD17441 /* LogViewerView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = F604D336D15969714846E3D5 /* LogViewerView.swift */; };
-		5F870CB342B09AA58A9B90B0 /* MainView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = C0AA1540D2D0C8EB3B9BCD38 /* MainView.swift */; };
-		C6DD742D6CB1C86408832883 /* PSNLoginSheet.swift in DualStream */ = {isa = PBXBuildFile; fileRef = AB5B265E092E78B914BEDD8F /* PSNLoginSheet.swift */; };
-		D2F389C3393E176F6D9F61ED /* RegisterConsoleSheet.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 203DE341A99D70BD0BC6E612 /* RegisterConsoleSheet.swift */; };
-		D25FB439BBC51D4C3AED35AF /* SettingsView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4983C13EFF8750AB6315D4A9 /* SettingsView.swift */; };
-		BFCF4847558CBC77152C4941 /* StreamWindowView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0F8FC47FB25FED494B3B7858 /* StreamWindowView.swift */; };
+		91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */; };
+		1B259889230C60301C3AECBA /* ManualEndpointModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */; };
+		DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */; };
+		1B65767E1D620EDCE2E928DA /* StreamStageView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */; };
+		60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */; };
+		1E58868705708F8E8AF8F42E /* DualStreamCrypto.c in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */; };
+		2860E38D057A81D1B6FA5491 /* ConsoleDiscoveryAndPairing.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */; };
+		4A9F666C293D437D461BC568 /* DualStreamTypes.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7290161F6657D08017A99056 /* DualStreamTypes.swift */; };
+		4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */; };
+		364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */; };
+		CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */; };
+		04EE50968B19CA411F695BA0 /* SessionCipher.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 16E62C9804285F5777DE776F /* SessionCipher.swift */; };
+		F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */; };
+		9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7195FE8462C9AF755678C4A3 /* TakionTransport.swift */; };
+		D61572E6356F7475163F741A /* TelemetryLogger.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 98B018191D1FF681CBFA838F /* TelemetryLogger.swift */; };
+		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
+		693BE50207B941477AD45573 /* DualStreamKitTests.swift in DualStreamKitTests */ = {isa = PBXBuildFile; fileRef = 63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */; };
 		84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in DualStream_res */ = {isa = PBXBuildFile; fileRef = AF7463A94F0C1411B2A00070 /* AppIcon.icns */; };
-		8A1B84BA8313605149B3CF1D /* libChiakiCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 096544A96C916287D3B8B50E /* libChiakiCore.a */; };
-		297007B34D80B618AC1109BD /* libChiakiCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 096544A96C916287D3B8B50E /* libChiakiCore.a */; };
+		3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
+		F4DB4E41F231241090C4BD60 /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		140F1D49312CB496CD0A7EFA /* PBXContainerItemProxy */ = {
+		00FFE15BEFCB5B94934265CE /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 7840C624B6A2F7BB33435CD7 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 48D445DF1F8933B7E02B5A86;
-			remoteInfo = ChiakiCore;
+			remoteGlobalIDString = B8F554817047AE837B31B881;
+			remoteInfo = DualStreamKit;
 		};
-		EE7D387BB66E36309F5501C9 /* PBXContainerItemProxy */ = {
+		58ABA5C082189A29930B936C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 7840C624B6A2F7BB33435CD7 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = 48D445DF1F8933B7E02B5A86;
-			remoteInfo = ChiakiCore;
+			remoteGlobalIDString = B8F554817047AE837B31B881;
+			remoteInfo = DualStreamKit;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -71,27 +73,28 @@
 		7B79D5AC399575770C8B81A9 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsStore.swift"; path = "App/SettingsStore.swift"; sourceTree = "<group>"; };
 		6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MacPowerManager.swift"; path = "App/System/MacPowerManager.swift"; sourceTree = "<group>"; };
 		8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateManager.swift"; path = "App/System/UpdateManager.swift"; sourceTree = "<group>"; };
-		5146AEAEE555BF28B7BFED68 /* AddManualHostSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AddManualHostSheet.swift"; path = "App/Views/AddManualHostSheet.swift"; sourceTree = "<group>"; };
-		F604D336D15969714846E3D5 /* LogViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LogViewerView.swift"; path = "App/Views/LogViewerView.swift"; sourceTree = "<group>"; };
-		C0AA1540D2D0C8EB3B9BCD38 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MainView.swift"; path = "App/Views/MainView.swift"; sourceTree = "<group>"; };
-		AB5B265E092E78B914BEDD8F /* PSNLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNLoginSheet.swift"; path = "App/Views/PSNLoginSheet.swift"; sourceTree = "<group>"; };
-		203DE341A99D70BD0BC6E612 /* RegisterConsoleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RegisterConsoleSheet.swift"; path = "App/Views/RegisterConsoleSheet.swift"; sourceTree = "<group>"; };
-		4983C13EFF8750AB6315D4A9 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsView.swift"; path = "App/Views/SettingsView.swift"; sourceTree = "<group>"; };
-		0F8FC47FB25FED494B3B7858 /* StreamWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamWindowView.swift"; path = "App/Views/StreamWindowView.swift"; sourceTree = "<group>"; };
-		B35C12A2655BAC241FDD8B30 /* CChiakiShim.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "CChiakiShim.c"; path = "Sources/CChiaki/CChiakiShim.c"; sourceTree = "<group>"; };
-		BFC93C4DCA6D5DBBCC0CC6AC /* CChiakiBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "CChiakiBridge.h"; path = "Sources/CChiaki/include/CChiakiBridge.h"; sourceTree = "<group>"; };
-		9E90474EE29993593DC84D14 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = text; name = "module.modulemap"; path = "Sources/CChiaki/include/module.modulemap"; sourceTree = "<group>"; };
-		63CB136C3A13857BEAC64505 /* ChiakiLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ChiakiLogger.swift"; path = "Sources/ChiakiCore/ChiakiLogger.swift"; sourceTree = "<group>"; };
-		5EFC161D393ED0C51068097A /* ChiakiSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ChiakiSessionController.swift"; path = "Sources/ChiakiCore/ChiakiSessionController.swift"; sourceTree = "<group>"; };
-		129D1FE118820019816B9458 /* ChiakiTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ChiakiTypes.swift"; path = "Sources/ChiakiCore/ChiakiTypes.swift"; sourceTree = "<group>"; };
-		CBE9954DD3BCBD37A878E8D6 /* DiscoveryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiscoveryService.swift"; path = "Sources/ChiakiCore/DiscoveryService.swift"; sourceTree = "<group>"; };
-		65854B05D7D4E3D4F3337CCE /* PSNAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNAuthService.swift"; path = "Sources/ChiakiCore/PSNAuthService.swift"; sourceTree = "<group>"; };
-		12C0A346F8C153C25443833E /* RegistrationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RegistrationService.swift"; path = "Sources/ChiakiCore/RegistrationService.swift"; sourceTree = "<group>"; };
-		98D97C7AFDB27EDC213A9B18 /* ChiakiCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ChiakiCoreTests.swift"; path = "Tests/ChiakiCoreTests/ChiakiCoreTests.swift"; sourceTree = "<group>"; };
-		374F39CB99D14B4543391CE2 /* libchiaki_full.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; name = "libchiaki_full.a"; path = "Vendor/lib/libchiaki_full.a"; sourceTree = "<group>"; };
-		096544A96C916287D3B8B50E /* libChiakiCore.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libChiakiCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsolePairingModal.swift"; path = "App/Views/ConsolePairingModal.swift"; sourceTree = "<group>"; };
+		D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualEndpointModal.swift"; path = "App/Views/ManualEndpointModal.swift"; sourceTree = "<group>"; };
+		4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNAuthModal.swift"; path = "App/Views/PSNAuthModal.swift"; sourceTree = "<group>"; };
+		3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamStageView.swift"; path = "App/Views/StreamStageView.swift"; sourceTree = "<group>"; };
+		1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StudioWorkspaceView.swift"; path = "App/Views/StudioWorkspaceView.swift"; sourceTree = "<group>"; };
+		70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "DualStreamCrypto.c"; path = "Sources/DualStreamCrypto/DualStreamCrypto.c"; sourceTree = "<group>"; };
+		F3C1D64703D38115C6D8B57D /* DualStreamCrypto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "DualStreamCrypto.h"; path = "Sources/DualStreamCrypto/include/DualStreamCrypto.h"; sourceTree = "<group>"; };
+		440D8EF02AE6ECB1A4521757 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = text; name = "module.modulemap"; path = "Sources/DualStreamCrypto/include/module.modulemap"; sourceTree = "<group>"; };
+		49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsoleDiscoveryAndPairing.swift"; path = "Sources/DualStreamKit/ConsoleDiscoveryAndPairing.swift"; sourceTree = "<group>"; };
+		7290161F6657D08017A99056 /* DualStreamTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamTypes.swift"; path = "Sources/DualStreamKit/DualStreamTypes.swift"; sourceTree = "<group>"; };
+		01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OpusAudioPipeline.swift"; path = "Sources/DualStreamKit/OpusAudioPipeline.swift"; sourceTree = "<group>"; };
+		3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNCloudService.swift"; path = "Sources/DualStreamKit/PSNCloudService.swift"; sourceTree = "<group>"; };
+		E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemotePlaySession.swift"; path = "Sources/DualStreamKit/RemotePlaySession.swift"; sourceTree = "<group>"; };
+		16E62C9804285F5777DE776F /* SessionCipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SessionCipher.swift"; path = "Sources/DualStreamKit/SessionCipher.swift"; sourceTree = "<group>"; };
+		37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionProtobufCodec.swift"; path = "Sources/DualStreamKit/TakionProtobufCodec.swift"; sourceTree = "<group>"; };
+		7195FE8462C9AF755678C4A3 /* TakionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionTransport.swift"; path = "Sources/DualStreamKit/TakionTransport.swift"; sourceTree = "<group>"; };
+		98B018191D1FF681CBFA838F /* TelemetryLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryLogger.swift"; path = "Sources/DualStreamKit/TelemetryLogger.swift"; sourceTree = "<group>"; };
+		6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoFrameAssembler.swift"; path = "Sources/DualStreamKit/VideoFrameAssembler.swift"; sourceTree = "<group>"; };
+		63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamKitTests.swift"; path = "Tests/DualStreamKitTests/DualStreamKitTests.swift"; sourceTree = "<group>"; };
+		BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libDualStreamKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		D6F4E47D6F8E9BCB9BE87B58 /* DualStream.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DualStream.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		0A140ADC25D9884E7DB5A9E0 /* ChiakiCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ChiakiCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3F5114D38CAC6DA53DD76F00 /* DualStreamKitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DualStreamKitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,15 +102,15 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				8A1B84BA8313605149B3CF1D /* libChiakiCore.a in Frameworks */,
+				3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A66D7ED3873C6BC63F64712F /* Frameworks */ = {
+		425EBEBAE7F36B3544FB5139 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				297007B34D80B618AC1109BD /* libChiakiCore.a in Frameworks */,
+				F4DB4E41F231241090C4BD60 /* libDualStreamKit.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -118,10 +121,9 @@
 			isa = PBXGroup;
 			children = (
 				D1D0524B025E57AFFF263442 /* App */,
-				73F3F7DFC5A4DB041D7DFCB1 /* ChiakiCore */,
-				257E20FF3279549FB2B0DAB4 /* CChiaki */,
+				35124D1949EDE40AF4B6C19D /* DualStreamKit */,
+				D793BF05BB0B0EF09E42055F /* DualStreamCrypto */,
 				74C0354F987B4FC0FDE2C044 /* Tests */,
-				72E0F384A8E623AF643BEAF7 /* Vendor */,
 				2F3A6B1E78F896718625FF06 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -141,13 +143,11 @@
 				7B79D5AC399575770C8B81A9 /* SettingsStore.swift */,
 				6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */,
 				8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */,
-				5146AEAEE555BF28B7BFED68 /* AddManualHostSheet.swift */,
-				F604D336D15969714846E3D5 /* LogViewerView.swift */,
-				C0AA1540D2D0C8EB3B9BCD38 /* MainView.swift */,
-				AB5B265E092E78B914BEDD8F /* PSNLoginSheet.swift */,
-				203DE341A99D70BD0BC6E612 /* RegisterConsoleSheet.swift */,
-				4983C13EFF8750AB6315D4A9 /* SettingsView.swift */,
-				0F8FC47FB25FED494B3B7858 /* StreamWindowView.swift */,
+				5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */,
+				D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */,
+				4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */,
+				3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */,
+				1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */,
 				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
 				36291340F8E26B93BEB58318 /* Info.plist */,
 				91DE6DDE08AF6E2E38C47F9A /* DualStream.entitlements */,
@@ -155,51 +155,47 @@
 			name = App;
 			sourceTree = "<group>";
 		};
-		73F3F7DFC5A4DB041D7DFCB1 /* ChiakiCore */ = {
+		35124D1949EDE40AF4B6C19D /* DualStreamKit */ = {
 			isa = PBXGroup;
 			children = (
-				63CB136C3A13857BEAC64505 /* ChiakiLogger.swift */,
-				5EFC161D393ED0C51068097A /* ChiakiSessionController.swift */,
-				129D1FE118820019816B9458 /* ChiakiTypes.swift */,
-				CBE9954DD3BCBD37A878E8D6 /* DiscoveryService.swift */,
-				65854B05D7D4E3D4F3337CCE /* PSNAuthService.swift */,
-				12C0A346F8C153C25443833E /* RegistrationService.swift */,
+				49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */,
+				7290161F6657D08017A99056 /* DualStreamTypes.swift */,
+				01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */,
+				3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */,
+				E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */,
+				16E62C9804285F5777DE776F /* SessionCipher.swift */,
+				37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */,
+				7195FE8462C9AF755678C4A3 /* TakionTransport.swift */,
+				98B018191D1FF681CBFA838F /* TelemetryLogger.swift */,
+				6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */,
 			);
-			name = ChiakiCore;
+			name = DualStreamKit;
 			sourceTree = "<group>";
 		};
-		257E20FF3279549FB2B0DAB4 /* CChiaki */ = {
+		D793BF05BB0B0EF09E42055F /* DualStreamCrypto */ = {
 			isa = PBXGroup;
 			children = (
-				B35C12A2655BAC241FDD8B30 /* CChiakiShim.c */,
-				BFC93C4DCA6D5DBBCC0CC6AC /* CChiakiBridge.h */,
-				9E90474EE29993593DC84D14 /* module.modulemap */,
+				70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */,
+				F3C1D64703D38115C6D8B57D /* DualStreamCrypto.h */,
+				440D8EF02AE6ECB1A4521757 /* module.modulemap */,
 			);
-			name = CChiaki;
+			name = DualStreamCrypto;
 			sourceTree = "<group>";
 		};
 		74C0354F987B4FC0FDE2C044 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
-				98D97C7AFDB27EDC213A9B18 /* ChiakiCoreTests.swift */,
+				63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */,
 			);
 			name = Tests;
-			sourceTree = "<group>";
-		};
-		72E0F384A8E623AF643BEAF7 /* Vendor */ = {
-			isa = PBXGroup;
-			children = (
-				374F39CB99D14B4543391CE2 /* libchiaki_full.a */,
-			);
-			name = Vendor;
 			sourceTree = "<group>";
 		};
 		2F3A6B1E78F896718625FF06 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				D6F4E47D6F8E9BCB9BE87B58 /* DualStream.app */,
-				096544A96C916287D3B8B50E /* libChiakiCore.a */,
-				0A140ADC25D9884E7DB5A9E0 /* ChiakiCoreTests.xctest */,
+				BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */,
+				3F5114D38CAC6DA53DD76F00 /* DualStreamKitTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -207,17 +203,17 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		48D445DF1F8933B7E02B5A86 /* ChiakiCore */ = {
+		B8F554817047AE837B31B881 /* DualStreamKit */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 509E6C95605D03357F48BA71 /* Build configuration list for PBXNativeTarget "ChiakiCore" */;
+			buildConfigurationList = 21E6AAC292E198500DE14190 /* Build configuration list for PBXNativeTarget "DualStreamKit" */;
 			buildPhases = (
-				3B6F1419550D309F6E6F4821 /* Sources */,
+				C0ECDD3B66971DB2383D5696 /* Sources */,
 			);
 			buildRules = ();
 			dependencies = ();
-			name = ChiakiCore;
-			productName = ChiakiCore;
-			productReference = 096544A96C916287D3B8B50E /* libChiakiCore.a */;
+			name = DualStreamKit;
+			productName = DualStreamKit;
+			productReference = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */;
 			productType = "com.apple.product-type.library.static";
 		};
 		D233D4F32C2CF6699C1B1735 /* DualStream */ = {
@@ -230,27 +226,27 @@
 			);
 			buildRules = ();
 			dependencies = (
-				51981273A95EF019A73B2552 /* PBXTargetDependency */,
+				358E7065B6D231D5D9097B16 /* PBXTargetDependency */,
 			);
 			name = DualStream;
 			productName = DualStream;
 			productReference = D6F4E47D6F8E9BCB9BE87B58 /* DualStream.app */;
 			productType = "com.apple.product-type.application";
 		};
-		1FA5DF29A172B480D85FC07D /* ChiakiCoreTests */ = {
+		F41B4925D6A4F25234D6E0BB /* DualStreamKitTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 7F6B578B0DDA7E8F0EDEF437 /* Build configuration list for PBXNativeTarget "ChiakiCoreTests" */;
+			buildConfigurationList = E0611EB599C80D5FACF6A2F1 /* Build configuration list for PBXNativeTarget "DualStreamKitTests" */;
 			buildPhases = (
-				A57F35978FF73C1200184D19 /* Sources */,
-				A66D7ED3873C6BC63F64712F /* Frameworks */,
+				91D305278A196FFD11ACE953 /* Sources */,
+				425EBEBAE7F36B3544FB5139 /* Frameworks */,
 			);
 			buildRules = ();
 			dependencies = (
-				61FA9B313ED7B28A14E4E605 /* PBXTargetDependency */,
+				74A670E43DA2889F9CA80D4B /* PBXTargetDependency */,
 			);
-			name = ChiakiCoreTests;
-			productName = ChiakiCoreTests;
-			productReference = 0A140ADC25D9884E7DB5A9E0 /* ChiakiCoreTests.xctest */;
+			name = DualStreamKitTests;
+			productName = DualStreamKitTests;
+			productReference = 3F5114D38CAC6DA53DD76F00 /* DualStreamKitTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
@@ -278,8 +274,8 @@
 			projectRoot = "";
 			targets = (
 				D233D4F32C2CF6699C1B1735 /* DualStream */,
-				48D445DF1F8933B7E02B5A86 /* ChiakiCore */,
-				1FA5DF29A172B480D85FC07D /* ChiakiCoreTests */,
+				B8F554817047AE837B31B881 /* DualStreamKit */,
+				F41B4925D6A4F25234D6E0BB /* DualStreamKitTests */,
 			);
 		};
 /* End PBXProject section */
@@ -296,17 +292,21 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		3B6F1419550D309F6E6F4821 /* Sources */ = {
+		C0ECDD3B66971DB2383D5696 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				416E86F1234A83FEA69B72D4 /* CChiakiShim.c in Sources */,
-				0E3A9E797D588C025F10F633 /* ChiakiLogger.swift in Sources */,
-				378B6DA4EA3C4EC0B7C153D5 /* ChiakiSessionController.swift in Sources */,
-				D6B74E8876C346180290E6D4 /* ChiakiTypes.swift in Sources */,
-				E0A7BDD2C26D69369F738ECA /* DiscoveryService.swift in Sources */,
-				6D0FE35EF636ECA69B702F00 /* PSNAuthService.swift in Sources */,
-				6566E780318DF59DBD53ADE8 /* RegistrationService.swift in Sources */,
+				1E58868705708F8E8AF8F42E /* DualStreamCrypto.c in Sources */,
+				2860E38D057A81D1B6FA5491 /* ConsoleDiscoveryAndPairing.swift in Sources */,
+				4A9F666C293D437D461BC568 /* DualStreamTypes.swift in Sources */,
+				4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in Sources */,
+				364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in Sources */,
+				CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in Sources */,
+				04EE50968B19CA411F695BA0 /* SessionCipher.swift in Sources */,
+				F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in Sources */,
+				9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in Sources */,
+				D61572E6356F7475163F741A /* TelemetryLogger.swift in Sources */,
+				4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -326,36 +326,34 @@
 				4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in Sources */,
 				82704B33CE3016061EC8C880 /* MacPowerManager.swift in Sources */,
 				71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in Sources */,
-				E7DD44B0E92B885ED5EE8A32 /* AddManualHostSheet.swift in Sources */,
-				26BE0F2964BA206EDDD17441 /* LogViewerView.swift in Sources */,
-				5F870CB342B09AA58A9B90B0 /* MainView.swift in Sources */,
-				C6DD742D6CB1C86408832883 /* PSNLoginSheet.swift in Sources */,
-				D2F389C3393E176F6D9F61ED /* RegisterConsoleSheet.swift in Sources */,
-				D25FB439BBC51D4C3AED35AF /* SettingsView.swift in Sources */,
-				BFCF4847558CBC77152C4941 /* StreamWindowView.swift in Sources */,
+				91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in Sources */,
+				1B259889230C60301C3AECBA /* ManualEndpointModal.swift in Sources */,
+				DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in Sources */,
+				1B65767E1D620EDCE2E928DA /* StreamStageView.swift in Sources */,
+				60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A57F35978FF73C1200184D19 /* Sources */ = {
+		91D305278A196FFD11ACE953 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				E2B78B18A1E83379B453CF55 /* ChiakiCoreTests.swift in Sources */,
+				693BE50207B941477AD45573 /* DualStreamKitTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		51981273A95EF019A73B2552 /* PBXTargetDependency */ = {
+		358E7065B6D231D5D9097B16 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 48D445DF1F8933B7E02B5A86 /* ChiakiCore */;
-			targetProxy = 140F1D49312CB496CD0A7EFA /* PBXContainerItemProxy */;
+			target = B8F554817047AE837B31B881 /* DualStreamKit */;
+			targetProxy = 00FFE15BEFCB5B94934265CE /* PBXContainerItemProxy */;
 		};
-		61FA9B313ED7B28A14E4E605 /* PBXTargetDependency */ = {
+		74A670E43DA2889F9CA80D4B /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 48D445DF1F8933B7E02B5A86 /* ChiakiCore */;
-			targetProxy = EE7D387BB66E36309F5501C9 /* PBXContainerItemProxy */;
+			target = B8F554817047AE837B31B881 /* DualStreamKit */;
+			targetProxy = 58ABA5C082189A29930B936C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -365,7 +363,7 @@
 			buildSettings = {
 				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 				GCC_OPTIMIZATION_LEVEL = 0;
@@ -379,42 +377,44 @@
 			buildSettings = {
 				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_COMPILATION_MODE = wholemodule;
 			};
 			name = Release;
 		};
-		31012B8C38D3C5EB68859613 /* Debug */ = {
+		5E094BF5793A87172351472B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				DEFINES_MODULE = YES;
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 			};
 			name = Debug;
 		};
-		D9BE65BB3603082E74F7959D /* Release */ = {
+		098198A7F174C615D07AABA0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				DEFINES_MODULE = YES;
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 			};
@@ -429,14 +429,9 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = ("@executable_path/../Frameworks", "$(inherited)");
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/Vendor/lib",
-					"$(inherited)",
-				);
 				OTHER_LDFLAGS = (
-					"-L$(SRCROOT)/Vendor/lib",
-					"-lchiaki_full",
-					"-lz",
+					"-framework",
+					"AudioToolbox",
 					"-framework",
 					"CoreServices",
 					"-framework",
@@ -452,13 +447,13 @@
 					"-framework",
 					"CoreMedia",
 					"-framework",
+					"CoreVideo",
+					"-framework",
 					"VideoToolbox",
 					"-framework",
 					"GameController",
 					"-framework",
 					"CoreHaptics",
-					"-framework",
-					"WebKit",
 					"-framework",
 					"IOKit",
 					"-framework",
@@ -467,7 +462,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 			};
@@ -482,14 +477,9 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = ("@executable_path/../Frameworks", "$(inherited)");
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/Vendor/lib",
-					"$(inherited)",
-				);
 				OTHER_LDFLAGS = (
-					"-L$(SRCROOT)/Vendor/lib",
-					"-lchiaki_full",
-					"-lz",
+					"-framework",
+					"AudioToolbox",
 					"-framework",
 					"CoreServices",
 					"-framework",
@@ -505,13 +495,13 @@
 					"-framework",
 					"CoreMedia",
 					"-framework",
+					"CoreVideo",
+					"-framework",
 					"VideoToolbox",
 					"-framework",
 					"GameController",
 					"-framework",
 					"CoreHaptics",
-					"-framework",
-					"WebKit",
 					"-framework",
 					"IOKit",
 					"-framework",
@@ -520,25 +510,20 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 			};
 			name = Release;
 		};
-		9FE9E60AF6EF4F98AB315BCC /* Debug */ = {
+		B298E18DAB535A1A6B497B16 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("@loader_path/../Frameworks", "$(inherited)");
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/Vendor/lib",
-					"$(inherited)",
-				);
 				OTHER_LDFLAGS = (
-					"-L$(SRCROOT)/Vendor/lib",
-					"-lchiaki_full",
-					"-lz",
+					"-framework",
+					"AudioToolbox",
 					"-framework",
 					"CoreServices",
 					"-framework",
@@ -549,25 +534,20 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 			};
 			name = Debug;
 		};
-		9B56ED676DEC9C12060FD635 /* Release */ = {
+		0106882CB97FFAF65B1EDC96 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = ("@loader_path/../Frameworks", "$(inherited)");
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/Vendor/lib",
-					"$(inherited)",
-				);
 				OTHER_LDFLAGS = (
-					"-L$(SRCROOT)/Vendor/lib",
-					"-lchiaki_full",
-					"-lz",
+					"-framework",
+					"AudioToolbox",
 					"-framework",
 					"CoreServices",
 					"-framework",
@@ -578,7 +558,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_INCLUDE_PATHS = (
-					"$(SRCROOT)/Sources/CChiaki/include",
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
 					"$(inherited)",
 				);
 			};
@@ -596,11 +576,11 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		509E6C95605D03357F48BA71 /* Build configuration list for PBXNativeTarget "ChiakiCore" */ = {
+		21E6AAC292E198500DE14190 /* Build configuration list for PBXNativeTarget "DualStreamKit" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				31012B8C38D3C5EB68859613 /* Debug */,
-				D9BE65BB3603082E74F7959D /* Release */,
+				5E094BF5793A87172351472B /* Debug */,
+				098198A7F174C615D07AABA0 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -614,11 +594,11 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		7F6B578B0DDA7E8F0EDEF437 /* Build configuration list for PBXNativeTarget "ChiakiCoreTests" */ = {
+		E0611EB599C80D5FACF6A2F1 /* Build configuration list for PBXNativeTarget "DualStreamKitTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				9FE9E60AF6EF4F98AB315BCC /* Debug */,
-				9B56ED676DEC9C12060FD635 /* Release */,
+				B298E18DAB535A1A6B497B16 /* Debug */,
+				0106882CB97FFAF65B1EDC96 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -1,8 +1,11 @@
 import Foundation
 import AVFoundation
 import CoreMedia
+import CoreVideo
 import VideoToolbox
-import ChiakiCore
+import os
+import DualStreamKit
+import DualStreamCrypto
 
 public struct VideoStreamStats: Sendable {
     public var width: Int = 0
@@ -11,17 +14,23 @@ public struct VideoStreamStats: Sendable {
     public var framesReceived: Int64 = 0
     public var framesLost: Int64 = 0
     public var framesRecovered: Int64 = 0
+    public var fecFailures: Int64 = 0
+    public var decodeTimeMs: Double = 0
+    public var isHardwareAccelerated: Bool = false
+    public var codecName: String = "HEVC"
 }
 
-/// Parses Annex-B H.264/HEVC byte streams from libchiaki and feeds hardware-accelerated
-/// CMSampleBuffers into AVSampleBufferDisplayLayer with ultra-low latency.
+/// Parses Annex-B H.264/HEVC byte streams with a zero-allocation C/memchr scanner,
+/// decodes frames on a dedicated hardware VTDecompressionSession (Apple Silicon Media Engine),
+/// and presents zero-copy IOSurface buffers via AVSampleBufferDisplayLayer.
 public final class VideoToolboxRenderer: @unchecked Sendable {
     public var displayLayer: AVSampleBufferDisplayLayer?
     public var onStatsUpdated: ((VideoStreamStats) -> Void)?
     public var onRequestIDR: (() -> Void)?
 
-    private var codec: ChiakiVideoCodec
+    private var codec: DSVideoCodec
     private var formatDescription: CMVideoFormatDescription?
+    private var formatGeneration: UInt64 = 0
     private var h264SPS: Data?
     private var h264PPS: Data?
     private var hevcVPS: Data?
@@ -33,25 +42,68 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private var fpsWindowStart = CFAbsoluteTimeGetCurrent()
     private var fpsWindowFrames: Int = 0
     private var lastIDRRequestTime: CFAbsoluteTime = 0
+    private var emaDecodeMs: Double = 0
 
-    public init(codec: ChiakiVideoCodec) {
+    private let decodeQueue = DispatchQueue(label: "com.nadhir.dualstream.vtdecode", qos: .userInteractive)
+    private var vtSession: VTDecompressionSession?
+    private var vtSessionFormatGeneration: UInt64 = 0
+    private var vtSessionCodec: DSVideoCodec?
+    private var vtSessionIsHardware = false
+
+    private let inFlightLock: UnsafeMutablePointer<os_unfair_lock>
+    private var inFlightFrames: Int = 0
+    private var resetGeneration: UInt64 = 0
+
+    public init(codec: DSVideoCodec) {
         self.codec = codec
+        self.inFlightLock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+        self.inFlightLock.initialize(to: os_unfair_lock())
+        self.stats.codecName = Self.shortCodecLabel(codec)
     }
 
-    public func updateCodec(_ codec: ChiakiVideoCodec) {
+    deinit {
+        let sessionToDestroy: VTDecompressionSession? = vtSession
+        vtSession = nil
+        if let sessionToDestroy {
+            VTDecompressionSessionInvalidate(sessionToDestroy)
+        }
+        inFlightLock.deinitialize(count: 1)
+        inFlightLock.deallocate()
+    }
+
+    public func updateCodec(_ codec: DSVideoCodec) {
         lock.lock()
         self.codec = codec
+        self.stats.codecName = Self.shortCodecLabel(codec)
         resetFormatLocked()
+        lock.unlock()
+    }
+
+    public func recordFECFailure() {
+        lock.lock()
+        stats.fecFailures += 1
         lock.unlock()
     }
 
     public func reset() {
+        os_unfair_lock_lock(inFlightLock)
+        resetGeneration &+= 1
+        inFlightFrames = 0
+        os_unfair_lock_unlock(inFlightLock)
+
         lock.lock()
         resetFormatLocked()
+        let currentCodec = codec
         stats = VideoStreamStats()
+        stats.codecName = Self.shortCodecLabel(currentCodec)
         fpsWindowFrames = 0
         fpsWindowStart = CFAbsoluteTimeGetCurrent()
+        emaDecodeMs = 0
         lock.unlock()
+
+        decodeQueue.async { [weak self] in
+            self?.teardownVTSession()
+        }
 
         DispatchQueue.main.async { [weak self] in
             self?.displayLayer?.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
@@ -64,11 +116,40 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         framesLost: Int32,
         frameRecovered: Bool
     ) -> Bool {
-        guard size > 0 else { return true }
-        let rawData = Data(bytes: buffer, count: size)
-        let nalus = Self.splitAnnexBNALUs(rawData)
-        guard !nalus.isEmpty else { return true }
+        guard size >= 3 else { return true }
 
+        return withUnsafeTemporaryAllocation(of: DSNALUnitSpan.self, capacity: 64) { initialSpans in
+            let found = ds_scan_annexb_units(buffer, size, initialSpans.baseAddress, initialSpans.count)
+            guard found > 0 else { return true }
+
+            if found <= initialSpans.count {
+                return processScannedNALUs(
+                    buffer: buffer,
+                    spans: UnsafeBufferPointer(start: initialSpans.baseAddress, count: Int(found)),
+                    framesLost: framesLost,
+                    frameRecovered: frameRecovered
+                )
+            }
+
+            return withUnsafeTemporaryAllocation(of: DSNALUnitSpan.self, capacity: Int(found)) { expandedSpans in
+                let total = ds_scan_annexb_units(buffer, size, expandedSpans.baseAddress, expandedSpans.count)
+                let count = min(Int(total), expandedSpans.count)
+                return processScannedNALUs(
+                    buffer: buffer,
+                    spans: UnsafeBufferPointer(start: expandedSpans.baseAddress, count: count),
+                    framesLost: framesLost,
+                    frameRecovered: frameRecovered
+                )
+            }
+        }
+    }
+
+    private func processScannedNALUs(
+        buffer: UnsafePointer<UInt8>,
+        spans: UnsafeBufferPointer<DSNALUnitSpan>,
+        framesLost: Int32,
+        frameRecovered: Bool
+    ) -> Bool {
         lock.lock()
         let activeCodec = codec
         stats.framesReceived += 1
@@ -76,48 +157,75 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         if frameRecovered { stats.framesRecovered += 1 }
         fpsWindowFrames += 1
 
-        let now = CFAbsoluteTimeGetCurrent()
-        let elapsed = now - fpsWindowStart
-        if elapsed >= 1.0 {
-            stats.fps = Double(fpsWindowFrames) / elapsed
-            fpsWindowFrames = 0
-            fpsWindowStart = now
-            let snapshot = stats
-            onStatsUpdated?(snapshot)
-        }
-
-        var vclNALUs: [Data] = []
         var paramChanged = false
         var isIDR = false
+        var hasVCL = false
+        var totalPayloadBytes = 0
+        var retainedMask: UInt64 = 0
+        var retainedOverflow: [Int]?
 
-        for nalu in nalus where !nalu.isEmpty {
-            if activeCodec == .h264 {
-                let naluType = nalu[0] & 0x1F
+        for idx in 0..<spans.count {
+            let span = spans[idx]
+            let len = Int(span.length)
+            guard len > 0 else { continue }
+            let naluPtr = buffer.advanced(by: Int(span.offset))
+            let firstByte = naluPtr[0]
+
+            var keepForSampleBuffer = false
+            if activeCodec == .avc {
+                let naluType = firstByte & 0x1F
                 switch naluType {
                 case 7:
-                    if h264SPS != nalu { h264SPS = nalu; paramChanged = true }
+                    if !Self.dataMatches(h264SPS, ptr: naluPtr, count: len) {
+                        h264SPS = Data(bytes: naluPtr, count: len)
+                        paramChanged = true
+                    }
                 case 8:
-                    if h264PPS != nalu { h264PPS = nalu; paramChanged = true }
+                    if !Self.dataMatches(h264PPS, ptr: naluPtr, count: len) {
+                        h264PPS = Data(bytes: naluPtr, count: len)
+                        paramChanged = true
+                    }
                 case 9:
                     break // AUD
                 default:
                     if naluType == 5 { isIDR = true }
-                    vclNALUs.append(nalu)
+                    if (1...5).contains(naluType) { hasVCL = true }
+                    keepForSampleBuffer = true
                 }
             } else {
-                let naluType = (nalu[0] >> 1) & 0x3F
+                let naluType = (firstByte >> 1) & 0x3F
                 switch naluType {
                 case 32:
-                    if hevcVPS != nalu { hevcVPS = nalu; paramChanged = true }
+                    if !Self.dataMatches(hevcVPS, ptr: naluPtr, count: len) {
+                        hevcVPS = Data(bytes: naluPtr, count: len)
+                        paramChanged = true
+                    }
                 case 33:
-                    if hevcSPS != nalu { hevcSPS = nalu; paramChanged = true }
+                    if !Self.dataMatches(hevcSPS, ptr: naluPtr, count: len) {
+                        hevcSPS = Data(bytes: naluPtr, count: len)
+                        paramChanged = true
+                    }
                 case 34:
-                    if hevcPPS != nalu { hevcPPS = nalu; paramChanged = true }
+                    if !Self.dataMatches(hevcPPS, ptr: naluPtr, count: len) {
+                        hevcPPS = Data(bytes: naluPtr, count: len)
+                        paramChanged = true
+                    }
                 case 35:
                     break // AUD
                 default:
                     if (16...21).contains(naluType) { isIDR = true }
-                    vclNALUs.append(nalu)
+                    if naluType <= 31 { hasVCL = true }
+                    keepForSampleBuffer = true
+                }
+            }
+
+            if keepForSampleBuffer {
+                totalPayloadBytes += 4 + len
+                if idx < 64 {
+                    retainedMask |= (UInt64(1) << idx)
+                } else {
+                    if retainedOverflow == nil { retainedOverflow = [] }
+                    retainedOverflow?.append(idx)
                 }
             }
         }
@@ -125,29 +233,264 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         if paramChanged || formatDescription == nil {
             if let desc = buildFormatDescriptionLocked(codec: activeCodec) {
                 formatDescription = desc
+                formatGeneration &+= 1
                 let dims = CMVideoFormatDescriptionGetDimensions(desc)
                 stats.width = Int(dims.width)
                 stats.height = Int(dims.height)
-                onStatsUpdated?(stats)
             }
         }
 
-        guard let fmtDesc = formatDescription, !vclNALUs.isEmpty else {
-            lock.unlock()
-            return true
+        let now = CFAbsoluteTimeGetCurrent()
+        let elapsed = now - fpsWindowStart
+        var statsSnapshot: VideoStreamStats?
+        if elapsed >= 1.0 {
+            stats.fps = Double(fpsWindowFrames) / elapsed
+            stats.decodeTimeMs = emaDecodeMs
+            stats.isHardwareAccelerated = vtSessionIsHardware
+            fpsWindowFrames = 0
+            fpsWindowStart = now
+            statsSnapshot = stats
+        } else if paramChanged {
+            statsSnapshot = stats
         }
+
+        let fmtDesc = formatDescription
+        let fmtGen = formatGeneration
         lock.unlock()
 
-        guard let sampleBuffer = createSampleBuffer(nalus: vclNALUs, formatDescription: fmtDesc, isSync: isIDR) else {
+        if let statsSnapshot {
+            onStatsUpdated?(statsSnapshot)
+        }
+
+        guard let fmtDesc, hasVCL, totalPayloadBytes > 0 else {
+            return true
+        }
+
+        os_unfair_lock_lock(inFlightLock)
+        let pending = inFlightFrames
+        let generation = resetGeneration
+        if pending > 3 && !isIDR {
+            os_unfair_lock_unlock(inFlightLock)
+            requestIDRThrottled(minInterval: 0.25)
+            return true
+        }
+        inFlightFrames = pending + 1
+        os_unfair_lock_unlock(inFlightLock)
+
+        guard let sampleBuffer = createCompressedSampleBuffer(
+            buffer: buffer,
+            spans: spans,
+            retainedMask: retainedMask,
+            retainedOverflow: retainedOverflow,
+            totalLength: totalPayloadBytes,
+            formatDescription: fmtDesc
+        ) else {
+            decrementInFlight(generation: generation)
             return false
         }
 
-        enqueueSampleBuffer(sampleBuffer)
+        decodeQueue.async { [weak self] in
+            guard let self else { return }
+            self.decodeAndPresent(
+                sampleBuffer: sampleBuffer,
+                formatDescription: fmtDesc,
+                formatGeneration: fmtGen,
+                codec: activeCodec,
+                resetGeneration: generation
+            )
+        }
         return true
+    }
+
+    private func decodeAndPresent(
+        sampleBuffer: CMSampleBuffer,
+        formatDescription: CMVideoFormatDescription,
+        formatGeneration: UInt64,
+        codec: DSVideoCodec,
+        resetGeneration: UInt64
+    ) {
+        defer { decrementInFlight(generation: resetGeneration) }
+
+        os_unfair_lock_lock(inFlightLock)
+        let currentGen = self.resetGeneration
+        os_unfair_lock_unlock(inFlightLock)
+        guard currentGen == resetGeneration else { return }
+
+        guard let session = ensureVTSession(
+            formatDescription: formatDescription,
+            formatGeneration: formatGeneration,
+            codec: codec
+        ) else {
+            requestIDRThrottled(minInterval: 0.25)
+            return
+        }
+
+        var decodedPixelBuffer: CVImageBuffer?
+        var decodeSucceeded = false
+        let startTime = CFAbsoluteTimeGetCurrent()
+
+        let status = VTDecompressionSessionDecodeFrame(
+            session,
+            sampleBuffer: sampleBuffer,
+            flags: [],
+            infoFlagsOut: nil
+        ) { status, infoFlags, imageBuffer, _, _ in
+            if status == noErr, !infoFlags.contains(.frameDropped), let imageBuffer {
+                decodedPixelBuffer = imageBuffer
+                decodeSucceeded = true
+            }
+        }
+
+        let decodeMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+
+        guard status == noErr, decodeSucceeded, let pixelBuffer = decodedPixelBuffer else {
+            requestIDRThrottled(minInterval: 0.25)
+            return
+        }
+
+        lock.lock()
+        emaDecodeMs = emaDecodeMs == 0 ? decodeMs : (emaDecodeMs * 0.85 + decodeMs * 0.15)
+        lock.unlock()
+
+        var outFormat: CMVideoFormatDescription?
+        let fmtStatus = CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: pixelBuffer,
+            formatDescriptionOut: &outFormat
+        )
+        guard fmtStatus == noErr, let outFormat else { return }
+
+        let pts = CMClockGetTime(CMClockGetHostTimeClock())
+        var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: pts,
+            decodeTimeStamp: .invalid
+        )
+        var outSampleBuffer: CMSampleBuffer?
+        let sbStatus = CMSampleBufferCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: pixelBuffer,
+            dataReady: true,
+            makeDataReadyCallback: nil,
+            refcon: nil,
+            formatDescription: outFormat,
+            sampleTiming: &timing,
+            sampleBufferOut: &outSampleBuffer
+        )
+        guard sbStatus == noErr, let outSampleBuffer else { return }
+
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(outSampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
+           let dict = attachments.first {
+            dict[kCMSampleAttachmentKey_DisplayImmediately as String] = kCFBooleanTrue
+        }
+
+        enqueueSampleBuffer(outSampleBuffer)
+    }
+
+    private func ensureVTSession(
+        formatDescription: CMVideoFormatDescription,
+        formatGeneration: UInt64,
+        codec: DSVideoCodec
+    ) -> VTDecompressionSession? {
+        if let existing = vtSession,
+           vtSessionFormatGeneration == formatGeneration,
+           vtSessionCodec == codec {
+            return existing
+        }
+
+        teardownVTSession()
+
+        let pixelFormat: OSType = (codec == .hevcHDR10)
+            ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+
+        let destAttributes: [String: Any] = [
+            kCVPixelBufferMetalCompatibilityKey as String: kCFBooleanTrue as Any,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as CFDictionary,
+            kCVPixelBufferPixelFormatTypeKey as String: NSNumber(value: pixelFormat)
+        ]
+
+        let strictSpec: [String: Any] = [
+            kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder as String: kCFBooleanTrue as Any
+        ]
+        var sessionOut: VTDecompressionSession?
+        var hardware = true
+        var status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: formatDescription,
+            decoderSpecification: strictSpec as CFDictionary,
+            imageBufferAttributes: destAttributes as CFDictionary,
+            outputCallback: nil,
+            decompressionSessionOut: &sessionOut
+        )
+
+        if status != noErr || sessionOut == nil {
+            hardware = false
+            let fallbackSpec: [String: Any] = [
+                kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder as String: kCFBooleanTrue as Any
+            ]
+            status = VTDecompressionSessionCreate(
+                allocator: kCFAllocatorDefault,
+                formatDescription: formatDescription,
+                decoderSpecification: fallbackSpec as CFDictionary,
+                imageBufferAttributes: destAttributes as CFDictionary,
+                outputCallback: nil,
+                decompressionSessionOut: &sessionOut
+            )
+        }
+
+        guard status == noErr, let created = sessionOut else {
+            return nil
+        }
+
+        VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+
+        vtSession = created
+        vtSessionFormatGeneration = formatGeneration
+        vtSessionCodec = codec
+
+        lock.lock()
+        vtSessionIsHardware = hardware
+        stats.isHardwareAccelerated = hardware
+        stats.codecName = Self.shortCodecLabel(codec)
+        lock.unlock()
+
+        return created
+    }
+
+    private func teardownVTSession() {
+        guard let existing = vtSession else { return }
+        VTDecompressionSessionWaitForAsynchronousFrames(existing)
+        VTDecompressionSessionInvalidate(existing)
+        vtSession = nil
+        vtSessionFormatGeneration = 0
+        vtSessionCodec = nil
+    }
+
+    private func decrementInFlight(generation: UInt64) {
+        os_unfair_lock_lock(inFlightLock)
+        if resetGeneration == generation && inFlightFrames > 0 {
+            inFlightFrames -= 1
+        }
+        os_unfair_lock_unlock(inFlightLock)
+    }
+
+    private func requestIDRThrottled(minInterval: CFTimeInterval) {
+        let now = CFAbsoluteTimeGetCurrent()
+        lock.lock()
+        let shouldRequest = (now - lastIDRRequestTime) >= minInterval
+        if shouldRequest {
+            lastIDRRequestTime = now
+        }
+        lock.unlock()
+        if shouldRequest {
+            onRequestIDR?()
+        }
     }
 
     private func resetFormatLocked() {
         formatDescription = nil
+        formatGeneration &+= 1
         h264SPS = nil
         h264PPS = nil
         hevcVPS = nil
@@ -155,8 +498,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         hevcPPS = nil
     }
 
-    private func buildFormatDescriptionLocked(codec: ChiakiVideoCodec) -> CMVideoFormatDescription? {
-        if codec == .h264 {
+    private func buildFormatDescriptionLocked(codec: DSVideoCodec) -> CMVideoFormatDescription? {
+        if codec == .avc {
             guard let sps = h264SPS, let pps = h264PPS else { return nil }
             var desc: CMVideoFormatDescription?
             let status = sps.withUnsafeBytes { spsBuf in
@@ -184,6 +527,13 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             return status == noErr ? desc : nil
         } else {
             guard let vps = hevcVPS, let sps = hevcSPS, let pps = hevcPPS else { return nil }
+            let extensions: CFDictionary? = (codec == .hevcHDR10) ? ([
+                kCMFormatDescriptionExtension_ColorPrimaries as String: kCMFormatDescriptionColorPrimaries_ITU_R_2020,
+                kCMFormatDescriptionExtension_TransferFunction as String: kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ,
+                kCMFormatDescriptionExtension_YCbCrMatrix as String: kCMFormatDescriptionYCbCrMatrix_ITU_R_2020,
+                kCMFormatDescriptionExtension_FullRangeVideo as String: kCFBooleanFalse as Any
+            ] as CFDictionary) : nil
+
             var desc: CMVideoFormatDescription?
             let status = vps.withUnsafeBytes { vpsBuf in
                 sps.withUnsafeBytes { spsBuf in
@@ -203,7 +553,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                                     parameterSetPointers: ptrBuf.baseAddress!,
                                     parameterSetSizes: sizeBuf.baseAddress!,
                                     nalUnitHeaderLength: 4,
-                                    extensions: nil,
+                                    extensions: extensions,
                                     formatDescriptionOut: &desc
                                 )
                             }
@@ -215,47 +565,71 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         }
     }
 
-    private func createSampleBuffer(
-        nalus: [Data],
-        formatDescription: CMVideoFormatDescription,
-        isSync: Bool
+    private func createCompressedSampleBuffer(
+        buffer: UnsafePointer<UInt8>,
+        spans: UnsafeBufferPointer<DSNALUnitSpan>,
+        retainedMask: UInt64,
+        retainedOverflow: [Int]?,
+        totalLength: Int,
+        formatDescription: CMVideoFormatDescription
     ) -> CMSampleBuffer? {
-        let totalLength = nalus.reduce(0) { $0 + 4 + $1.count }
-        guard totalLength > 0 else { return nil }
-
-        var payload = Data(capacity: totalLength)
-        for nalu in nalus {
-            var lengthBE = UInt32(nalu.count).bigEndian
-            withUnsafeBytes(of: &lengthBE) { payload.append(contentsOf: $0) }
-            payload.append(nalu)
-        }
-
         var blockBuffer: CMBlockBuffer?
         let allocStatus = CMBlockBufferCreateWithMemoryBlock(
             allocator: kCFAllocatorDefault,
             memoryBlock: nil,
-            blockLength: payload.count,
+            blockLength: totalLength,
             blockAllocator: kCFAllocatorDefault,
             customBlockSource: nil,
             offsetToData: 0,
-            dataLength: payload.count,
-            flags: 0,
+            dataLength: totalLength,
+            flags: CMBlockBufferFlags(kCMBlockBufferAssureMemoryNowFlag),
             blockBufferOut: &blockBuffer
         )
         guard allocStatus == kCMBlockBufferNoErr, let blockBuffer else { return nil }
 
-        let replaceStatus = payload.withUnsafeBytes { rawBuf in
-            CMBlockBufferReplaceDataBytes(
-                with: rawBuf.baseAddress!,
-                blockBuffer: blockBuffer,
-                offsetIntoDestination: 0,
-                dataLength: payload.count
-            )
+        var rawPtr: UnsafeMutablePointer<CChar>?
+        var lengthAtOffset: Int = 0
+        let ptrStatus = CMBlockBufferGetDataPointer(
+            blockBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: nil,
+            dataPointerOut: &rawPtr
+        )
+        guard ptrStatus == kCMBlockBufferNoErr, let rawPtr, lengthAtOffset >= totalLength else {
+            return nil
         }
-        guard replaceStatus == kCMBlockBufferNoErr else { return nil }
+
+        let dstBase = UnsafeMutableRawPointer(rawPtr).assumingMemoryBound(to: UInt8.self)
+        var writeOffset = 0
+
+        @inline(__always)
+        func writeNALU(at idx: Int) {
+            let span = spans[idx]
+            let len = Int(span.length)
+            var lenBE = UInt32(len).bigEndian
+            withUnsafeBytes(of: &lenBE) { lenBytes in
+                dstBase.advanced(by: writeOffset).update(from: lenBytes.baseAddress!.assumingMemoryBound(to: UInt8.self), count: 4)
+            }
+            writeOffset += 4
+            dstBase.advanced(by: writeOffset).update(from: buffer.advanced(by: Int(span.offset)), count: len)
+            writeOffset += len
+        }
+
+        let lowerCount = min(spans.count, 64)
+        for idx in 0..<lowerCount {
+            if (retainedMask & (UInt64(1) << idx)) != 0 {
+                writeNALU(at: idx)
+            }
+        }
+        if let retainedOverflow {
+            for idx in retainedOverflow {
+                writeNALU(at: idx)
+            }
+        }
 
         var sampleBuffer: CMSampleBuffer?
-        var sampleSize = payload.count
+        var sampleSize = totalLength
         let pts = CMClockGetTime(CMClockGetHostTimeClock())
         var timing = CMSampleTimingInfo(
             duration: .invalid,
@@ -275,14 +649,6 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             sampleBufferOut: &sampleBuffer
         )
         guard sbStatus == noErr, let sampleBuffer else { return nil }
-
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
-           let dict = attachments.first {
-            dict[kCMSampleAttachmentKey_DisplayImmediately as String] = kCFBooleanTrue
-            if !isSync {
-                dict[kCMSampleAttachmentKey_NotSync as String] = kCFBooleanTrue
-            }
-        }
         return sampleBuffer
     }
 
@@ -291,49 +657,20 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed {
             renderer.flush()
-            let now = CFAbsoluteTimeGetCurrent()
-            lock.lock()
-            let shouldRequest = (now - lastIDRRequestTime) > 1.0
-            if shouldRequest { lastIDRRequestTime = now }
-            lock.unlock()
-            if shouldRequest {
-                onRequestIDR?()
-            }
+            requestIDRThrottled(minInterval: 0.25)
         }
         renderer.enqueue(sampleBuffer)
     }
 
-    private static func splitAnnexBNALUs(_ data: Data) -> [Data] {
-        var result: [Data] = []
-        data.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            let count = data.count
-            var i = 0
-            var naluStart: Int? = nil
-
-            while i < count {
-                var startCodeLen = 0
-                if i + 3 < count && base[i] == 0 && base[i + 1] == 0 && base[i + 2] == 0 && base[i + 3] == 1 {
-                    startCodeLen = 4
-                } else if i + 2 < count && base[i] == 0 && base[i + 1] == 0 && base[i + 2] == 1 {
-                    startCodeLen = 3
-                }
-
-                if startCodeLen > 0 {
-                    if let prevStart = naluStart, i > prevStart {
-                        result.append(Data(bytes: base + prevStart, count: i - prevStart))
-                    }
-                    i += startCodeLen
-                    naluStart = i
-                } else {
-                    i += 1
-                }
-            }
-
-            if let prevStart = naluStart, count > prevStart {
-                result.append(Data(bytes: base + prevStart, count: count - prevStart))
-            }
+    private static func dataMatches(_ existing: Data?, ptr: UnsafePointer<UInt8>, count: Int) -> Bool {
+        guard let existing, existing.count == count else { return false }
+        return existing.withUnsafeBytes { buf in
+            guard let base = buf.baseAddress else { return false }
+            return memcmp(base, ptr, count) == 0
         }
-        return result
+    }
+
+    private static func shortCodecLabel(_ codec: DSVideoCodec) -> String {
+        codec.shortBadge
     }
 }

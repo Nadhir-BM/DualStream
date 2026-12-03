@@ -1,179 +1,170 @@
 import Foundation
 import AppKit
-import ChiakiCore
-import CChiaki
+import DualStreamKit
 
 @MainActor
 public final class KeyboardMouseMapper {
-    private var state = ChiakiControllerState()
-    private var pressedKeyCodes = Set<UInt16>()
+    public var keyMap: [UInt16: String]
+    private var pressedKeyCodes: Set<UInt16> = []
+    private var virtualButtons: DSGamepadButtons = []
+    private var state = DSGamepadState()
+
     private var mouseTouchID: Int8 = -1
-    private var isPS5: Bool = true
-    private var keyMonitor: Any?
+    private var keyDownMonitor: Any?
+    private var keyUpMonitor: Any?
 
-    public var keyboardEnabled: Bool = true
-    public var mouseTouchEnabled: Bool = true
-    public var keyMappings: [String: UInt16] = SettingsStore.defaultKeyMappings()
     public var onStateChanged: (() -> Void)?
-    public var onToggleStreamMenu: (() -> Void)?
+    public var onEscapePressed: (() -> Void)?
 
-    public init() {
-        chiaki_controller_state_set_idle(&state)
+    public init(keyMap: [UInt16: String]) {
+        self.keyMap = keyMap
     }
 
-    public func configure(isPS5: Bool, keyboardEnabled: Bool, mouseTouchEnabled: Bool, keyMappings: [String: UInt16]) {
-        self.isPS5 = isPS5
-        self.keyboardEnabled = keyboardEnabled
-        self.mouseTouchEnabled = mouseTouchEnabled
-        self.keyMappings = keyMappings
-        reset()
-    }
+    public func startMonitoring() {
+        stopMonitoring()
 
-    public func startMonitoringKeys() {
-        stopMonitoringKeys()
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if event.modifierFlags.contains(.control), event.charactersIgnoringModifiers?.lowercased() == "o" {
-                if event.type == .keyDown && !event.isARepeat {
-                    self.onToggleStreamMenu?()
+            if let responder = NSApp.keyWindow?.firstResponder,
+               responder is NSTextView || responder is NSTextField {
+                return event
+            }
+            if event.keyCode == 53 && event.modifierFlags.contains(.command) {
+                self.onEscapePressed?()
+                return nil
+            }
+            if self.keyMap[event.keyCode] != nil {
+                if !event.isARepeat {
+                    self.pressedKeyCodes.insert(event.keyCode)
+                    self.rebuildState()
+                    self.onStateChanged?()
                 }
                 return nil
             }
-            guard self.keyboardEnabled else { return event }
-            if event.isARepeat { return nil }
-            let handled = self.handleKeyEvent(keyCode: event.keyCode, isPressed: event.type == .keyDown)
-            return handled ? nil : event
+            return event
+        }
+
+        keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            guard let self else { return event }
+            if self.pressedKeyCodes.remove(event.keyCode) != nil {
+                self.rebuildState()
+                self.onStateChanged?()
+                return nil
+            }
+            return event
         }
     }
 
-    public func stopMonitoringKeys() {
-        if let monitor = keyMonitor {
-            NSEvent.removeMonitor(monitor)
-            keyMonitor = nil
-        }
-    }
-
-    public func reset() {
+    public func stopMonitoring() {
+        if let m = keyDownMonitor { NSEvent.removeMonitor(m) }
+        if let m = keyUpMonitor { NSEvent.removeMonitor(m) }
+        keyDownMonitor = nil
+        keyUpMonitor = nil
         pressedKeyCodes.removeAll()
+        virtualButtons = []
         mouseTouchID = -1
-        chiaki_controller_state_set_idle(&state)
+        state = DSGamepadState()
     }
 
-    public func currentState() -> ChiakiControllerState {
+    public func currentState() -> DSGamepadState {
         state
     }
 
-    @discardableResult
-    public func handleKeyEvent(keyCode: UInt16, isPressed: Bool) -> Bool {
-        guard keyMappings.values.contains(keyCode) else {
-            return false
+    public func handleTouchpadMouseDown(normalizedX: CGFloat, normalizedY: CGFloat, clickButton: Bool) {
+        let psX = UInt16(max(0, min(1920, normalizedX * 1920.0)))
+        let psY = UInt16(max(0, min(1079, normalizedY * 1079.0)))
+        if mouseTouchID >= 0 {
+            state.endTouch(id: mouseTouchID)
         }
-        if isPressed {
-            pressedKeyCodes.insert(keyCode)
-        } else {
-            pressedKeyCodes.remove(keyCode)
+        mouseTouchID = state.beginTouch(x: psX, y: psY)
+        if clickButton {
+            state.buttons.insert(.touchpad)
         }
-        recomputeKeyboardState()
         onStateChanged?()
-        return true
     }
 
-    public func handleMouseDown(event: NSEvent) {
-        guard mouseTouchEnabled else { return }
-        if event.buttonNumber != 0 {
-            state.buttons |= ChiakiControllerButtons.touchpad.rawValue
-            onStateChanged?()
-        }
-    }
-
-    public func handleMouseUp(event: NSEvent) {
-        guard mouseTouchEnabled else { return }
-        if event.buttonNumber == 0, mouseTouchID >= 0 {
-            chiaki_controller_state_stop_touch(&state, UInt8(mouseTouchID))
+    public func handleTouchpadMouseUp() {
+        if mouseTouchID >= 0 {
+            state.endTouch(id: mouseTouchID)
             mouseTouchID = -1
         }
-        state.buttons &= ~ChiakiControllerButtons.touchpad.rawValue
+        state.buttons.remove(.touchpad)
         onStateChanged?()
     }
 
-    public func handleMouseDragged(event: NSEvent, viewSize: CGSize) {
-        guard mouseTouchEnabled, viewSize.width > 0, viewSize.height > 0 else { return }
-        let loc = event.locationInWindow
-        let normX = max(0, min(1, loc.x / viewSize.width))
-        let normY = max(0, min(1, 1.0 - (loc.y / viewSize.height)))
-        let maxX: Double = isPS5 ? 1919.0 : 1920.0
-        let maxY: Double = isPS5 ? 1079.0 : 942.0
-        let psX = UInt16(normX * maxX)
-        let psY = UInt16(normY * maxY)
-
+    public func handleTouchpadMouseMoved(normalizedX: CGFloat, normalizedY: CGFloat) {
+        let psX = UInt16(max(0, min(1920, normalizedX * 1920.0)))
+        let psY = UInt16(max(0, min(1079, normalizedY * 1079.0)))
         if mouseTouchID >= 0 {
-            chiaki_controller_state_set_touch_pos(&state, UInt8(mouseTouchID), psX, psY)
+            state.updateTouch(id: mouseTouchID, x: psX, y: psY)
         } else {
-            mouseTouchID = chiaki_controller_state_start_touch(&state, psX, psY)
+            mouseTouchID = state.beginTouch(x: psX, y: psY)
         }
         onStateChanged?()
     }
 
-    public func setVirtualButton(_ button: ChiakiControllerButtons, pressed: Bool) {
+    public func setVirtualButton(_ button: DSGamepadButtons, pressed: Bool) {
         if pressed {
-            state.buttons |= button.rawValue
+            virtualButtons.insert(button)
         } else {
-            state.buttons &= ~button.rawValue
+            virtualButtons.remove(button)
         }
+        rebuildState()
         onStateChanged?()
     }
 
-    private func recomputeKeyboardState() {
-        let savedTouch = state.touches
-        let savedTouchNext = state.touch_id_next
-        let touchButton = state.buttons & ChiakiControllerButtons.touchpad.rawValue
-        chiaki_controller_state_set_idle(&state)
-        state.touches = savedTouch
-        state.touch_id_next = savedTouchNext
+    private func rebuildState() {
+        let activeActions = Set(pressedKeyCodes.compactMap { keyMap[$0] })
+        let touchButtonActive = state.buttons.contains(.touchpad)
+        let savedTouch0 = state.touch0
+        let savedTouch1 = state.touch1
+        let savedNextTouch = state.nextTouchID
 
-        func isActive(_ action: String) -> Bool {
-            guard let code = keyMappings[action] else { return false }
-            return pressedKeyCodes.contains(code)
-        }
+        state = DSGamepadState()
+        state.touch0 = savedTouch0
+        state.touch1 = savedTouch1
+        state.nextTouchID = savedNextTouch
 
-        var buttons: UInt32 = touchButton
-        if isActive("cross") { buttons |= ChiakiControllerButtons.cross.rawValue }
-        if isActive("circle") { buttons |= ChiakiControllerButtons.circle.rawValue }
-        if isActive("square") { buttons |= ChiakiControllerButtons.square.rawValue }
-        if isActive("triangle") { buttons |= ChiakiControllerButtons.triangle.rawValue }
-        if isActive("dpadUp") { buttons |= ChiakiControllerButtons.dpadUp.rawValue }
-        if isActive("dpadDown") { buttons |= ChiakiControllerButtons.dpadDown.rawValue }
-        if isActive("dpadLeft") { buttons |= ChiakiControllerButtons.dpadLeft.rawValue }
-        if isActive("dpadRight") { buttons |= ChiakiControllerButtons.dpadRight.rawValue }
-        if isActive("l1") { buttons |= ChiakiControllerButtons.l1.rawValue }
-        if isActive("r1") { buttons |= ChiakiControllerButtons.r1.rawValue }
-        if isActive("l3") { buttons |= ChiakiControllerButtons.l3.rawValue }
-        if isActive("r3") { buttons |= ChiakiControllerButtons.r3.rawValue }
-        if isActive("options") { buttons |= ChiakiControllerButtons.options.rawValue }
-        if isActive("share") { buttons |= ChiakiControllerButtons.share.rawValue }
-        if isActive("touchpad") { buttons |= ChiakiControllerButtons.touchpad.rawValue }
-        if isActive("ps") { buttons |= ChiakiControllerButtons.ps.rawValue }
+        var buttons = virtualButtons
+        if touchButtonActive { buttons.insert(.touchpad) }
+
+        if activeActions.contains("cross") { buttons.insert(.cross) }
+        if activeActions.contains("circle") { buttons.insert(.circle) }
+        if activeActions.contains("square") { buttons.insert(.square) }
+        if activeActions.contains("triangle") { buttons.insert(.triangle) }
+        if activeActions.contains("dpad_up") { buttons.insert(.dpadUp) }
+        if activeActions.contains("dpad_down") { buttons.insert(.dpadDown) }
+        if activeActions.contains("dpad_left") { buttons.insert(.dpadLeft) }
+        if activeActions.contains("dpad_right") { buttons.insert(.dpadRight) }
+        if activeActions.contains("l1") { buttons.insert(.l1) }
+        if activeActions.contains("r1") { buttons.insert(.r1) }
+        if activeActions.contains("l3") { buttons.insert(.l3) }
+        if activeActions.contains("r3") { buttons.insert(.r3) }
+        if activeActions.contains("options") { buttons.insert(.options) }
+        if activeActions.contains("share") { buttons.insert(.share) }
+        if activeActions.contains("ps") { buttons.insert(.psHome) }
+        if activeActions.contains("touchpad") { buttons.insert(.touchpad) }
 
         state.buttons = buttons
-        state.l2_state = isActive("l2") ? 255 : 0
-        state.r2_state = isActive("r2") ? 255 : 0
+        state.l2Analog = activeActions.contains("l2") ? 255 : 0
+        state.r2Analog = activeActions.contains("r2") ? 255 : 0
 
         var lx: Int32 = 0
         var ly: Int32 = 0
-        if isActive("leftStickLeft") { lx -= 32767 }
-        if isActive("leftStickRight") { lx += 32767 }
-        if isActive("leftStickUp") { ly -= 32767 }
-        if isActive("leftStickDown") { ly += 32767 }
-        state.left_x = Int16(max(-32767, min(32767, lx)))
-        state.left_y = Int16(max(-32767, min(32767, ly)))
+        if activeActions.contains("left_stick_left") { lx -= 32767 }
+        if activeActions.contains("left_stick_right") { lx += 32767 }
+        if activeActions.contains("left_stick_up") { ly -= 32767 }
+        if activeActions.contains("left_stick_down") { ly += 32767 }
+        state.leftStickX = Int16(clamping: lx)
+        state.leftStickY = Int16(clamping: ly)
 
         var rx: Int32 = 0
         var ry: Int32 = 0
-        if isActive("rightStickLeft") { rx -= 32767 }
-        if isActive("rightStickRight") { rx += 32767 }
-        if isActive("rightStickUp") { ry -= 32767 }
-        if isActive("rightStickDown") { ry += 32767 }
-        state.right_x = Int16(max(-32767, min(32767, rx)))
-        state.right_y = Int16(max(-32767, min(32767, ry)))
+        if activeActions.contains("right_stick_left") { rx -= 32767 }
+        if activeActions.contains("right_stick_right") { rx += 32767 }
+        if activeActions.contains("right_stick_up") { ry -= 32767 }
+        if activeActions.contains("right_stick_down") { ry += 32767 }
+        state.rightStickX = Int16(clamping: rx)
+        state.rightStickY = Int16(clamping: ry)
     }
 }

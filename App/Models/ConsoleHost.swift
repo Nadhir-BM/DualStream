@@ -1,60 +1,54 @@
 import Foundation
-import ChiakiCore
+import DualStreamKit
 
-public struct ManualHostConfig: Codable, Identifiable, Hashable, Sendable {
+public struct ManualConsoleEntry: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
-    public var host: String
+    public var hostAddress: String
     public var registeredMAC: Data?
+    public var displayName: String?
 
-    public init(id: UUID = UUID(), host: String, registeredMAC: Data? = nil) {
+    public init(
+        id: UUID = UUID(),
+        hostAddress: String,
+        registeredMAC: Data? = nil,
+        displayName: String? = nil
+    ) {
         self.id = id
-        self.host = host
+        self.hostAddress = hostAddress
         self.registeredMAC = registeredMAC
+        self.displayName = displayName
     }
 }
 
-public struct HiddenHostConfig: Codable, Identifiable, Hashable, Sendable {
-    public var id: String { serverMACString }
-    public var serverMAC: Data
-    public var serverNickname: String
-
-    public var serverMACString: String {
-        serverMAC.map { String(format: "%02x", $0) }.joined()
-    }
-
-    public init(serverMAC: Data, serverNickname: String) {
-        self.serverMAC = serverMAC
-        self.serverNickname = serverNickname
-    }
-}
-
-public struct ConsoleDisplayItem: Identifiable, Hashable, Sendable {
-    public enum Source: Hashable, Sendable {
-        case discoveredLAN
-        case manual
-        case psnRemote
-    }
-
+public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
     public let id: String
-    public let source: Source
-    public let name: String
-    public let hostAddress: String
-    public let isPS5: Bool
-    public let target: ChiakiConsoleTarget
-    public let state: ChiakiHostState
-    public let runningAppName: String
-    public let runningAppTitleID: String
-    public let systemVersion: String
-    public let macAddressHex: String
-    public let registeredConsole: ChiakiRegisteredConsole?
-    public let manualHost: ManualHostConfig?
-    public let psnConsole: PSNRemoteConsole?
+    public var hostAddress: String
+    public var name: String
+    public var isPS5: Bool
+    public var platform: DSConsolePlatform
+    public var state: DSConsolePowerState
+    public var runningAppTitle: String?
+    public var hostID: String?
+    public var macAddress: Data?
+    public var pairedConsole: DSPairedConsole?
+    public var isManual: Bool
+    public var manualEntryID: UUID?
 
-    public var isRegistered: Bool {
-        registeredConsole != nil
+    public var isPaired: Bool {
+        pairedConsole != nil
     }
 
-    public var canWakeUp: Bool {
-        registeredConsole != nil && source != .psnRemote && (state == .standby || source == .manual)
+    public var statusLabel: String {
+        switch state {
+        case .ready:
+            if let app = runningAppTitle, !app.isEmpty {
+                return "En jeu • \(app)"
+            }
+            return "Allumée • Prête"
+        case .standby:
+            return "Mode repos"
+        case .unknown:
+            return isManual ? "Hôte manuel" : "Hors ligne"
+        }
     }
 }

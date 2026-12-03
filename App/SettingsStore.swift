@@ -1,256 +1,226 @@
 import Foundation
 import SwiftUI
-import ChiakiCore
-import CChiaki
+import DualStreamKit
 
-public enum DisconnectAction: String, Codable, CaseIterable, Identifiable {
-    case ask
-    case nothing
-    case sleepConsole
+public enum VideoDisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case fit = "fit"
+    case fill = "fill"
+    case stretch = "stretch"
 
     public var id: String { rawValue }
 
-    public var displayName: String {
+    public var label: String {
         switch self {
-        case .ask: return "Demander à chaque fois"
-        case .nothing: return "Déconnecter uniquement"
-        case .sleepConsole: return "Mettre la console en veille"
+        case .fit: return "Ajuster (16:9)"
+        case .fill: return "Remplir (Zoom)"
+        case .stretch: return "Étirer"
         }
     }
 }
 
-public enum MacSleepAction: String, Codable, CaseIterable, Identifiable {
-    case nothing
-    case sleepConsole
+public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case appleSiliconUltraLowLatency = "apple_silicon_ultra_low_latency"
+    case maximumQuality = "maximum_quality"
+    case hdrCinema = "hdr_cinema"
+    case unstableWiFi = "unstable_wifi"
 
     public var id: String { rawValue }
 
-    public var displayName: String {
+    public var title: String {
         switch self {
-        case .nothing: return "Ne rien faire"
-        case .sleepConsole: return "Mettre la console en veille"
-        }
-    }
-}
-
-public enum StreamAspectMode: String, Codable, CaseIterable, Identifiable {
-    case fit
-    case zoom
-    case stretch
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .fit: return "Adapter (Fit)"
-        case .zoom: return "Remplir (Zoom)"
-        case .stretch: return "Étirer (Stretch)"
-        }
-    }
-}
-
-public enum RumbleHapticsIntensitySetting: String, Codable, CaseIterable, Identifiable {
-    case off, veryWeak, weak, normal, strong, veryStrong
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .off: return "Désactivé"
-        case .veryWeak: return "Très faible"
-        case .weak: return "Faible"
-        case .normal: return "Normal"
-        case .strong: return "Fort"
-        case .veryStrong: return "Très fort"
+        case .appleSiliconUltraLowLatency: return "Apple Silicon • Zéro Perte (Recommandé)"
+        case .maximumQuality: return "Qualité Maximale Ethernet (30 Mbps)"
+        case .hdrCinema: return "Cinéma HDR10 BT.2020 (Écran XDR)"
+        case .unstableWiFi: return "Wi-Fi Chargé (H.264 Ultra-Stable)"
         }
     }
 
-    public var multiplier: Float {
+    public var summary: String {
         switch self {
-        case .off: return 0
-        case .veryWeak: return 0.2
-        case .weak: return 0.5
-        case .normal: return 1.0
-        case .strong: return 1.5
-        case .veryStrong: return 2.0
+        case .appleSiliconUltraLowLatency:
+            return "HEVC 1080p 60 FPS à 22 Mbps, FEC immédiat NEON et tampon noyau 6 Mo."
+        case .maximumQuality:
+            return "HEVC 1080p 60 FPS à 30 Mbps pour une netteté maximale sur Ethernet ou Wi-Fi 6E."
+        case .hdrCinema:
+            return "HEVC 10 bits HDR10 BT.2020 PQ à 28 Mbps pour MacBook Pro Liquid Retina XDR."
+        case .unstableWiFi:
+            return "H.264 1080p 60 FPS à 14 Mbps avec récupération instantanée sur réseau encombré."
         }
     }
 }
 
 @MainActor
 public final class SettingsStore: ObservableObject {
-    public struct PersistedData: Codable {
-        public var registeredConsoles: [ChiakiRegisteredConsole] = []
-        public var manualHosts: [ManualHostConfig] = []
-        public var hiddenHosts: [HiddenHostConfig] = []
+    public struct StoredPreferences: Codable {
+        public var pairedConsoles: [DSPairedConsole] = []
+        public var manualEntries: [ManualConsoleEntry] = []
 
-        public var localPS5Profile = ChiakiVideoProfileConfig(resolution: .p1080, fps: .fps60, bitrateKbps: 30000, codec: .h265)
-        public var localPS4Profile = ChiakiVideoProfileConfig(resolution: .p1080, fps: .fps60, bitrateKbps: 15000, codec: .h264)
-        public var remotePS5Profile = ChiakiVideoProfileConfig(resolution: .p720, fps: .fps60, bitrateKbps: 10000, codec: .h265)
-        public var remotePS4Profile = ChiakiVideoProfileConfig(resolution: .p720, fps: .fps30, bitrateKbps: 8000, codec: .h264)
+        public var localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 22_000, codec: .hevc)
+        public var localPS4Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 15_000, codec: .avc)
 
-        public var videoProfileAutoDowngrade: Bool = true
-        public var enableIDROnFECFailure: Bool = true
-        public var packetLossMax: Double = 0.05
-        public var aspectMode: StreamAspectMode = .fit
-        public var showStreamStats: Bool = true
-        public var startFullscreen: Bool = false
+        public var audioBufferFrames: Int = 960
+        public var audioVolume: Float = 1.0
+        public var isAudioMuted: Bool = false
+        public var enableMicrophone: Bool = false
+        public var isMicMuted: Bool = true
+        public var enableDualSenseFeatures: Bool = true
+        public var rumbleIntensity: Float = 1.0
 
-        public var audioVolume: Double = 1.0
-        public var audioBufferFrames: Int = 1920
-        public var disableAudio: Bool = false
-        public var disableVideo: Bool = false
-        public var startMicUnmuted: Bool = false
-
-        public var enableDualSense: Bool = true
-        public var rumbleIntensity: RumbleHapticsIntensitySetting = .normal
-        public var keyboardControllerEnabled: Bool = true
-        public var mouseTouchEnabled: Bool = true
-        public var dpadTouchEnabled: Bool = false
-
-        public var disconnectAction: DisconnectAction = .ask
-        public var macSleepAction: MacSleepAction = .nothing
-        public var streamerMode: Bool = false
+        public var displayMode: VideoDisplayMode = .fit
+        public var startInFullscreen: Bool = false
+        public var showHUDStats: Bool = true
+        public var enableRemoteKeyboard: Bool = true
+        public var preventMacSleepDuringStream: Bool = true
+        public var autoDowngradeBitrate: Bool = false
+        public var requestIDROnFECFailure: Bool = true
         public var verboseLogging: Bool = false
 
-        public var psnTokens: PSNAuthTokens?
-        public var portGuessingEnabled: Bool = false
-        public var portGuessCount: Int = 75
-        public var portGuessSocketCount: Int = 250
+        public var psnCredentials: DSPSNCredentials? = nil
+        public var manualPSNAccountIDBase64: String = ""
 
-        // macOS KeyCode -> Chiaki button action identifier
-        public var keyMappings: [String: UInt16] = SettingsStore.defaultKeyMappings()
-
-        public init() {}
+        public var keyMap: [UInt16: String] = SettingsStore.defaultKeyMap
     }
 
-    @Published public var data: PersistedData {
-        didSet { save() }
+    nonisolated public static let defaultKeyMap: [UInt16: String] = [
+        36: "cross",      // Return
+        51: "circle",     // Delete
+        1: "square",      // S
+        17: "triangle",   // T
+        126: "dpad_up",
+        125: "dpad_down",
+        123: "dpad_left",
+        124: "dpad_right",
+        12: "l1",         // Q
+        14: "r1",         // E
+        4: "l2",          // H
+        5: "r2",          // G
+        6: "l3",          // Z
+        7: "r3",          // X
+        31: "options",    // O
+        48: "share",      // Tab
+        53: "ps",         // Esc
+        49: "touchpad",   // Space
+        13: "left_stick_up",    // W
+        0: "left_stick_left",   // A
+        2: "left_stick_right",  // D
+        38: "left_stick_down",  // J
+        34: "right_stick_up",   // I
+        37: "right_stick_left", // L
+        40: "right_stick_down", // K
+        35: "right_stick_right" // P
+    ]
+
+    @Published public var preferences: StoredPreferences {
+        didSet { persist() }
     }
 
-    private let storageKey = "com.chiaki.swift.settings.v1"
+    private let storageKey = "com.nadhir.dualstream.preferences.v2"
 
     public init() {
         if let raw = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode(PersistedData.self, from: raw) {
-            self.data = decoded
+           let decoded = try? JSONDecoder().decode(StoredPreferences.self, from: raw) {
+            self.preferences = decoded
         } else {
-            self.data = PersistedData()
+            self.preferences = StoredPreferences()
         }
     }
 
-    public func save() {
-        if let encoded = try? JSONEncoder().encode(data) {
+    private func persist() {
+        if let encoded = try? JSONEncoder().encode(preferences) {
             UserDefaults.standard.set(encoded, forKey: storageKey)
         }
     }
 
-    public func videoProfile(isPS5: Bool, isRemote: Bool) -> ChiakiVideoProfileConfig {
-        switch (isPS5, isRemote) {
-        case (true, false): return data.localPS5Profile
-        case (false, false): return data.localPS4Profile
-        case (true, true): return data.remotePS5Profile
-        case (false, true): return data.remotePS4Profile
+    public var activeAccountIDBase64: String {
+        if let creds = preferences.psnCredentials, !creds.accountIDBase64.isEmpty {
+            return creds.accountIDBase64
         }
+        return preferences.manualPSNAccountIDBase64
     }
 
-    public func upsertRegisteredConsole(_ console: ChiakiRegisteredConsole) {
-        if let idx = data.registeredConsoles.firstIndex(where: { $0.serverMAC == console.serverMAC }) {
-            data.registeredConsoles[idx] = console
+    public var activeAccountIDBytes: Data? {
+        guard let decoded = Data(base64Encoded: activeAccountIDBase64), decoded.count == 8 else {
+            return nil
+        }
+        return decoded
+    }
+
+    public func videoProfile(isPS5: Bool) -> DSVideoEncodingProfile {
+        isPS5 ? preferences.localPS5Profile : preferences.localPS4Profile
+    }
+
+    public func upsertPairedConsole(_ console: DSPairedConsole) {
+        if let idx = preferences.pairedConsoles.firstIndex(where: { $0.serverMAC == console.serverMAC }) {
+            preferences.pairedConsoles[idx] = console
         } else {
-            data.registeredConsoles.append(console)
+            preferences.pairedConsoles.append(console)
         }
     }
 
-    public func removeRegisteredConsole(mac: Data) {
-        data.registeredConsoles.removeAll { $0.serverMAC == mac }
+    public func removePairedConsole(mac: Data) {
+        preferences.pairedConsoles.removeAll { $0.serverMAC == mac }
     }
 
-    public func registeredConsole(forMAC mac: Data?) -> ChiakiRegisteredConsole? {
+    public func pairedConsole(forMAC mac: Data?) -> DSPairedConsole? {
         guard let mac else { return nil }
-        return data.registeredConsoles.first { $0.serverMAC == mac }
+        return preferences.pairedConsoles.first { $0.serverMAC == mac }
     }
 
-    public func registeredConsole(forNickname nickname: String) -> ChiakiRegisteredConsole? {
-        data.registeredConsoles.first { $0.serverNickname == nickname }
+    public func pairedConsole(forNickname name: String) -> DSPairedConsole? {
+        preferences.pairedConsoles.first { $0.serverNickname.caseInsensitiveCompare(name) == .orderedSame }
     }
 
-    public func addManualHost(_ address: String, registeredMAC: Data? = nil) {
+    public func addManualEndpoint(address: String, name: String?, mac: Data? = nil) {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if let idx = data.manualHosts.firstIndex(where: { $0.host == trimmed }) {
-            if let registeredMAC {
-                data.manualHosts[idx].registeredMAC = registeredMAC
-            }
+        if let idx = preferences.manualEntries.firstIndex(where: { $0.hostAddress == trimmed }) {
+            preferences.manualEntries[idx].displayName = name
+            if let mac { preferences.manualEntries[idx].registeredMAC = mac }
         } else {
-            data.manualHosts.append(ManualHostConfig(host: trimmed, registeredMAC: registeredMAC))
+            preferences.manualEntries.append(
+                ManualConsoleEntry(hostAddress: trimmed, registeredMAC: mac, displayName: name)
+            )
         }
     }
 
-    public func removeManualHost(id: UUID) {
-        data.manualHosts.removeAll { $0.id == id }
+    public func removeManualEndpoint(id: UUID) {
+        preferences.manualEntries.removeAll { $0.id == id }
     }
 
-    public func hideHost(mac: Data, nickname: String) {
-        guard !data.hiddenHosts.contains(where: { $0.serverMAC == mac }) else { return }
-        data.hiddenHosts.append(HiddenHostConfig(serverMAC: mac, serverNickname: nickname))
+    public func applyPerformancePreset(_ preset: MacPerformancePreset) {
+        switch preset {
+        case .appleSiliconUltraLowLatency:
+            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 22_000, codec: .hevc)
+            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 15_000, codec: .avc)
+            preferences.audioBufferFrames = 960
+            preferences.requestIDROnFECFailure = true
+            preferences.autoDowngradeBitrate = false
+            preferences.preventMacSleepDuringStream = true
+        case .maximumQuality:
+            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 30_000, codec: .hevc)
+            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 20_000, codec: .avc)
+            preferences.audioBufferFrames = 960
+            preferences.requestIDROnFECFailure = true
+            preferences.autoDowngradeBitrate = false
+            preferences.preventMacSleepDuringStream = true
+        case .hdrCinema:
+            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 28_000, codec: .hevcHDR10)
+            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 20_000, codec: .avc)
+            preferences.audioBufferFrames = 960
+            preferences.requestIDROnFECFailure = true
+            preferences.autoDowngradeBitrate = false
+            preferences.preventMacSleepDuringStream = true
+        case .unstableWiFi:
+            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 14_000, codec: .avc)
+            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p720, frameRate: .fps60, bitrateKbps: 10_000, codec: .avc)
+            preferences.audioBufferFrames = 1440
+            preferences.requestIDROnFECFailure = true
+            preferences.autoDowngradeBitrate = true
+            preferences.preventMacSleepDuringStream = true
+        }
     }
 
-    public func unhideHost(mac: Data) {
-        data.hiddenHosts.removeAll { $0.serverMAC == mac }
-    }
-
-    public func isHidden(mac: Data?) -> Bool {
-        guard let mac else { return false }
-        return data.hiddenHosts.contains { $0.serverMAC == mac }
-    }
-
-    public func exportSettings(to url: URL) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let bytes = try encoder.encode(data)
-        try bytes.write(to: url, options: .atomic)
-    }
-
-    public func importSettings(from url: URL) throws {
-        let bytes = try Data(contentsOf: url)
-        let decoded = try JSONDecoder().decode(PersistedData.self, from: bytes)
-        data = decoded
-    }
-
-    public var logLevelMask: UInt32 {
-        let all = ChiakiLogger.allLevelsMask
-        return data.verboseLogging ? all : (all & ~CHIAKI_LOG_VERBOSE.rawValue)
-    }
-
-    // Standard macOS virtual key codes (Carbon/HIToolbox keycodes)
-    nonisolated public static func defaultKeyMappings() -> [String: UInt16] {
-        [
-            "cross": 36,        // Return
-            "circle": 51,       // Backspace / Delete
-            "square": 12,       // Q
-            "triangle": 14,     // E
-            "dpadUp": 126,      // Up Arrow
-            "dpadDown": 125,    // Down Arrow
-            "dpadLeft": 123,    // Left Arrow
-            "dpadRight": 124,   // Right Arrow
-            "l1": 38,           // J (or Tab/1)
-            "r1": 40,           // K
-            "l2": 32,           // U
-            "r2": 34,           // I
-            "l3": 6,            // Z
-            "r3": 7,            // X
-            "options": 31,      // O
-            "share": 35,        // P
-            "touchpad": 20,     // 3
-            "ps": 53,           // Escape (or handled via Home button)
-            "leftStickUp": 13,  // W
-            "leftStickDown": 1, // S
-            "leftStickLeft": 0, // A
-            "leftStickRight": 2,// D
-            "rightStickUp": 126,// Also map or I/J/K/L -> let's use 4/37/38/40 or 86/84/83/85
-            "rightStickDown": 37, // L
-            "rightStickLeft": 4,  // H
-            "rightStickRight": 45 // N
-        ]
+    public var effectiveLogMask: UInt32 {
+        preferences.verboseLogging ? DSTelemetryLogger.verboseMask : DSTelemetryLogger.standardMask
     }
 }

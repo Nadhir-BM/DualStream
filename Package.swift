@@ -1,23 +1,15 @@
 // swift-tools-version: 5.9
 import PackageDescription
-import Foundation
-
-let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
-let vendorLibPath = "\(packageDir)/Vendor/lib"
 
 let package = Package(
-    name: "ChiakiCore",
+    name: "DualStream",
     platforms: [
         .macOS(.v14)
     ],
     products: [
         .library(
-            name: "ChiakiCore",
-            targets: ["ChiakiCore"]
-        ),
-        .library(
-            name: "CChiaki",
-            targets: ["CChiaki"]
+            name: "DualStreamKit",
+            targets: ["DualStreamKit"]
         ),
         .executable(
             name: "DualStream",
@@ -26,35 +18,36 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "CChiaki",
-            path: "Sources/CChiaki",
+            name: "DualStreamCrypto",
+            path: "Sources/DualStreamCrypto",
             publicHeadersPath: "include",
+            cSettings: [
+                .unsafeFlags(["-O3"])
+            ]
+        ),
+        .target(
+            name: "DualStreamKit",
+            dependencies: ["DualStreamCrypto"],
+            path: "Sources/DualStreamKit",
             linkerSettings: [
-                .unsafeFlags([
-                    "-L\(vendorLibPath)",
-                    "-lchiaki_full"
-                ]),
-                .linkedLibrary("z"),
-                .linkedFramework("CoreServices"),
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("CryptoKit"),
                 .linkedFramework("Security"),
                 .linkedFramework("SystemConfiguration")
             ]
         ),
-        .target(
-            name: "ChiakiCore",
-            dependencies: ["CChiaki"],
-            path: "Sources/ChiakiCore"
-        ),
         .executableTarget(
             name: "DualStream",
-            dependencies: ["ChiakiCore", "CChiaki"],
+            dependencies: ["DualStreamKit", "DualStreamCrypto"],
             path: "App",
             exclude: ["Info.plist", "DualStream.entitlements", "Resources"],
             linkerSettings: [
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("AudioToolbox"),
                 .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreVideo"),
                 .linkedFramework("VideoToolbox"),
                 .linkedFramework("GameController"),
                 .linkedFramework("CoreHaptics"),
@@ -64,9 +57,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "ChiakiCoreTests",
-            dependencies: ["ChiakiCore"],
-            path: "Tests/ChiakiCoreTests"
+            name: "DualStreamKitTests",
+            dependencies: ["DualStreamKit", "DualStreamCrypto"],
+            path: "Tests/DualStreamKitTests"
         )
     ]
 )

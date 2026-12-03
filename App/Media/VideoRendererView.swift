@@ -4,20 +4,20 @@ import AppKit
 
 public struct VideoRendererView: NSViewRepresentable {
     public let renderer: VideoToolboxRenderer
-    public let aspectMode: StreamAspectMode
+    public let displayMode: VideoDisplayMode
     public let onMouseDown: (NSEvent, CGSize) -> Void
     public let onMouseUp: (NSEvent, CGSize) -> Void
     public let onMouseDragged: (NSEvent, CGSize) -> Void
 
     public init(
         renderer: VideoToolboxRenderer,
-        aspectMode: StreamAspectMode,
+        displayMode: VideoDisplayMode,
         onMouseDown: @escaping (NSEvent, CGSize) -> Void = { _, _ in },
         onMouseUp: @escaping (NSEvent, CGSize) -> Void = { _, _ in },
         onMouseDragged: @escaping (NSEvent, CGSize) -> Void = { _, _ in }
     ) {
         self.renderer = renderer
-        self.aspectMode = aspectMode
+        self.displayMode = displayMode
         self.onMouseDown = onMouseDown
         self.onMouseUp = onMouseUp
         self.onMouseDragged = onMouseDragged
@@ -29,7 +29,7 @@ public struct VideoRendererView: NSViewRepresentable {
         view.onMouseDown = onMouseDown
         view.onMouseUp = onMouseUp
         view.onMouseDragged = onMouseDragged
-        applyAspectMode(aspectMode, to: view.displayLayer)
+        applyDisplayMode(displayMode, to: view.displayLayer)
         return view
     }
 
@@ -38,14 +38,14 @@ public struct VideoRendererView: NSViewRepresentable {
         nsView.onMouseDown = onMouseDown
         nsView.onMouseUp = onMouseUp
         nsView.onMouseDragged = onMouseDragged
-        applyAspectMode(aspectMode, to: nsView.displayLayer)
+        applyDisplayMode(displayMode, to: nsView.displayLayer)
     }
 
-    private func applyAspectMode(_ mode: StreamAspectMode, to layer: AVSampleBufferDisplayLayer) {
+    private func applyDisplayMode(_ mode: VideoDisplayMode, to layer: AVSampleBufferDisplayLayer) {
         switch mode {
         case .fit:
             layer.videoGravity = .resizeAspect
-        case .zoom:
+        case .fill:
             layer.videoGravity = .resizeAspectFill
         case .stretch:
             layer.videoGravity = .resize
@@ -66,12 +66,17 @@ public final class VideoContainerNSView: NSView {
         layer?.backgroundColor = NSColor.black.cgColor
         displayLayer.backgroundColor = NSColor.black.cgColor
         displayLayer.videoGravity = .resizeAspect
+        displayLayer.isOpaque = true
+        displayLayer.drawsAsynchronously = true
+        displayLayer.preventsDisplaySleepDuringVideoPlayback = true
         layer?.addSublayer(displayLayer)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    public override var isOpaque: Bool { true }
 
     public override func layout() {
         super.layout()

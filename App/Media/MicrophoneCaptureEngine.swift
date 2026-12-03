@@ -1,12 +1,12 @@
 import Foundation
 import AVFoundation
 
-/// Captures microphone audio on macOS, resamples to 48kHz stereo Int16,
-/// and invokes onFrame with 480 stereo frames (960 Int16 samples) for Opus encoding.
+/// Captures microphone audio on macOS, resamples to 48kHz mono Int16,
+/// and invokes onFrame with 480 samples for native Opus encoding.
 public final class MicrophoneCaptureEngine: @unchecked Sendable {
     public static let samplesPerFrame = 480
     public static let targetSampleRate: Double = 48000
-    public static let targetChannels: AVAudioChannelCount = 2
+    public static let targetChannels: AVAudioChannelCount = 1
 
     private var engine: AVAudioEngine?
     private var converter: AVAudioConverter?

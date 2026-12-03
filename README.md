@@ -1,22 +1,27 @@
-# DualStream (macOS)
+# DualStream
 
-Client PlayStation Remote Play natif pour macOS en **Swift / SwiftUI**, bâti autour du cœur protocole `libchiaki` issu de `chiaki-ng`.
+Client PlayStation 4 & PlayStation 5 Remote Play **100 % natif macOS** écrit en Swift, SwiftUI et C/NEON pour Apple Silicon, conçu pour offrir la latence la plus basse et une résilience réseau maximale sans aucune dépendance externe.
 
-## Architecture
+## Points forts
 
-- **`Sources/CChiaki/`** : Pont C/Clang (`CChiakiBridge.h`, `CChiakiShim.c`, `module.modulemap`) exposant l'ensemble des API de `libchiaki` (`Discovery`, `Regist`, `Session`, `Takion`, `OpusDecoder`/`Encoder`, `Holepunch`/`RUDP`).
-- **`Vendor/lib/libchiaki_full.a`** : Bibliothèque statique autonome regroupant `libchiaki`, `libcurl` (WebSocket + OpenSSL 3), `nanopb`, `jerasure`, `gf-complete`, `opus`, `json-c`, `miniupnpc`, `libevent`, `libssl` et `libcrypto`.
-- **`Sources/ChiakiCore/`** : Couche Swift idiomatique (`ChiakiTypes`, `ChiakiLogger`, `ChiakiDiscoveryManager`, `ChiakiRegistrationService`, `PSNAuthService`, `ChiakiSessionController`).
-- **`App/`** : Application macOS SwiftUI native :
-  - **Vidéo** : `VideoToolboxDecoder` & `VideoRendererView` (`AVSampleBufferDisplayLayer`, H.264 / H.265 / H.265 HDR matériel Apple).
-  - **Audio & Micro** : `AudioOutputEngine` (`AVAudioEngine` + `AVAudioSourceNode` faible latence) & `MicrophoneCaptureEngine` (`AVAudioEngine.inputNode` + `AVAudioConverter` 48 kHz Opus).
-  - **Manettes & Clavier/Souris** : `GameControllerManager` (`GameController` DualSense, gâchettes adaptatives, haptique `CoreHaptics`, LED, gyroscope/accéléromètre, pavé tactile) + `KeyboardMouseMapper`.
-  - **Énergie** : `MacPowerManager` (prévention de veille écran pendant le stream et gestion veille macOS).
-  - **Mises à jour** : `UpdateManager` (vérification automatique via `version.json` / GitHub Releases, notifications macOS, téléchargement `.dmg`/`.zip`, remplacement atomique dans `/Applications/DualStream.app` et relance).
+- **Architecture 100 % native Apple (`DualStreamCrypto` + `DualStreamKit`)** :
+  - Cryptographie matérielle via `CommonCrypto` (AES-ECB / AES-CTR / AES-CFB128), `CryptoKit` (AES-128-GMAC), et noyau `secp256k1` intégré.
+  - Correction d'erreurs **Cauchy Reed-Solomon vectorisée ARM64 NEON** (`vqtbl1q_u8`) avec reconstruction immédiate dès que $k$ fragments sont reçus.
+  - Transport UDP temps réel : tampon noyau `SO_RCVBUF` 6 Mo, fenêtre annoncée 2 Mo, priorité QoS Wi-Fi Voice (`NET_SERVICE_TYPE_VO`), thread RX Mach temps réel (`THREAD_TIME_CONSTRAINT_POLICY`) et lecture en rafale sans allocation tas.
+  - Anneau d'assemblage vidéo à **4 trames concurrentes**, récupération rapide d'image clé IDR (200 ms) et compensation des micro-coupures Wi-Fi / AWDL.
+- **Pipeline média matériel macOS** :
+  - Décodage matériel `VTDecompressionSession` (**HEVC 10 bits HDR10 BT.2020 PQ**, **HEVC 8 bits**, **H.264**) avec rendu zéro copie `IOSurface` via `AVSampleBufferDisplayLayer`.
+  - Encodage et décodage **Opus 48 kHz natifs Apple `AudioToolbox`** (`kAudioFormatOpus`) + moteur audio `AVAudioEngine` basse latence avec tampon anti-dérive.
+- **DualStream Studio** :
+  - Interface macOS native `NavigationSplitView` avec préréglages Apple Silicon en 1 clic, découverte LAN & Wake-on-LAN, association PIN à 8 chiffres, authentification PSN OAuth2, support DualSense (`GameController` + `CoreHaptics` + gâchettes adaptatives + barre LED) et HUD flottant translucide.
+- **Mises à jour automatiques** intégrées via GitHub Releases (`version.json`).
 
-## Ouvrir, compiler et publier
+## Compilation
 
-- **Xcode** : Ouvrir `DualStream.xcodeproj`, sélectionner le schéma `DualStream` et lancer (`Cmd+R`).
-- **DMG Release local** : `./Scripts/build_dmg.sh 1.0.0` génère `build/DualStream-v1.0.0.dmg` et `build/DualStream-v1.0.0.zip`.
-- **Swift Package / Tests** : `swift test` dans `ChiakiSwift/`.
-- **Release GitHub** : Pousser un tag `v*` (ex: `git tag v1.0.1 && git push origin v1.0.1`) déclenche `.github/workflows/release.yml`.
+```bash
+# Tests unitaires SwiftPM
+swift test
+
+# Build Release + génération du DMG et du ZIP
+./Scripts/build_dmg.sh 1.0.1
+```

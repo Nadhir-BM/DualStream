@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.0",
-  "name": "DualStream v1.0.0",
-  "body": "### Nouveautés DualStream v1.0.0\n- **Lecture à distance PS4 & PS5 native macOS** en Swift / SwiftUI basée sur `libchiaki`.\n- **Décodage vidéo matériel VideoToolbox** (H.264, H.265 et H.265 HDR) + **Audio & Micro Opus** via `AVAudioEngine`.\n- **Support DualSense & manettes natif** (`GameController`, gâchettes adaptatives, `CoreHaptics`, pavé tactile, LED, gyroscope) + clavier/souris.\n- **Remote Play local & PSN Internet** (découverte LAN, Wake-on-LAN, Holepunching, RUDP).\n- **Mises à jour automatiques** via GitHub Releases.",
+  "tag_name": "v1.0.1",
+  "name": "DualStream v1.0.1 — Moteur Natif Apple Silicon Zéro Perte",
+  "body": "### Nouveautés DualStream v1.0.1\n- **Moteur 100 % natif Swift & C/NEON (`DualStreamKit` + `DualStreamCrypto`)** : zéro dépendance externe, uniquement les frameworks système Apple.\n- **Streaming zéro perte** : tampon noyau UDP 6 Mo, priorité temps réel Mach, QoS Wi-Fi Voice (`NET_SERVICE_TYPE_VO`), anneau d'assemblage 4 images concurrentes et reconstruction Cauchy Reed-Solomon accélérée Apple Silicon NEON.\n- **Décodage matériel VideoToolbox** : HEVC, HEVC HDR10 BT.2020 PQ et H.264 zéro copie via `IOSurface` + **Audio & Micro Opus natif** via `AudioToolbox`.\n- **Nouvelle interface DualStream Studio** : espace macOS natif avec barre latérale, préréglages Apple Silicon en 1 clic et HUD flottant translucide.\n- **Mises à jour automatiques** via GitHub Releases.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.0.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.0.dmg"
+      "name": "DualStream-v1.0.1.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.1.dmg"
     },
     {
-      "name": "DualStream-v1.0.0.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.0.zip"
+      "name": "DualStream-v1.0.1.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.1.zip"
     }
   ]
 }

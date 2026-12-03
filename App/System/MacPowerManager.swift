@@ -6,6 +6,7 @@ import IOKit.pwr_mgt
 public final class MacPowerManager {
     private var sleepAssertionID: IOPMAssertionID = 0
     private var hasAssertion = false
+    private var realtimeActivity: NSObjectProtocol?
 
     public var onSystemWillSleep: (() -> Void)?
     public var onSystemDidWake: (() -> Void)?
@@ -24,22 +25,39 @@ public final class MacPowerManager {
         if hasAssertion {
             IOPMAssertionRelease(sleepAssertionID)
         }
+        if let activity = realtimeActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+        }
     }
 
     public func setPreventDisplaySleep(_ prevent: Bool) {
-        if prevent && !hasAssertion {
-            let reason = "Chiaki Remote Play streaming active" as CFString
-            let result = IOPMAssertionCreateWithName(
-                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                reason,
-                &sleepAssertionID
-            )
-            hasAssertion = (result == kIOReturnSuccess)
-        } else if !prevent && hasAssertion {
-            IOPMAssertionRelease(sleepAssertionID)
-            sleepAssertionID = 0
-            hasAssertion = false
+        if prevent {
+            if !hasAssertion {
+                let reason = "DualStream Remote Play streaming active" as CFString
+                let result = IOPMAssertionCreateWithName(
+                    kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                    reason,
+                    &sleepAssertionID
+                )
+                hasAssertion = (result == kIOReturnSuccess)
+            }
+            if realtimeActivity == nil {
+                realtimeActivity = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInteractive, .latencyCritical, .idleDisplaySleepDisabled, .idleSystemSleepDisabled],
+                    reason: "DualStream Low-Latency Remote Play"
+                )
+            }
+        } else {
+            if hasAssertion {
+                IOPMAssertionRelease(sleepAssertionID)
+                sleepAssertionID = 0
+                hasAssertion = false
+            }
+            if let activity = realtimeActivity {
+                ProcessInfo.processInfo.endActivity(activity)
+                realtimeActivity = nil
+            }
         }
     }
 }

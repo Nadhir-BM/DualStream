@@ -1,4 +1,0 @@
-module CChiaki {
-    header "CChiakiBridge.h"
-    export *
-}

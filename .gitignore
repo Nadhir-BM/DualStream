@@ -5,5 +5,4 @@ DerivedData/
 *.xcresult
 *.xcuserdata
 *.xcuserstate
-chiaki-ng-main/build-lib/
 .build-venv/

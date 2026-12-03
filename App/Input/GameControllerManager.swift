@@ -2,8 +2,7 @@ import Foundation
 import GameController
 import CoreHaptics
 import AppKit
-import ChiakiCore
-import CChiaki
+import DualStreamKit
 
 @MainActor
 public final class GameControllerManager: ObservableObject {
@@ -20,7 +19,13 @@ public final class GameControllerManager: ObservableObject {
     public var onStreamMenuShortcut: (() -> Void)?
 
     private var hapticEngines: [ObjectIdentifier: CHHapticEngine] = [:]
+    private var hapticPlayers: [ObjectIdentifier: CHHapticAdvancedPatternPlayer] = [:]
     private var lastRumbleTime: CFAbsoluteTime = 0
+    private var lastMotionTime: CFAbsoluteTime = 0
+    private var lastRumbleValues: (left: UInt8, right: UInt8, multiplier: Float)?
+    private var lastLEDColor: (r: UInt8, g: UInt8, b: UInt8)?
+    private var lastTriggerLeft: (type: UInt8, data: [UInt8])?
+    private var lastTriggerRight: (type: UInt8, data: [UInt8])?
 
     public init() {
         GCController.shouldMonitorBackgroundEvents = true
@@ -53,60 +58,88 @@ public final class GameControllerManager: ObservableObject {
         }
 
         for key in Array(hapticEngines.keys) where !activeIDs.contains(key) {
+            try? hapticPlayers[key]?.stop(atTime: CHHapticTimeImmediate)
+            hapticPlayers.removeValue(forKey: key)
             hapticEngines[key]?.stop(completionHandler: nil)
             hapticEngines.removeValue(forKey: key)
         }
         onStateChanged?()
     }
 
-    public func combinedControllerState() -> ChiakiControllerState {
-        var combined = ChiakiControllerState()
-        chiaki_controller_state_set_idle(&combined)
+    public func combinedControllerState() -> DSGamepadState {
+        var combined = DSGamepadState()
 
         for item in connectedGamepads {
-            var single = readState(from: item.controller)
-            var prev = combined
-            chiaki_controller_state_or(&combined, &prev, &single)
+            let single = readState(from: item.controller)
+            combined = DSGamepadState.merged(combined, single)
         }
         return combined
     }
 
     public func applyRumble(left: UInt8, right: UInt8, multiplier: Float) {
+        if let prev = lastRumbleValues,
+           prev.left == left && prev.right == right && abs(prev.multiplier - multiplier) < 0.01 {
+            return
+        }
+
         let now = CFAbsoluteTimeGetCurrent()
         if (left > 0 || right > 0) && (now - lastRumbleTime) < 0.015 {
             return
         }
         lastRumbleTime = now
+        lastRumbleValues = (left, right, multiplier)
 
         let lowFreq = min(1.0, (Float(left) / 255.0) * multiplier)
         let highFreq = min(1.0, (Float(right) / 255.0) * multiplier)
+        let targetIntensity = max(lowFreq, highFreq)
+        let targetSharpness: Float = highFreq > lowFreq ? 0.75 : 0.25
 
         for item in connectedGamepads {
             guard let engine = ensureHapticEngine(for: item.controller, locality: .default) else { continue }
-            if lowFreq <= 0.001 && highFreq <= 0.001 {
-                engine.stop()
+            if targetIntensity <= 0.001 {
+                if let player = hapticPlayers[item.id] {
+                    try? player.pause(atTime: CHHapticTimeImmediate)
+                } else {
+                    engine.stop(completionHandler: nil)
+                }
                 continue
             }
-            let intensity = CHHapticEventParameter(parameterID: .hapticIntensity, value: max(lowFreq, highFreq))
-            let sharpness = CHHapticEventParameter(parameterID: .hapticSharpness, value: highFreq > lowFreq ? 0.75 : 0.25)
-            let event = CHHapticEvent(eventType: .hapticContinuous, parameters: [intensity, sharpness], relativeTime: 0, duration: 0.25)
-            if let pattern = try? CHHapticPattern(events: [event], parameters: []),
-               let player = try? engine.makePlayer(with: pattern) {
+
+            if let player = ensureHapticPlayer(for: item.id, engine: engine) {
                 try? engine.start()
+                let params = [
+                    CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: targetIntensity, relativeTime: 0),
+                    CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: targetSharpness, relativeTime: 0)
+                ]
+                try? player.sendParameters(params, atTime: CHHapticTimeImmediate)
                 try? player.start(atTime: CHHapticTimeImmediate)
             }
         }
     }
 
     public func applyTriggerEffects(typeLeft: UInt8, left: [UInt8], typeRight: UInt8, right: [UInt8]) {
+        let leftChanged = lastTriggerLeft?.type != typeLeft || lastTriggerLeft?.data != left
+        let rightChanged = lastTriggerRight?.type != typeRight || lastTriggerRight?.data != right
+        guard leftChanged || rightChanged else { return }
+        lastTriggerLeft = (typeLeft, left)
+        lastTriggerRight = (typeRight, right)
+
         for item in connectedGamepads {
             guard let dualSense = item.controller.physicalInputProfile as? GCDualSenseGamepad else { continue }
-            applyAdaptiveTrigger(dualSense.leftTrigger, type: typeLeft, data: left)
-            applyAdaptiveTrigger(dualSense.rightTrigger, type: typeRight, data: right)
+            if leftChanged {
+                applyAdaptiveTrigger(dualSense.leftTrigger, type: typeLeft, data: left)
+            }
+            if rightChanged {
+                applyAdaptiveTrigger(dualSense.rightTrigger, type: typeRight, data: right)
+            }
         }
     }
 
     public func applyLEDColor(r: UInt8, g: UInt8, b: UInt8) {
+        if let prev = lastLEDColor, prev.r == r && prev.g == g && prev.b == b {
+            return
+        }
+        lastLEDColor = (r, g, b)
         for item in connectedGamepads {
             if let light = item.controller.light {
                 light.color = GCColor(red: Float(r) / 255.0, green: Float(g) / 255.0, blue: Float(b) / 255.0)
@@ -115,11 +148,18 @@ public final class GameControllerManager: ObservableObject {
     }
 
     public func resetAllFeedback() {
+        lastRumbleValues = nil
+        lastLEDColor = nil
+        lastTriggerLeft = nil
+        lastTriggerRight = nil
         for item in connectedGamepads {
             if let dualSense = item.controller.physicalInputProfile as? GCDualSenseGamepad {
                 dualSense.leftTrigger.setModeOff()
                 dualSense.rightTrigger.setModeOff()
             }
+        }
+        for player in hapticPlayers.values {
+            try? player.stop(atTime: CHHapticTimeImmediate)
         }
         for engine in hapticEngines.values {
             engine.stop(completionHandler: nil)
@@ -127,15 +167,25 @@ public final class GameControllerManager: ObservableObject {
     }
 
     private func configureCallbacks(for controller: GCController) {
+        controller.handlerQueue = .main
+
         if let extended = controller.extendedGamepad {
             extended.valueChangedHandler = { [weak self] _, _ in
-                Task { @MainActor in self?.onStateChanged?() }
+                MainActor.assumeIsolated {
+                    self?.onStateChanged?()
+                }
             }
         }
         if let motion = controller.motion {
             motion.sensorsActive = true
             motion.valueChangedHandler = { [weak self] _ in
-                Task { @MainActor in self?.onStateChanged?() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    guard (now - self.lastMotionTime) >= 0.008 else { return }
+                    self.lastMotionTime = now
+                    self.onStateChanged?()
+                }
             }
         }
     }
@@ -151,6 +201,22 @@ public final class GameControllerManager: ObservableObject {
         try? engine.start()
         hapticEngines[oid] = engine
         return engine
+    }
+
+    private func ensureHapticPlayer(for oid: ObjectIdentifier, engine: CHHapticEngine) -> CHHapticAdvancedPatternPlayer? {
+        if let existing = hapticPlayers[oid] {
+            return existing
+        }
+        let intensity = CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0)
+        let sharpness = CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5)
+        let event = CHHapticEvent(eventType: .hapticContinuous, parameters: [intensity, sharpness], relativeTime: 0, duration: 10.0)
+        guard let pattern = try? CHHapticPattern(events: [event], parameters: []),
+              let player = try? engine.makeAdvancedPlayer(with: pattern) else {
+            return nil
+        }
+        player.loopEnabled = true
+        hapticPlayers[oid] = player
+        return player
     }
 
     private func applyAdaptiveTrigger(_ trigger: GCDualSenseAdaptiveTrigger, type: UInt8, data: [UInt8]) {
@@ -178,65 +244,64 @@ public final class GameControllerManager: ObservableObject {
         }
     }
 
-    private func readState(from controller: GCController) -> ChiakiControllerState {
-        var state = ChiakiControllerState()
-        chiaki_controller_state_set_idle(&state)
+    private func readState(from controller: GCController) -> DSGamepadState {
+        var state = DSGamepadState()
 
         guard let gp = controller.extendedGamepad else { return state }
-        var buttons: UInt32 = 0
+        var buttons: DSGamepadButtons = []
 
-        if gp.buttonA.isPressed { buttons |= ChiakiControllerButtons.cross.rawValue }
-        if gp.buttonB.isPressed { buttons |= ChiakiControllerButtons.circle.rawValue }
-        if gp.buttonX.isPressed { buttons |= ChiakiControllerButtons.square.rawValue }
-        if gp.buttonY.isPressed { buttons |= ChiakiControllerButtons.triangle.rawValue }
-        if gp.dpad.up.isPressed { buttons |= ChiakiControllerButtons.dpadUp.rawValue }
-        if gp.dpad.down.isPressed { buttons |= ChiakiControllerButtons.dpadDown.rawValue }
-        if gp.dpad.left.isPressed { buttons |= ChiakiControllerButtons.dpadLeft.rawValue }
-        if gp.dpad.right.isPressed { buttons |= ChiakiControllerButtons.dpadRight.rawValue }
-        if gp.leftShoulder.isPressed { buttons |= ChiakiControllerButtons.l1.rawValue }
-        if gp.rightShoulder.isPressed { buttons |= ChiakiControllerButtons.r1.rawValue }
-        if gp.leftThumbstickButton?.isPressed == true { buttons |= ChiakiControllerButtons.l3.rawValue }
-        if gp.rightThumbstickButton?.isPressed == true { buttons |= ChiakiControllerButtons.r3.rawValue }
-        if gp.buttonMenu.isPressed { buttons |= ChiakiControllerButtons.options.rawValue }
-        if gp.buttonOptions?.isPressed == true { buttons |= ChiakiControllerButtons.share.rawValue }
-        if gp.buttonHome?.isPressed == true { buttons |= ChiakiControllerButtons.ps.rawValue }
+        if gp.buttonA.isPressed { buttons.insert(.cross) }
+        if gp.buttonB.isPressed { buttons.insert(.circle) }
+        if gp.buttonX.isPressed { buttons.insert(.square) }
+        if gp.buttonY.isPressed { buttons.insert(.triangle) }
+        if gp.dpad.up.isPressed { buttons.insert(.dpadUp) }
+        if gp.dpad.down.isPressed { buttons.insert(.dpadDown) }
+        if gp.dpad.left.isPressed { buttons.insert(.dpadLeft) }
+        if gp.dpad.right.isPressed { buttons.insert(.dpadRight) }
+        if gp.leftShoulder.isPressed { buttons.insert(.l1) }
+        if gp.rightShoulder.isPressed { buttons.insert(.r1) }
+        if gp.leftThumbstickButton?.isPressed == true { buttons.insert(.l3) }
+        if gp.rightThumbstickButton?.isPressed == true { buttons.insert(.r3) }
+        if gp.buttonMenu.isPressed { buttons.insert(.options) }
+        if gp.buttonOptions?.isPressed == true { buttons.insert(.share) }
+        if gp.buttonHome?.isPressed == true { buttons.insert(.psHome) }
 
         if let dualSense = gp as? GCDualSenseGamepad {
             if dualSense.touchpadButton.isPressed {
-                buttons |= ChiakiControllerButtons.touchpad.rawValue
+                buttons.insert(.touchpad)
             }
             if dualSense.touchpadPrimary.xAxis.value != 0 || dualSense.touchpadPrimary.yAxis.value != 0 {
                 let px = UInt16(max(0, min(1920, (dualSense.touchpadPrimary.xAxis.value + 1.0) * 0.5 * 1920.0)))
                 let py = UInt16(max(0, min(1079, (1.0 - (dualSense.touchpadPrimary.yAxis.value + 1.0) * 0.5) * 1079.0)))
-                _ = chiaki_controller_state_start_touch(&state, px, py)
+                _ = state.beginTouch(x: px, y: py)
             }
         } else if let dualShock = gp as? GCDualShockGamepad {
             if dualShock.touchpadButton.isPressed {
-                buttons |= ChiakiControllerButtons.touchpad.rawValue
+                buttons.insert(.touchpad)
             }
         }
 
         state.buttons = buttons
-        state.l2_state = UInt8(max(0, min(255, gp.leftTrigger.value * 255.0)))
-        state.r2_state = UInt8(max(0, min(255, gp.rightTrigger.value * 255.0)))
+        state.l2Analog = UInt8(max(0, min(255, gp.leftTrigger.value * 255.0)))
+        state.r2Analog = UInt8(max(0, min(255, gp.rightTrigger.value * 255.0)))
 
-        state.left_x = Int16(max(-32767, min(32767, gp.leftThumbstick.xAxis.value * 32767.0)))
-        state.left_y = Int16(max(-32767, min(32767, -gp.leftThumbstick.yAxis.value * 32767.0)))
-        state.right_x = Int16(max(-32767, min(32767, gp.rightThumbstick.xAxis.value * 32767.0)))
-        state.right_y = Int16(max(-32767, min(32767, -gp.rightThumbstick.yAxis.value * 32767.0)))
+        state.leftStickX = Int16(max(-32767, min(32767, gp.leftThumbstick.xAxis.value * 32767.0)))
+        state.leftStickY = Int16(max(-32767, min(32767, -gp.leftThumbstick.yAxis.value * 32767.0)))
+        state.rightStickX = Int16(max(-32767, min(32767, gp.rightThumbstick.xAxis.value * 32767.0)))
+        state.rightStickY = Int16(max(-32767, min(32767, -gp.rightThumbstick.yAxis.value * 32767.0)))
 
         if let motion = controller.motion, motion.hasGravityAndUserAcceleration {
-            state.gyro_x = Float(motion.rotationRate.x)
-            state.gyro_y = Float(motion.rotationRate.y)
-            state.gyro_z = Float(motion.rotationRate.z)
-            state.accel_x = Float(motion.acceleration.x)
-            state.accel_y = Float(motion.acceleration.y)
-            state.accel_z = Float(motion.acceleration.z)
+            state.gyroX = Float(motion.rotationRate.x)
+            state.gyroY = Float(motion.rotationRate.y)
+            state.gyroZ = Float(motion.rotationRate.z)
+            state.accelX = Float(motion.acceleration.x)
+            state.accelY = Float(motion.acceleration.y)
+            state.accelZ = Float(motion.acceleration.z)
             if motion.hasAttitude {
-                state.orient_x = Float(motion.attitude.x)
-                state.orient_y = Float(motion.attitude.y)
-                state.orient_z = Float(motion.attitude.z)
-                state.orient_w = Float(motion.attitude.w)
+                state.orientX = Float(motion.attitude.x)
+                state.orientY = Float(motion.attitude.y)
+                state.orientZ = Float(motion.attitude.z)
+                state.orientW = Float(motion.attitude.w)
             }
         }
 

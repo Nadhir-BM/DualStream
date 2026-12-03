@@ -1,65 +1,60 @@
 import SwiftUI
+import AppKit
 
 @main
 struct DualStreamApp: App {
     @StateObject private var appState = AppState()
-    @ObservedObject private var updateManager = UpdateManager.shared
 
     var body: some Scene {
-        WindowGroup {
-            Group {
-                if appState.isStreaming {
-                    StreamWindowView()
-                } else {
-                    MainView()
-                }
-            }
-            .environmentObject(appState)
-            .environmentObject(appState.settingsStore)
-            .frame(minWidth: 780, minHeight: 520)
+        WindowGroup("DualStream", id: "studio") {
+            StudioWorkspaceView()
+                .environmentObject(appState)
+                .frame(minWidth: 920, minHeight: 620)
         }
+        .windowStyle(.titleBar)
+        .defaultSize(width: 1080, height: 700)
         .commands {
+            CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
                 Button("Rechercher des mises à jour…") {
-                    updateManager.checkForUpdates(manual: true)
+                    appState.updateManager.checkForUpdates(manual: true)
                 }
             }
-
-            CommandMenu("Stream") {
-                Button("Bouton PS (Home)") {
-                    appState.sendPSHome()
+            CommandMenu("Streaming") {
+                Button("Rafraîchir l'image (Image clé IDR)") {
+                    appState.requestIDRKeyframe()
                 }
-                .disabled(!appState.isConnected)
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!appState.isStreaming)
 
-                Button(appState.isMicMuted ? "Activer le micro" : "Couper le micro") {
-                    appState.toggleMicrophone()
+                Button(appState.isAudioMuted ? "Activer le son" : "Couper le son") {
+                    appState.toggleAudioMute()
                 }
-                .disabled(!appState.isConnected)
+                .keyboardShortcut("m", modifiers: [.command])
+                .disabled(!appState.isStreaming)
 
-                Button("Rafraîchir l'image (IDR)") {
-                    appState.requestIDR()
+                Button("Bouton PlayStation (Accueil)") {
+                    appState.sendPSButton()
                 }
-                .disabled(!appState.isConnected)
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+                .disabled(!appState.isStreaming)
 
                 Divider()
 
-                Button("Menu du stream") {
-                    appState.streamMenuOpen.toggle()
+                Button("Déconnecter la session") {
+                    appState.disconnect(enterStandby: false)
                 }
-                .keyboardShortcut("o", modifiers: [.control])
-                .disabled(!appState.isStreaming)
-
-                Button("Déconnecter") {
-                    appState.requestDisconnect()
-                }
-                .disabled(!appState.isStreaming)
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+                .disabled(!appState.isStreaming && !appState.isConnecting)
             }
         }
 
-        Settings {
-            SettingsView()
+        WindowGroup("DualStream — Flux", id: "stream") {
+            StreamStageView()
                 .environmentObject(appState)
-                .environmentObject(appState.settingsStore)
+                .frame(minWidth: 960, minHeight: 540)
         }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 720)
     }
 }

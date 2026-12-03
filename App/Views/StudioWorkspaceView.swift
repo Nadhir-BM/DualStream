@@ -1,0 +1,740 @@
+import SwiftUI
+import AppKit
+import DualStreamKit
+
+public enum StudioSection: String, CaseIterable, Identifiable {
+    case consoles = "Consoles"
+    case video = "Vidéo & Codec"
+    case audioInput = "Audio & Manette"
+    case psnAccount = "Compte PSN"
+    case updates = "Mises à jour"
+    case diagnostics = "Diagnostic"
+
+    public var id: String { rawValue }
+
+    public var iconName: String {
+        switch self {
+        case .consoles: return "gamecontroller.fill"
+        case .video: return "sparkles.tv.fill"
+        case .audioInput: return "waveform.and.mic"
+        case .psnAccount: return "person.crop.circle.badge.checkmark"
+        case .updates: return "arrow.down.circle.fill"
+        case .diagnostics: return "waveform.path.ecg.rectangle"
+        }
+    }
+}
+
+public struct StudioWorkspaceView: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject private var updateManager = UpdateManager.shared
+    @Environment(\.openWindow) private var openWindow
+
+    @State private var selectedSection: StudioSection = .consoles
+    @State private var showPairingSheet = false
+    @State private var pairingTargetHost = ""
+    @State private var pairingTargetPlatform: DSConsolePlatform = .ps5
+    @State private var showManualSheet = false
+    @State private var showPSNSheet = false
+    @State private var logSearchText = ""
+
+    public init() {}
+
+    public var body: some View {
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .navigationSplitViewStyle(.balanced)
+        .sheet(isPresented: $showPairingSheet) {
+            ConsolePairingModal(
+                initialHost: pairingTargetHost,
+                initialPlatform: pairingTargetPlatform
+            )
+            .environmentObject(appState)
+        }
+        .sheet(isPresented: $showManualSheet) {
+            ManualEndpointModal()
+                .environmentObject(appState)
+        }
+        .sheet(isPresented: $showPSNSheet) {
+            PSNAuthModal()
+                .environmentObject(appState)
+        }
+    }
+
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        List(StudioSection.allCases, selection: $selectedSection) { section in
+            HStack(spacing: 10) {
+                Image(systemName: section.iconName)
+                    .frame(width: 18)
+                Text(section.rawValue)
+                Spacer()
+                if section == .consoles && !appState.consoleCards.isEmpty {
+                    Text("\(appState.consoleCards.count)")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
+                }
+                if section == .updates && updateManager.state.hasUpdateAvailable {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 8, height: 8)
+                }
+            }
+            .tag(section)
+            .padding(.vertical, 2)
+        }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 250)
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Divider()
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(appState.isStreaming ? Color.green : (appState.isConnecting ? Color.orange : Color.secondary.opacity(0.4)))
+                        .frame(width: 8, height: 8)
+                    Text(appState.isStreaming ? "En cours • \(appState.activeConsoleName)" : appState.statusMessage)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            }
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    // MARK: - Detail Switcher
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch selectedSection {
+        case .consoles:
+            consolesView
+        case .video:
+            videoSettingsView
+        case .audioInput:
+            audioAndControllerView
+        case .psnAccount:
+            psnAccountView
+        case .updates:
+            updatesView
+        case .diagnostics:
+            diagnosticsView
+        }
+    }
+
+    // MARK: - 1. Consoles Dashboard
+
+    private var consolesView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("DualStream Studio")
+                            .font(.largeTitle.weight(.bold))
+                        Text("Streaming PlayStation natif Apple Silicon • Moteur zéro perte FEC NEON")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HStack(spacing: 10) {
+                        Button {
+                            showManualSheet = true
+                        } label: {
+                            Label("IP Manuelle", systemImage: "plus")
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            pairingTargetHost = ""
+                            pairingTargetPlatform = .ps5
+                            showPairingSheet = true
+                        } label: {
+                            Label("Associer (PIN)", systemImage: "link.badge.plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+
+                if case .updateAvailable(let version, _, _) = updateManager.state {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.tint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("DualStream v\(version) est disponible")
+                                .font(.headline)
+                            Text("Téléchargez et installez la mise à jour en un clic.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Voir la mise à jour") {
+                            selectedSection = .updates
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(14)
+                    .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                }
+
+                if let error = appState.lastError {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                        Text(error)
+                            .font(.callout)
+                        Spacer()
+                        Button {
+                            appState.lastError = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(12)
+                    .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                if appState.isAWDLRunning {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .foregroundStyle(.orange)
+                        Text("Interface AirDrop/AWDL active : DualStream compense automatiquement les micro-sauts Wi-Fi grâce au tampon UDP 6 Mo et au FEC NEON immédiat.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                if appState.consoleCards.isEmpty {
+                    emptyConsolesPlaceholder
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 310, maximum: 460), spacing: 16)], spacing: 16) {
+                        ForEach(appState.consoleCards) { card in
+                            consoleCardView(card)
+                        }
+                    }
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    private var emptyConsolesPlaceholder: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .font(.system(size: 40))
+                .foregroundStyle(.secondary)
+            Text("Recherche de consoles PlayStation sur le réseau local…")
+                .font(.headline)
+            Text("Assurez-vous que votre PS5 ou PS4 est allumée ou en mode repos sur le même réseau Wi-Fi / Ethernet, ou ajoutez son adresse IP manuellement.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+            HStack(spacing: 12) {
+                Button("Ajouter une IP manuelle") {
+                    showManualSheet = true
+                }
+                .buttonStyle(.bordered)
+                Button("Configurer mon compte PSN") {
+                    showPSNSheet = true
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 52)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func consoleCardView(_ card: ConsoleCardModel) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(card.isPS5 ? Color.blue.opacity(0.15) : Color.indigo.opacity(0.15))
+                        .frame(width: 46, height: 46)
+                    Image(systemName: card.isPS5 ? "playstation.logo" : "gamecontroller.fill")
+                        .font(.title2)
+                        .foregroundStyle(card.isPS5 ? .blue : .indigo)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(card.name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Text(card.isPS5 ? "PS5" : "PS4")
+                            .font(.caption2.weight(.bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.secondary.opacity(0.15), in: Capsule())
+                    }
+                    Text(card.hostAddress)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(stateColor(card.state))
+                            .frame(width: 7, height: 7)
+                        Text(card.statusLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                if card.isPaired {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                        .help("Console associée")
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                if card.isPaired {
+                    Button {
+                        appState.connect(to: card)
+                        openWindow(id: "stream")
+                    } label: {
+                        Label("Jouer", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(appState.isConnecting)
+
+                    if card.state == .standby || card.state == .unknown {
+                        Button {
+                            appState.wakeConsole(card)
+                        } label: {
+                            Image(systemName: "power")
+                        }
+                        .buttonStyle(.bordered)
+                        .help("Réveiller la console")
+                    }
+                } else {
+                    Button {
+                        pairingTargetHost = card.hostAddress
+                        pairingTargetPlatform = card.platform
+                        showPairingSheet = true
+                    } label: {
+                        Label("Associer avec PIN", systemImage: "key.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+                if let manualID = card.manualEntryID {
+                    Button(role: .destructive) {
+                        appState.removeManualEndpoint(id: manualID)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .help("Supprimer l'hôte manuel")
+                }
+            }
+        }
+        .padding(16)
+        .background(.background, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+    }
+
+    private func stateColor(_ state: DSConsolePowerState) -> Color {
+        switch state {
+        case .ready: return .green
+        case .standby: return .orange
+        case .unknown: return .gray
+        }
+    }
+
+    // MARK: - 2. Video & Codec Settings
+
+    private var videoSettingsView: some View {
+        Form {
+            Section("Préréglages Apple Silicon (1 clic)") {
+                ForEach(MacPerformancePreset.allCases) { preset in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(preset.title).font(.headline)
+                            Text(preset.summary).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Appliquer") {
+                            appState.settings.applyPerformancePreset(preset)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+
+            Section("Profil PlayStation 5 (Décodage matériel VideoToolbox)") {
+                Picker("Codec vidéo", selection: $appState.settings.preferences.localPS5Profile.codec) {
+                    ForEach(DSVideoCodec.allCases) { codec in
+                        Text(codec.displayName).tag(codec)
+                    }
+                }
+                Picker("Résolution", selection: $appState.settings.preferences.localPS5Profile.resolution) {
+                    ForEach(DSResolutionPreset.allCases) { res in
+                        Text(res.displayName).tag(res)
+                    }
+                }
+                Picker("Fréquence d'images", selection: $appState.settings.preferences.localPS5Profile.frameRate) {
+                    ForEach(DSFrameRatePreset.allCases) { fps in
+                        Text(fps.displayName).tag(fps)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Débit cible (Bitrate)")
+                        Spacer()
+                        Text("\(appState.settings.preferences.localPS5Profile.bitrateKbps / 1000) Mbps")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(appState.settings.preferences.localPS5Profile.bitrateKbps) },
+                            set: { appState.settings.preferences.localPS5Profile.bitrateKbps = UInt32($0) }
+                        ),
+                        in: 6_000...50_000,
+                        step: 1_000
+                    )
+                }
+            }
+
+            Section("Profil PlayStation 4") {
+                Picker("Résolution PS4", selection: $appState.settings.preferences.localPS4Profile.resolution) {
+                    ForEach(DSResolutionPreset.allCases) { res in
+                        Text(res.displayName).tag(res)
+                    }
+                }
+                Picker("Fréquence PS4", selection: $appState.settings.preferences.localPS4Profile.frameRate) {
+                    ForEach(DSFrameRatePreset.allCases) { fps in
+                        Text(fps.displayName).tag(fps)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Débit cible PS4")
+                        Spacer()
+                        Text("\(appState.settings.preferences.localPS4Profile.bitrateKbps / 1000) Mbps")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(appState.settings.preferences.localPS4Profile.bitrateKbps) },
+                            set: { appState.settings.preferences.localPS4Profile.bitrateKbps = UInt32($0) }
+                        ),
+                        in: 4_000...30_000,
+                        step: 1_000
+                    )
+                }
+            }
+
+            Section("Résilience zéro perte & Affichage") {
+                Picker("Mise à l'échelle vidéo", selection: $appState.settings.preferences.displayMode) {
+                    ForEach(VideoDisplayMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                Toggle("Afficher la barre télémétrie HUD pendant le jeu", isOn: $appState.settings.preferences.showHUDStats)
+                Toggle("Demande d'image clé IDR ultra-rapide si FEC insuffisant", isOn: $appState.settings.preferences.requestIDROnFECFailure)
+                Toggle("Abaissement automatique du débit en cas de congestion", isOn: $appState.settings.preferences.autoDowngradeBitrate)
+                Toggle("Empêcher la mise en veille du Mac pendant le streaming", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Vidéo & Codec")
+    }
+
+    // MARK: - 3. Audio & Controller Settings
+
+    private var audioAndControllerView: some View {
+        Form {
+            Section("Audio Opus natif Apple AudioToolbox") {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Volume de sortie")
+                        Spacer()
+                        Text("\(Int(appState.settings.preferences.audioVolume * 100))%")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $appState.settings.preferences.audioVolume, in: 0...1.5, step: 0.05)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Tampon audio anti-coupure")
+                        Spacer()
+                        Text("\(appState.settings.preferences.audioBufferFrames) éch. (\(appState.settings.preferences.audioBufferFrames / 48) ms)")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(appState.settings.preferences.audioBufferFrames) },
+                            set: { appState.settings.preferences.audioBufferFrames = Int($0) }
+                        ),
+                        in: 480...2400,
+                        step: 240
+                    )
+                }
+                Toggle("Activer le microphone au démarrage de la session", isOn: $appState.settings.preferences.enableMicrophone)
+            }
+
+            Section("Manette DualSense / DualShock & Clavier") {
+                HStack {
+                    Label("Manettes détectées", systemImage: "gamecontroller")
+                    Spacer()
+                    Text(appState.controllerManager.connectedGamepads.isEmpty
+                         ? "Aucune (Clavier/Souris actif)"
+                         : appState.controllerManager.connectedGamepads.map(\.name).joined(separator: ", "))
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Activer les fonctions DualSense (vibrations & barre lumineuse)", isOn: $appState.settings.preferences.enableDualSenseFeatures)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Intensité des vibrations")
+                        Spacer()
+                        Text("\(Int(appState.settings.preferences.rumbleIntensity * 100))%")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $appState.settings.preferences.rumbleIntensity, in: 0...1.0, step: 0.1)
+                }
+                Toggle("Activer le clavier distant PlayStation", isOn: $appState.settings.preferences.enableRemoteKeyboard)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Audio & Manette")
+    }
+
+    // MARK: - 4. PSN Account & Paired Consoles
+
+    private var psnAccountView: some View {
+        Form {
+            Section("Identifiant PlayStation Network") {
+                if !appState.settings.activeAccountIDBase64.isEmpty {
+                    HStack {
+                        Label("Account ID PSN (Base64)", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Text(appState.settings.activeAccountIDBase64)
+                            .font(.body.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    if let userID = appState.settings.preferences.psnCredentials?.userIDDecimal, !userID.isEmpty {
+                        HStack {
+                            Text("User ID numérique")
+                            Spacer()
+                            Text(userID)
+                                .font(.body.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    HStack {
+                        Button("Reconnecter PSN…") {
+                            showPSNSheet = true
+                        }
+                        Spacer()
+                        Button("Effacer le compte PSN", role: .destructive) {
+                            appState.settings.preferences.psnCredentials = nil
+                            appState.settings.preferences.manualPSNAccountIDBase64 = ""
+                        }
+                    }
+                } else {
+                    Text("Aucun compte PSN connecté. Connectez-vous pour associer facilement vos consoles PS5/PS4 par code PIN.")
+                        .foregroundStyle(.secondary)
+                    Button("Connecter mon compte PSN…") {
+                        showPSNSheet = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+
+            Section("Consoles associées (\(appState.settings.preferences.pairedConsoles.count))") {
+                if appState.settings.preferences.pairedConsoles.isEmpty {
+                    Text("Aucune console associée pour le moment.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(appState.settings.preferences.pairedConsoles) { console in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(console.serverNickname).font(.headline)
+                                Text("\(console.platform.isPS5 ? "PlayStation 5" : "PlayStation 4") • MAC \(console.macAddressHex)")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                appState.removePairedConsole(mac: console.serverMAC)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Compte PSN")
+    }
+
+    // MARK: - 5. Native GitHub Releases Updater
+
+    private var updatesView: some View {
+        Form {
+            Section("Version installée") {
+                HStack {
+                    Text("DualStream")
+                    Spacer()
+                    Text("v\(updateManager.currentAppVersion)")
+                        .font(.body.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Vérifier automatiquement les mises à jour au lancement", isOn: $updateManager.autoCheckEnabled)
+            }
+
+            Section("État des mises à jour GitHub Releases") {
+                switch updateManager.state {
+                case .idle:
+                    Text("Aucune vérification effectuée récemment.")
+                        .foregroundStyle(.secondary)
+                case .checking:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Recherche d'une nouvelle version…")
+                    }
+                case .upToDate(let version):
+                    Label("DualStream v\(version) est à jour.", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                case .updateAvailable(let version, let notes, _):
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Nouvelle version disponible : v\(version)", systemImage: "sparkles")
+                            .font(.headline)
+                            .foregroundStyle(.tint)
+                        if !notes.isEmpty {
+                            Text(notes)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("Télécharger et installer v\(version)") {
+                            updateManager.downloadAndInstall()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                case .downloading(let progress):
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Téléchargement de la mise à jour : \(Int(progress * 100))%")
+                        ProgressView(value: progress)
+                    }
+                case .readyToRestart(let version):
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("v\(version) prête à être installée.", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(.green)
+                        Button("Installer et redémarrer maintenant") {
+                            updateManager.applyUpdateAndRelaunch()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                case .installing:
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Installation atomique en cours…")
+                    }
+                case .error(let message):
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+
+                Button("Rechercher des mises à jour") {
+                    updateManager.checkForUpdates(manual: true)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Mises à jour")
+    }
+
+    // MARK: - 6. Telemetry & Diagnostics
+
+    private var diagnosticsView: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                TextField("Filtrer les journaux…", text: $logSearchText)
+                    .textFieldStyle(.roundedBorder)
+                Toggle("Mode verbeux", isOn: $appState.settings.preferences.verboseLogging)
+                    .toggleStyle(.checkbox)
+                Button("Copier") {
+                    let allText = filteredLogs.map { "[\($0.severity.badge)] [\($0.subsystem)] \($0.message)" }.joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(allText, forType: .string)
+                }
+                Button("Effacer") {
+                    appState.clearLogs()
+                }
+            }
+            .padding(14)
+
+            Divider()
+
+            List(filteredLogs) { entry in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(entry.severity.badge)
+                        .font(.caption2.monospaced().weight(.bold))
+                        .foregroundStyle(severityColor(entry.severity))
+                        .frame(width: 52, alignment: .leading)
+                    Text(entry.subsystem)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 82, alignment: .leading)
+                    Text(entry.message)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+            }
+            .listStyle(.inset)
+        }
+    }
+
+    private var filteredLogs: [DSLogRecord] {
+        guard !logSearchText.isEmpty else { return appState.logs }
+        return appState.logs.filter {
+            $0.message.localizedCaseInsensitiveContains(logSearchText)
+            || $0.subsystem.localizedCaseInsensitiveContains(logSearchText)
+        }
+    }
+
+    private func severityColor(_ severity: DSLogSeverity) -> Color {
+        switch severity {
+        case .error: return .red
+        case .warning: return .orange
+        case .info: return .blue
+        case .debug, .verbose: return .secondary
+        }
+    }
+}
