@@ -67,6 +67,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     /// every following P-frame fails with kVTVideoDecoderBadDataErr until the next keyframe. In that
     /// state we stop feeding the decoder and re-request an IDR every second (same as chiaki-ng).
     private var awaitingKeyframe = false
+    /// Frames received but not sent to the decoder (waiting for a keyframe): they still took display slots.
+    private var skippedSlots = 0
     private var lastAwaitIDRRequest: CFAbsoluteTime = 0
     private var resetGeneration: UInt64 = 0
 
@@ -106,6 +108,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         resetGeneration &+= 1
         inFlightFrames = 0
         awaitingKeyframe = false
+        skippedSlots = 0
         os_unfair_lock_unlock(inFlightLock)
 
         lock.lock()
@@ -295,6 +298,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             awaitingKeyframe = true
         }
         if awaitingKeyframe {
+            skippedSlots += 1 + Int(max(0, framesLost))
             let now = CFAbsoluteTimeGetCurrent()
             let shouldAsk = now - lastAwaitIDRRequest >= 1.0
             if shouldAsk { lastAwaitIDRRequest = now }
@@ -303,6 +307,9 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             return true
         }
         inFlightFrames = pending + 1
+        // Display slots this frame stands for: itself, frames lost before it, frames we skipped.
+        let slots = 1 + Int(max(0, framesLost)) + skippedSlots
+        skippedSlots = 0
         os_unfair_lock_unlock(inFlightLock)
 
         guard let sampleBuffer = createCompressedSampleBuffer(
@@ -324,7 +331,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 formatDescription: fmtDesc,
                 formatGeneration: fmtGen,
                 codec: activeCodec,
-                resetGeneration: generation
+                resetGeneration: generation,
+                slots: slots
             )
         }
         return true
@@ -335,7 +343,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         formatDescription: CMVideoFormatDescription,
         formatGeneration: UInt64,
         codec: DSVideoCodec,
-        resetGeneration: UInt64
+        resetGeneration: UInt64,
+        slots: Int
     ) {
         defer { decrementInFlight(generation: resetGeneration) }
 
@@ -389,7 +398,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         lock.unlock()
 
         if codec != .hevcHDR10, let presenter = metalPresenter {
-            presenter.submit(pixelBuffer)
+            presenter.submit(pixelBuffer, slots: slots)
             return
         }
 

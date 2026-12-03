@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.9",
-  "name": "DualStream v1.0.9 — DualStream Motion Flow",
-  "body": "### DualStream v1.0.9 — Nouvelle génération d'images : DualStream Motion Flow\n\n- **Nouvelle technologie de génération d'images : DualStream Motion Flow.** Elle estime le mouvement sur le GPU (flux optique Metal), puis crée les images intermédiaires : 30 → 60 FPS, ou 60 → 120 FPS sur écran 120 Hz.\n- **Fonctionne sur tous les Mac Apple Silicon**, sans macOS 26, contrairement à l'interpolation d'Apple, qui reste disponible.\n- **Suit les mouvements de caméra** (panoramiques jusqu'à ~100 px par image), et l'interface du jeu reste nette.\n- **Rapide** : environ 3 à 7 ms par image générée sur un Mac M3. Si le Mac est trop chargé, DualStream repasse automatiquement en affichage normal.\n- À activer dans **Vidéo → Fluidité & Netteté → Génération d'images**. Compatible avec AMD FSR 1 et MetalFX.\n- Inclut la réparation de Remote Play de la v1.0.8.",
+  "tag_name": "v1.0.10",
+  "name": "DualStream v1.0.10 — Image beaucoup plus fluide",
+  "body": "### DualStream v1.0.10 — Image beaucoup plus fluide\n\n- **Nouveau tampon anti-saccades.** Chaque image est maintenant placée sur une horloge lissée qui suit le rythme de la console, puis affichée pile sur un rafraîchissement de l'écran. Les variations du Wi-Fi et du temps de génération ne provoquent plus d'à-coups.\n- **Génération d'images en continu.** Les images sont traitées à la chaîne : plus d'image source affichée sans son image intermédiaire, et plus d'images intermédiaires jetées. En simulation, sur un flux 30 → 60 FPS avec Apple Frame Generation, les images irrégulières passent de ~32 % à moins de 1 %.\n- **DualStream Motion Flow ~40 % plus rapide** (≈ 2 ms par image générée sur M3), en réutilisant les calculs de l'image précédente.\n- **Plus de clignotement marche/arrêt** de la génération d'images quand le Mac est trop chargé : DualStream réduit d'abord le multiplicateur (×4 → ×3 → ×2), puis fait des pauses de plus en plus longues.\n- **Le lissage s'applique aussi sans génération d'images** ni upscaling.\n- **Nouvelle option « Anti-saccades renforcé »** (Vidéo → Fluidité & Netteté), activée par défaut. Elle donne une image parfaitement régulière, au prix d'environ 10 à 20 ms de latence en plus. Désactivez-la pour les jeux compétitifs.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.9.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.9.dmg"
+      "name": "DualStream-v1.0.10.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.10.dmg"
     },
     {
-      "name": "DualStream-v1.0.9.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.9.zip"
+      "name": "DualStream-v1.0.10.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.10.zip"
     }
   ]
 }

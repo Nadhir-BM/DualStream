@@ -637,6 +637,13 @@ public struct StudioWorkspaceView: View {
                 }
             }
 
+            Toggle("Anti-saccades renforcé", isOn: $appState.settings.preferences.strongFramePacing)
+            Text(prefs.strongFramePacing
+                 ? "Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus)."
+                 : "Latence minimale : quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
             LabeledContent("Résultat", value: prefs.frameGeneration != .off && multiplier > 1
                 ? "\(streamFPS) FPS reçus → \(streamFPS * multiplier) FPS affichés (×\(multiplier))"
                 : "\(streamFPS) FPS reçus → \(min(streamFPS, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : maxHz)) FPS affichés")

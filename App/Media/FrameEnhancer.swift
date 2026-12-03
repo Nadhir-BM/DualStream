@@ -85,12 +85,15 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     /// Desired displayed FPS (0 = as many as the screen allows).
     public var targetDisplayFPS: Int = 0
     public var sharpness: Float = 0.8
+    /// Jitter buffer: true = ~99.5 % of frames perfectly on time (a little more latency), false = lower latency.
+    public var strongPacing: Bool = true
 
-    public init(upscaler: VideoUpscaler = .off, frameGeneration: FrameGenerationMode = .off, targetDisplayFPS: Int = 0, sharpness: Float = 0.8) {
+    public init(upscaler: VideoUpscaler = .off, frameGeneration: FrameGenerationMode = .off, targetDisplayFPS: Int = 0, sharpness: Float = 0.8, strongPacing: Bool = true) {
         self.upscaler = upscaler
         self.frameGeneration = frameGeneration
         self.targetDisplayFPS = targetDisplayFPS
         self.sharpness = sharpness
+        self.strongPacing = strongPacing
     }
 
     public var needsMetalPipeline: Bool { upscaler != .off || frameGeneration != .off }
@@ -584,10 +587,130 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
     }
 }
 
+// MARK: - Frame pacing
+
+/// Schedules frames on a smoothed source clock plus an adaptive playout delay, so that every frame lands
+/// on a regular vsync even when packets arrive with jitter or generation time varies.
+struct FramePacer<Payload> {
+    struct Entry { let payload: Payload; let displayAt: CFTimeInterval }
+
+    private(set) var queue: [Entry] = []
+    /// Playout delay added to the source clock: covers generation time and network jitter, and keeps due
+    /// times in the middle of a refresh interval (no flip-flop between two vsyncs).
+    private(set) var delay: CFTimeInterval = 0.008
+    var nominalInterval: CFTimeInterval
+    /// Time between a display-link callback and the presentation it prepares.
+    var leadTime: CFTimeInterval = 1.0 / 60.0
+    var refreshPeriod: CFTimeInterval = 1.0 / 60.0
+    /// Any past presentation time: anchors the vsync grid.
+    var vsyncReference: CFTimeInterval = 0
+    /// Share of frame groups that must be ready in time (the rest costs one repeated frame each).
+    var coverage: Double = 0.99
+    private(set) var lateGroups = 0
+    private var lastSlot: CFTimeInterval?
+    /// Recent margins (time to spare before the refresh a group is shown at).
+    private var margins: [CFTimeInterval] = []
+    private var groupsSinceReset = 0
+
+    init(nominalInterval: CFTimeInterval) {
+        self.nominalInterval = nominalInterval
+    }
+
+    mutating func reset() {
+        queue.removeAll()
+        lastSlot = nil
+        delay = 0.008
+        margins.removeAll()
+        groupsSinceReset = 0
+        lateGroups = 0
+    }
+
+    /// First presentation time at or after `t`.
+    private func vsync(after t: CFTimeInterval) -> CFTimeInterval {
+        let p = max(refreshPeriod, 0.001)
+        return vsyncReference + (((t - vsyncReference) / p) - 1e-6).rounded(.up) * p
+    }
+
+    /// Places a source frame on the smoothed clock. `slots` = 1 + frames missing just before it.
+    mutating func slot(forArrival arrival: CFTimeInterval, slots: Int) -> (previous: CFTimeInterval, current: CFTimeInterval) {
+        guard let last = lastSlot else {
+            lastSlot = arrival
+            return (arrival - nominalInterval, arrival)
+        }
+        var slot = last + Double(max(1, slots)) * nominalInterval
+        let error = arrival - slot
+        if error > 6 * nominalInterval {
+            // Long stall: start a new timeline from this frame.
+            slot = arrival
+        } else if error < -2 * nominalInterval {
+            // Burst after a stall: we are behind real time, let the backlog through quickly.
+            slot = max(arrival, last + 0.001)
+        } else {
+            // Slow phase-locked loop: follows the console clock, ignores network jitter.
+            slot += max(-0.001, min(0.001, error * 0.03))
+        }
+        lastSlot = slot
+        return (last, slot)
+    }
+
+    /// Adds frames in order: generated ones evenly spread over (previous, current), the source frame at `current`.
+    mutating func enqueue(_ payloads: [Payload], previous: CFTimeInterval, current: CFTimeInterval, now: CFTimeInterval) {
+        guard !payloads.isEmpty else { return }
+        let step = (current - previous) / Double(payloads.count)
+        let firstDue = previous + step + delay
+        // Spare time before the display-link callback that prepares the refresh this frame belongs to.
+        let margin = vsync(after: firstDue) - leadTime - now
+        groupsSinceReset += 1
+        if margin < 0 { lateGroups += 1 }
+        if groupsSinceReset <= 20 {
+            // Start-up: converge quickly.
+            if margin < 0.0005 { delay = min(0.12, delay + (0.001 - margin)) }
+        } else {
+            margins.append(margin)
+            if margins.count >= 120 {
+                // Cover `coverage` of groups: a rare outlier costs one repeated frame, not permanent latency.
+                let sorted = margins.sorted()
+                let low = sorted[min(sorted.count - 1, Int(Double(sorted.count) * (1 - coverage)))]
+                if low < 0.0005 {
+                    delay = min(0.12, delay + (0.001 - low))
+                } else if low > refreshPeriod + 0.002 {
+                    // A whole refresh to spare: show everything one refresh earlier.
+                    delay = max(0.001, delay - refreshPeriod)
+                }
+                margins.removeAll(keepingCapacity: true)
+            }
+        }
+        let base = previous + delay
+        // Newer content always wins over older content still waiting.
+        queue.removeAll { $0.displayAt >= base + step }
+        for (i, p) in payloads.enumerated() {
+            queue.append(Entry(payload: p, displayAt: base + step * Double(i + 1)))
+        }
+        if queue.count > 12 { queue.removeFirst(queue.count - 12) }
+    }
+
+    /// Frame to show at the presentation time `target` (nil = keep the current one).
+    mutating func select(target: CFTimeInterval) -> Payload? {
+        var chosen: Entry?
+        while let first = queue.first, first.displayAt <= target {
+            chosen = first
+            queue.removeFirst()
+        }
+        guard let chosen else { return nil }
+        // Keep due times near the middle of a refresh interval: jitter then never flips a frame
+        // between two vsyncs. Only nudges within the interval, so latency is unchanged.
+        let x = (target - chosen.displayAt) / refreshPeriod
+        if x <= 1 {
+            delay += max(-0.0002, min(0.0002, (x - 0.5) * refreshPeriod * 0.05))
+        }
+        return chosen.payload
+    }
+}
+
 // MARK: - Presenter
 
 /// Displays decoded frames through Metal with optional upscaling and frame generation,
-/// paced by a CAMetalDisplayLink at the target refresh rate.
+/// paced by a CAMetalDisplayLink and a jitter buffer.
 public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     public let pipeline: MetalImagePipeline
     public private(set) var settings = FrameEnhancementSettings()
@@ -603,23 +726,25 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     private var displayLink: CAMetalDisplayLink?
     private var linkThread: Thread?
 
-    private struct QueuedFrame { let frame: EnhancedFrame; let displayAt: CFTimeInterval }
-    private var queue: [QueuedFrame] = []
+    private var pacer = FramePacer<EnhancedFrame>(nominalInterval: 1.0 / 60.0)
     private var lastShown: EnhancedFrame?
     private var needsRedraw = false
+    private var lastTarget: CFTimeInterval = 0
 
     private var previousSource: CVPixelBuffer?
-    private var lastArrival: CFTimeInterval = 0
-    private var sourceInterval: CFTimeInterval = 1.0 / 60.0
     private var generator: FrameGenerator?
     private var generatorKey: String = ""
-    private var generationBusy = false
+    /// Generation jobs queued or running (they run one after the other, in order).
+    private var pendingJobs = 0
+    /// Bumped by reset(): jobs from an older stream must not show anything.
+    private var epoch: UInt64 = 0
     /// Average time to generate the in-between frames for one source frame.
     private var emaGenerationTime: CFTimeInterval = 0
     private var generationSamples = 0
     private var generationDisabledUntil: CFTimeInterval = 0
-    private var submitSequence: UInt64 = 0
-    private var lastEnqueuedSequence: UInt64 = 0
+    /// Highest multiplier this Mac sustained for the current stream (lowered instead of switching off).
+    private var multiplierCap = Int.max
+    private var disableCount = 0
     private let generationQueue = DispatchQueue(label: "com.nadhir.dualstream.framegen", qos: .userInteractive)
     private var workingTexture: MTLTexture?
 
@@ -629,8 +754,21 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     public private(set) var activeMultiplier: Int = 1
     /// In-between frames produced since the last reset (diagnostics).
     public private(set) var generatedFrameCount = 0
-    public var streamFPS: Int = 60
+    public var streamFPS: Int = 60 {
+        didSet {
+            os_unfair_lock_lock(lock)
+            pacer.nominalInterval = 1.0 / Double(max(streamFPS, 1))
+            os_unfair_lock_unlock(lock)
+        }
+    }
     public var screenMaxFPS: Int = 60
+
+    /// Current playout delay of the jitter buffer, in milliseconds (diagnostics).
+    public var pacingDelayMs: Double {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
+        return pacer.delay * 1000
+    }
 
     public init?(pipeline: MetalImagePipeline? = MetalImagePipeline()) {
         guard let pipeline else { return nil }
@@ -641,6 +779,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     public func configure(_ newSettings: FrameEnhancementSettings) {
         os_unfair_lock_lock(lock)
         settings = newSettings
+        pacer.coverage = newSettings.strongPacing ? 0.995 : 0.97
         os_unfair_lock_unlock(lock)
         updateDisplayLinkRate()
     }
@@ -664,19 +803,23 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     public func reset() {
         os_unfair_lock_lock(lock)
-        queue.removeAll()
+        pacer.reset()
+        pacer.nominalInterval = 1.0 / Double(max(streamFPS, 1))
         lastShown = nil
         previousSource = nil
         emaGenerationTime = 0
         generationSamples = 0
         generationDisabledUntil = 0
-        lastEnqueuedSequence = submitSequence
+        multiplierCap = .max
+        disableCount = 0
+        generatedFrameCount = 0
+        epoch &+= 1
         var old = generator
         generator = nil
         generatorKey = ""
         needsRedraw = true
         os_unfair_lock_unlock(lock)
-        // Release the VideoToolbox session off the lock and off the caller's thread.
+        // Release the generator off the lock and off the caller's thread.
         if old != nil {
             generationQueue.async { old = nil; _ = old }
         }
@@ -722,13 +865,20 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     public func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         let now = CACurrentMediaTime()
+        let target = update.targetPresentationTimestamp
         os_unfair_lock_lock(lock)
-        // Most recent frame whose display time has come; older ones are skipped.
-        var chosen: EnhancedFrame?
-        while let first = queue.first, first.displayAt <= now + 0.002 {
-            chosen = first.frame
-            queue.removeFirst()
+        if lastTarget > 0 {
+            let d = target - lastTarget
+            // Ignore skipped callbacks (2+ refreshes) when measuring the refresh period.
+            if d > 0.003 && d < pacer.refreshPeriod * 1.5 {
+                pacer.refreshPeriod = pacer.refreshPeriod * 0.95 + d * 0.05
+            }
         }
+        lastTarget = target
+        pacer.vsyncReference = target
+        let lead = max(0, target - now)
+        pacer.leadTime = lead > pacer.leadTime ? lead : pacer.leadTime * 0.995 + lead * 0.005
+        var chosen = pacer.select(target: target)
         if chosen == nil && needsRedraw { chosen = lastShown }
         if let chosen { lastShown = chosen }
         needsRedraw = false
@@ -799,97 +949,81 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     // MARK: Frame intake (decode thread)
 
-    /// Called for every decoded frame (may be called from several decode threads).
-    public func submit(_ pixelBuffer: CVPixelBuffer) {
+    /// Called for every decoded frame. `slots` = 1 + frames the console sent but that never reached us.
+    public func submit(_ pixelBuffer: CVPixelBuffer, slots: Int = 1) {
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
-        if lastArrival > 0 {
-            let dt = now - lastArrival
-            if dt > 0.004 && dt < 0.2 {
-                sourceInterval = sourceInterval * 0.9 + dt * 0.1
-            }
-        }
-        lastArrival = now
+        let (previousSlot, currentSlot) = pacer.slot(forArrival: now, slots: slots)
         let s = settings
         let previous = previousSource
         previousSource = pixelBuffer
-        let interval = sourceInterval
-        submitSequence &+= 1
-        let sequence = submitSequence
-        var multiplier = s.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: screenMaxFPS)
-        // Too slow for this resolution / FPS on this Mac: generating late frames would make it jerkier,
-        // so fall back to plain display and retry a bit later.
-        if multiplier > 1 && generationSamples >= 8 && emaGenerationTime > interval * 0.8 {
-            generationDisabledUntil = now + 5
+        let interval = pacer.nominalInterval
+        let jobEpoch = epoch
+        var multiplier = min(s.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: screenMaxFPS), multiplierCap)
+        // Jobs run one after the other, so each must fit in a source interval. Too slow on this Mac:
+        // generate fewer frames; at ×2 already, pause generation (longer each time, so it doesn't flicker on/off).
+        if multiplier > 1 && generationSamples >= 8 && emaGenerationTime > interval * 0.9 {
+            if multiplier > 2 {
+                multiplierCap = multiplier - 1
+                multiplier -= 1
+            } else {
+                disableCount += 1
+                generationDisabledUntil = now + min(60, 5 * pow(2, Double(disableCount - 1)))
+            }
             emaGenerationTime = 0
             generationSamples = 0
         }
         if now < generationDisabledUntil { multiplier = 1 }
         activeMultiplier = multiplier
-        let canGenerate = multiplier > 1 && !generationBusy && previous.map {
+        let sameSize = previous.map {
             CVPixelBufferGetWidth($0) == CVPixelBufferGetWidth(pixelBuffer)
                 && CVPixelBufferGetHeight($0) == CVPixelBufferGetHeight(pixelBuffer)
         } == true
-        if canGenerate { generationBusy = true }
-        os_unfair_lock_unlock(lock)
-
-        guard canGenerate, let previous else {
-            enqueue([.pixelBuffer(pixelBuffer)], start: now, step: 0, sequence: sequence)
+        // At most one job waiting behind the running one: beyond that we are not keeping up.
+        let shouldGenerate = multiplier > 1 && sameSize && pendingJobs < 2
+        let throughQueue = s.frameGeneration != .off
+        if !throughQueue {
+            pacer.enqueue([.pixelBuffer(pixelBuffer)], previous: previousSlot, current: currentSlot, now: now)
+            os_unfair_lock_unlock(lock)
             return
         }
+        pendingJobs += 1
+        os_unfair_lock_unlock(lock)
 
-        let step = interval / Double(multiplier)
         let mode = s.frameGeneration
-        // Generators are created, used and released only on this serial queue.
+        // Every frame goes through this serial queue while generation is on, so the order is kept.
         generationQueue.async { [weak self] in
             guard let self else { return }
-            guard let gen = self.generator(for: mode, width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer), count: multiplier - 1) else {
-                self.finishGeneration(nil, current: pixelBuffer, step: 0, sequence: sequence, startedAt: nil)
-                return
+            var frames: [EnhancedFrame] = []
+            if shouldGenerate, let previous,
+               let gen = self.generator(for: mode, width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer), count: multiplier - 1) {
+                let startedAt = CACurrentMediaTime()
+                let box = GenerationResult()
+                gen.generate(previous: previous, current: pixelBuffer, count: multiplier - 1) { result in
+                    box.set(result)
+                }
+                if box.wait(timeout: 0.25), let result = box.frames, !result.isEmpty {
+                    frames = result
+                    self.recordGeneration(time: CACurrentMediaTime() - startedAt, count: result.count)
+                }
             }
-            let startedAt = CACurrentMediaTime()
-            gen.generate(previous: previous, current: pixelBuffer, count: multiplier - 1) { [weak self] frames in
-                self?.finishGeneration(frames, current: pixelBuffer, step: step, sequence: sequence, startedAt: startedAt)
+            frames.append(.pixelBuffer(pixelBuffer))
+            os_unfair_lock_lock(self.lock)
+            self.pendingJobs -= 1
+            if jobEpoch == self.epoch {
+                self.pacer.enqueue(frames, previous: previousSlot, current: currentSlot, now: CACurrentMediaTime())
             }
+            os_unfair_lock_unlock(self.lock)
         }
     }
 
-    private func finishGeneration(_ frames: [EnhancedFrame]?, current: CVPixelBuffer, step: CFTimeInterval, sequence: UInt64, startedAt: CFTimeInterval?) {
-        let start = CACurrentMediaTime()
+    private func recordGeneration(time: CFTimeInterval, count: Int) {
         os_unfair_lock_lock(lock)
-        generationBusy = false
-        if let startedAt {
-            // The first runs include model warm-up (much slower): don't judge speed on them.
-            generationSamples += 1
-            let took = start - startedAt
-            if generationSamples > 3 {
-                emaGenerationTime = emaGenerationTime == 0 ? took : emaGenerationTime * 0.8 + took * 0.2
-            }
-        }
-        os_unfair_lock_unlock(lock)
-        if let frames, !frames.isEmpty {
-            os_unfair_lock_lock(lock)
-            generatedFrameCount += frames.count
-            os_unfair_lock_unlock(lock)
-            // previous (already shown) → generated frames → current, evenly spaced.
-            enqueue(frames + [.pixelBuffer(current)], start: start, step: step, sequence: sequence)
-        } else {
-            enqueue([.pixelBuffer(current)], start: start, step: 0, sequence: sequence)
-        }
-    }
-
-    private func enqueue(_ frames: [EnhancedFrame], start: CFTimeInterval, step: CFTimeInterval, sequence: UInt64) {
-        os_unfair_lock_lock(lock)
-        // A newer frame is already queued or shown: never go back in time.
-        guard sequence > lastEnqueuedSequence else {
-            os_unfair_lock_unlock(lock)
-            return
-        }
-        lastEnqueuedSequence = sequence
-        // Never let a backlog build up: latency matters more than showing every generated frame.
-        if queue.count > 4 { queue.removeFirst(queue.count - 4) }
-        for (i, f) in frames.enumerated() {
-            queue.append(QueuedFrame(frame: f, displayAt: start + step * Double(i)))
+        generatedFrameCount += count
+        // The first runs include model warm-up (much slower): don't judge speed on them.
+        generationSamples += 1
+        if generationSamples > 3 {
+            emaGenerationTime = emaGenerationTime == 0 ? time : emaGenerationTime * 0.8 + time * 0.2
         }
         os_unfair_lock_unlock(lock)
     }
@@ -925,6 +1059,30 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     }
 }
 
+/// Result slot shared between a generation job and the generator's completion callback.
+private final class GenerationResult: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var stored: [EnhancedFrame]?
+
+    var frames: [EnhancedFrame]? {
+        lock.lock(); defer { lock.unlock() }
+        return stored
+    }
+
+    func set(_ frames: [EnhancedFrame]?) {
+        lock.lock()
+        stored = frames
+        lock.unlock()
+        semaphore.signal()
+    }
+
+    /// False when the generator did not answer in time (its late result is then ignored).
+    func wait(timeout: CFTimeInterval) -> Bool {
+        semaphore.wait(timeout: .now() + timeout) == .success
+    }
+}
+
 // MARK: - DualStream Motion Flow (Metal optical-flow interpolation, every Mac)
 
 /// GPU frame interpolation that works without macOS 26:
@@ -954,8 +1112,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private var prevRGB: MTLTexture
     private var curRGB: MTLTexture
     private var lastCurrent: CVPixelBuffer?
-    private let prevLuma: [MTLTexture]
-    private let curLuma: [MTLTexture]
+    private var prevLuma: [MTLTexture]
+    private var curLuma: [MTLTexture]
     private let flows: [MTLTexture]
     private let smoothedFlow: MTLTexture
     private var outputPool: CVPixelBufferPool?
@@ -1055,9 +1213,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         }
         var keep: [AnyObject] = [previous, current]
 
-        // The previous "current" is this call's "previous": reuse its RGB conversion.
-        if let last = lastCurrent, last === previous {
+        // The previous "current" is this call's "previous": reuse its RGB conversion and luma pyramid.
+        let reusePrevious = lastCurrent.map { $0 === previous } ?? false
+        if reusePrevious {
             swap(&prevRGB, &curRGB)
+            swap(&prevLuma, &curLuma)
         } else {
             guard let k = images.encodeConversion(previous, into: prevRGB, commandBuffer: cb) else { completion(nil); return }
             keep += k
@@ -1071,8 +1231,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         lastCurrent = current
 
         guard let enc = cb.makeComputeCommandEncoder() else { completion(nil); return }
-        // 1. Luma pyramids.
-        for (rgb, pyr) in [(prevRGB, prevLuma), (curRGB, curLuma)] {
+        // 1. Luma pyramids (only the new frame's when the previous one is reused).
+        for (rgb, pyr) in reusePrevious ? [(curRGB, curLuma)] : [(prevRGB, prevLuma), (curRGB, curLuma)] {
             enc.setComputePipelineState(lumaPipeline)
             enc.setTexture(rgb, index: 0)
             enc.setTexture(pyr[0], index: 1)

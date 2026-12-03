@@ -121,9 +121,11 @@ public final class SettingsStore: ObservableObject {
         /// FPS shown on screen (0 = maximum of the screen). Above the stream FPS, frame generation fills the gap.
         public var targetDisplayFPS: Int = 0
         public var upscalerSharpness: Float = 0.8
+        /// Jitter buffer favours perfectly regular frames (a little more latency) over minimum latency.
+        public var strongFramePacing: Bool = true
 
         public var frameEnhancement: FrameEnhancementSettings {
-            FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness)
+            FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness, strongPacing: strongFramePacing)
         }
 
         public var psnCredentials: DSPSNCredentials? = nil
@@ -164,6 +166,7 @@ public final class SettingsStore: ObservableObject {
             self.frameGeneration = (try? c.decodeIfPresent(FrameGenerationMode.self, forKey: .frameGeneration)) ?? .off
             self.targetDisplayFPS = (try? c.decodeIfPresent(Int.self, forKey: .targetDisplayFPS)) ?? 0
             self.upscalerSharpness = (try? c.decodeIfPresent(Float.self, forKey: .upscalerSharpness)) ?? 0.8
+            self.strongFramePacing = (try? c.decodeIfPresent(Bool.self, forKey: .strongFramePacing)) ?? true
             self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
             self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
