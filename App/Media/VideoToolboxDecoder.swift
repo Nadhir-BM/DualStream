@@ -28,6 +28,15 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     public var onStatsUpdated: ((VideoStreamStats) -> Void)?
     public var onRequestIDR: (() -> Void)?
 
+    /// When set, decoded SDR frames go through the Metal presenter (upscaling / frame generation)
+    /// instead of the AVSampleBufferDisplayLayer.
+    private var _metalPresenter: MetalVideoPresenter?
+    private let presenterLock = NSLock()
+    public var metalPresenter: MetalVideoPresenter? {
+        get { presenterLock.lock(); defer { presenterLock.unlock() }; return _metalPresenter }
+        set { presenterLock.lock(); _metalPresenter = newValue; presenterLock.unlock() }
+    }
+
     private var codec: DSVideoCodec
     private var formatDescription: CMVideoFormatDescription?
     private var formatGeneration: UInt64 = 0
@@ -355,6 +364,11 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         lock.lock()
         emaDecodeMs = emaDecodeMs == 0 ? decodeMs : (emaDecodeMs * 0.85 + decodeMs * 0.15)
         lock.unlock()
+
+        if codec != .hevcHDR10, let presenter = metalPresenter {
+            presenter.submit(pixelBuffer)
+            return
+        }
 
         // Reuse the output format description: creating one per frame is wasted work at 60 fps.
         let outFormat: CMVideoFormatDescription

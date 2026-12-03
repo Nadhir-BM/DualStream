@@ -40,6 +40,11 @@ public final class AppState: ObservableObject {
     /// Measured incoming media bitrate (Mbps) and real packet loss (%), refreshed twice a second.
     @Published public var streamBitrateMbps: Double = 0
     @Published public var packetLossPercent: Double = 0
+    /// True while frames are shown through the Metal presenter (FSR / MetalFX / frame generation).
+    @Published public var usesEnhancedPresentation: Bool = false
+    /// FPS actually displayed on screen when frame generation is active.
+    @Published public var displayedFPS: Int = 0
+    private var enhancedPresenter: MetalVideoPresenter?
     /// True when the Mac reaches the network over a cable (used by automatic quality).
     @Published public var isWiredNetwork: Bool = false
     /// Card id of the console currently being woken up by "Jouer" (nil when idle).
@@ -581,6 +586,7 @@ public final class AppState: ObservableObject {
 
         videoRenderer.updateCodec(profile.codec)
         videoRenderer.reset()
+        configureEnhancedPresentation(profile: profile)
 
         let session = DSRemotePlaySession(configuration: config, logger: telemetryLogger)
 
@@ -658,6 +664,10 @@ public final class AppState: ObservableObject {
 
         micEngine.stop()
         audioEngine.stop()
+        videoRenderer.metalPresenter = nil
+        enhancedPresenter?.reset()
+        usesEnhancedPresentation = false
+        displayedFPS = 0
         videoRenderer.reset()
         powerManager.setPreventDisplaySleep(false)
         controllerManager.resetAllFeedback()
@@ -688,8 +698,46 @@ public final class AppState: ObservableObject {
                 if abs(self.streamBitrateMbps - mbps) >= 0.1 { self.streamBitrateMbps = mbps }
                 let loss = (net.packetLossRatio * 1000).rounded() / 10
                 if abs(self.packetLossPercent - loss) >= 0.1 { self.packetLossPercent = loss }
+                if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
+                    let shown = Int(presenter.presentedFPS.rounded())
+                    if self.displayedFPS != shown { self.displayedFPS = shown }
+                }
             }
         }
+    }
+
+    /// Routes decoded frames through Metal when the user enabled upscaling or frame generation.
+    /// HDR10 keeps the native AVSampleBufferDisplayLayer path (EDR tone mapping).
+    private func configureEnhancedPresentation(profile: DSVideoEncodingProfile) {
+        let enhancement = settings.preferences.frameEnhancement
+        guard enhancement.needsMetalPipeline, profile.codec != .hevcHDR10 else {
+            videoRenderer.metalPresenter = nil
+            usesEnhancedPresentation = false
+            return
+        }
+        if enhancedPresenter == nil {
+            enhancedPresenter = MetalVideoPresenter()
+        }
+        guard let presenter = enhancedPresenter else {
+            telemetryLogger.info("Rendu Metal indisponible : affichage standard.", subsystem: "Video")
+            videoRenderer.metalPresenter = nil
+            usesEnhancedPresentation = false
+            return
+        }
+        presenter.reset()
+        presenter.streamFPS = profile.frameRate.rawValue
+        presenter.screenMaxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
+        presenter.displayMode = settings.preferences.displayMode
+        presenter.configure(enhancement)
+        videoRenderer.metalPresenter = presenter
+        usesEnhancedPresentation = true
+        displayedFPS = 0
+        let multiplier = enhancement.frameMultiplier(streamFPS: presenter.streamFPS, screenMaxFPS: presenter.screenMaxFPS)
+        telemetryLogger.info("Rendu amélioré : \(enhancement.upscaler.label), \(enhancement.frameGeneration.label), ×\(multiplier)", subsystem: "Video")
+    }
+
+    public var enhancedPresenterForView: MetalVideoPresenter? {
+        usesEnhancedPresentation ? enhancedPresenter : nil
     }
 
     private func handleSessionEvent(_ event: DSSessionEvent) {
