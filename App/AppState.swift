@@ -18,6 +18,9 @@ public final class AppState: ObservableObject {
     public let telemetryLogger = DSTelemetryLogger()
 
     @Published public var discoveredBeacons: [DSDiscoveredBeacon] = []
+    @Published public var cloudConsoles: [DSCloudConsoleEntry] = []
+    @Published public var isRefreshingCloudConsoles: Bool = false
+    @Published public var cloudSyncError: String? = nil
     @Published public var consoleCards: [ConsoleCardModel] = []
     @Published public var activeConsoleName: String = ""
     @Published public var activeHostAddress: String = ""
@@ -126,6 +129,53 @@ public final class AppState: ObservableObject {
 
         rebuildConsoleCards()
         startDiscovery()
+        if settings.preferences.psnCredentials != nil {
+            refreshPSNCloudConsoles()
+        }
+    }
+
+    // MARK: - PSN Cloud Console Sync
+
+    public func refreshPSNCloudConsoles() {
+        guard let creds = settings.preferences.psnCredentials else {
+            cloudConsoles = []
+            cloudSyncError = nil
+            rebuildConsoleCards()
+            return
+        }
+        guard !isRefreshingCloudConsoles else { return }
+
+        isRefreshingCloudConsoles = true
+        cloudSyncError = nil
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                var activeCreds = creds
+                if activeCreds.isExpired {
+                    activeCreds = try await DSPSNCloudService.refreshCredentials(activeCreds)
+                    await MainActor.run {
+                        self.settings.preferences.psnCredentials = activeCreds
+                    }
+                }
+
+                let fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: activeCreds.accessToken)
+                await MainActor.run {
+                    self.cloudConsoles = fetched
+                    self.isRefreshingCloudConsoles = false
+                    self.cloudSyncError = nil
+                    self.telemetryLogger.info("Compte PSN synchronisé : \(fetched.count) console(s) détectée(s)", subsystem: "PSN")
+                    self.rebuildConsoleCards()
+                }
+            } catch {
+                await MainActor.run {
+                    self.isRefreshingCloudConsoles = false
+                    self.cloudSyncError = error.localizedDescription
+                    self.telemetryLogger.warning("Synchronisation PSN Cloud : \(error.localizedDescription)", subsystem: "PSN")
+                    self.rebuildConsoleCards()
+                }
+            }
+        }
     }
 
     // MARK: - LAN Console Discovery & Wake
@@ -179,20 +229,32 @@ public final class AppState: ObservableObject {
     private func rebuildConsoleCards() {
         var cards: [ConsoleCardModel] = []
         var matchedManualIDs = Set<UUID>()
+        var matchedPairedMACs = Set<Data>()
+        var matchedCloudIDs = Set<String>()
 
+        // 1. Consoles discovered on LAN (enriched with paired + manual + PSN Cloud metadata)
         for beacon in discoveredBeacons {
             let mac = beacon.macAddressBytes
             let paired = settings.pairedConsole(forMAC: mac)
                 ?? settings.pairedConsole(forNickname: beacon.hostName)
+            let effectiveMAC = mac ?? paired?.serverMAC
             let manualMatch = settings.preferences.manualEntries.first {
-                $0.hostAddress == beacon.hostAddress || (mac != nil && $0.registeredMAC == mac)
+                $0.hostAddress == beacon.hostAddress || (effectiveMAC != nil && $0.registeredMAC == effectiveMAC)
             }
-            if let manualMatch {
-                matchedManualIDs.insert(manualMatch.id)
+            let cloudMatch = cloudConsoles.first { cloud in
+                if let cMac = cloud.macAddressBytes, let eMac = effectiveMAC, cMac == eMac {
+                    return true
+                }
+                return !beacon.hostName.isEmpty && cloud.name.caseInsensitiveCompare(beacon.hostName) == .orderedSame
             }
+
+            if let manualMatch { matchedManualIDs.insert(manualMatch.id) }
+            if let paired { matchedPairedMACs.insert(paired.serverMAC) }
+            if let cloudMatch { matchedCloudIDs.insert(cloudMatch.id) }
+
             let displayName = manualMatch?.displayName
                 ?? paired?.serverNickname
-                ?? (beacon.hostName.isEmpty ? beacon.hostAddress : beacon.hostName)
+                ?? (beacon.hostName.isEmpty ? (cloudMatch?.name ?? beacon.hostAddress) : beacon.hostName)
 
             cards.append(ConsoleCardModel(
                 id: "beacon-\(beacon.id)",
@@ -203,15 +265,53 @@ public final class AppState: ObservableObject {
                 state: beacon.state,
                 runningAppTitle: beacon.runningAppName.isEmpty ? nil : beacon.runningAppName,
                 hostID: beacon.hostID.isEmpty ? nil : beacon.hostID,
-                macAddress: mac ?? paired?.serverMAC,
+                macAddress: effectiveMAC,
                 pairedConsole: paired,
                 isManual: manualMatch != nil,
-                manualEntryID: manualMatch?.id
+                manualEntryID: manualMatch?.id,
+                isAvailableOnLAN: true,
+                isCloudLinked: cloudMatch != nil,
+                cloudStatus: cloudMatch?.status
             ))
         }
 
+        // 2. Consoles linked to the signed-in PSN account (visible even off-LAN)
+        for cloud in cloudConsoles where !matchedCloudIDs.contains(cloud.id) {
+            let cloudMAC = cloud.macAddressBytes
+            let paired = settings.pairedConsole(forMAC: cloudMAC)
+                ?? settings.pairedConsole(forNickname: cloud.name)
+            let effectiveMAC = cloudMAC ?? paired?.serverMAC
+            let manualMatch = settings.preferences.manualEntries.first {
+                effectiveMAC != nil && $0.registeredMAC == effectiveMAC
+            }
+
+            if let manualMatch { matchedManualIDs.insert(manualMatch.id) }
+            if let paired { matchedPairedMACs.insert(paired.serverMAC) }
+
+            let platform: DSConsolePlatform = paired?.platform ?? (cloud.isPS5 ? .ps5 : .ps4Modern)
+            cards.append(ConsoleCardModel(
+                id: "psn-\(cloud.id)",
+                hostAddress: manualMatch?.hostAddress ?? "",
+                name: manualMatch?.displayName ?? paired?.serverNickname ?? cloud.name,
+                isPS5: cloud.isPS5,
+                platform: platform,
+                state: cloud.powerState,
+                runningAppTitle: nil,
+                hostID: effectiveMAC?.hexLower,
+                macAddress: effectiveMAC,
+                pairedConsole: paired,
+                isManual: manualMatch != nil,
+                manualEntryID: manualMatch?.id,
+                isAvailableOnLAN: false,
+                isCloudLinked: true,
+                cloudStatus: cloud.status
+            ))
+        }
+
+        // 3. Manual endpoints not yet matched
         for entry in settings.preferences.manualEntries where !matchedManualIDs.contains(entry.id) {
             let paired = settings.pairedConsole(forMAC: entry.registeredMAC)
+            if let paired { matchedPairedMACs.insert(paired.serverMAC) }
             let platform = paired?.platform ?? .ps5
             cards.append(ConsoleCardModel(
                 id: "manual-\(entry.id.uuidString)",
@@ -225,7 +325,29 @@ public final class AppState: ObservableObject {
                 macAddress: entry.registeredMAC,
                 pairedConsole: paired,
                 isManual: true,
-                manualEntryID: entry.id
+                manualEntryID: entry.id,
+                isAvailableOnLAN: false,
+                isCloudLinked: false
+            ))
+        }
+
+        // 4. Saved paired consoles (always preserved & visible even when offline or off-LAN)
+        for paired in settings.preferences.pairedConsoles where !matchedPairedMACs.contains(paired.serverMAC) {
+            cards.append(ConsoleCardModel(
+                id: "paired-\(paired.macAddressHex)",
+                hostAddress: "",
+                name: paired.serverNickname,
+                isPS5: paired.platform.isPS5,
+                platform: paired.platform,
+                state: .unknown,
+                runningAppTitle: nil,
+                hostID: paired.macAddressHex,
+                macAddress: paired.serverMAC,
+                pairedConsole: paired,
+                isManual: false,
+                manualEntryID: nil,
+                isAvailableOnLAN: false,
+                isCloudLinked: false
             ))
         }
 
@@ -283,6 +405,10 @@ public final class AppState: ObservableObject {
     public func connect(to card: ConsoleCardModel) {
         guard let paired = card.pairedConsole else {
             lastError = "Cette console n'est pas encore associée. Cliquez sur « Associer » avec le code PIN à 8 chiffres."
+            return
+        }
+        guard card.hasReachableHost else {
+            lastError = "Adresse IP non détectée pour \(card.name) (hors réseau local). Ajoutez son IP manuelle ou connectez-vous au même réseau."
             return
         }
 

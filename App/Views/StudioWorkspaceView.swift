@@ -146,6 +146,20 @@ public struct StudioWorkspaceView: View {
                     }
                     Spacer()
                     HStack(spacing: 10) {
+                        if appState.settings.preferences.psnCredentials != nil {
+                            Button {
+                                appState.refreshPSNCloudConsoles()
+                            } label: {
+                                if appState.isRefreshingCloudConsoles {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Label("Actualiser PSN", systemImage: "arrow.triangle.2.circlepath")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(appState.isRefreshingCloudConsoles)
+                        }
+
                         Button {
                             showManualSheet = true
                         } label: {
@@ -281,8 +295,24 @@ public struct StudioWorkspaceView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(.secondary.opacity(0.15), in: Capsule())
+                        if card.isCloudLinked {
+                            Text("PSN")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.18), in: Capsule())
+                                .foregroundStyle(.blue)
+                        }
+                        if card.isAvailableOnLAN {
+                            Text("LAN")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.16), in: Capsule())
+                                .foregroundStyle(.green)
+                        }
                     }
-                    Text(card.hostAddress)
+                    Text(card.hasReachableHost ? card.hostAddress : (card.pairedConsole?.formattedMAC ?? card.hostID ?? "Compte PSN"))
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                     HStack(spacing: 6) {
@@ -308,7 +338,7 @@ public struct StudioWorkspaceView: View {
             Divider()
 
             HStack(spacing: 8) {
-                if card.isPaired {
+                if card.isPaired && card.hasReachableHost {
                     Button {
                         appState.connect(to: card)
                         openWindow(id: "stream")
@@ -328,6 +358,14 @@ public struct StudioWorkspaceView: View {
                         .buttonStyle(.bordered)
                         .help("Réveiller la console")
                     }
+                } else if card.isPaired && !card.hasReachableHost {
+                    Button {
+                        showManualSheet = true
+                    } label: {
+                        Label("Ajouter IP distante", systemImage: "network")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
                 } else {
                     Button {
                         pairingTargetHost = card.hostAddress
@@ -556,6 +594,10 @@ public struct StudioWorkspaceView: View {
                         }
                     }
                     HStack {
+                        Button("Synchroniser mes consoles PSN") {
+                            appState.refreshPSNCloudConsoles()
+                        }
+                        .disabled(appState.settings.preferences.psnCredentials == nil || appState.isRefreshingCloudConsoles)
                         Button("Reconnecter PSN…") {
                             showPSNSheet = true
                         }
@@ -563,6 +605,7 @@ public struct StudioWorkspaceView: View {
                         Button("Effacer le compte PSN", role: .destructive) {
                             appState.settings.preferences.psnCredentials = nil
                             appState.settings.preferences.manualPSNAccountIDBase64 = ""
+                            appState.refreshPSNCloudConsoles()
                         }
                     }
                 } else {

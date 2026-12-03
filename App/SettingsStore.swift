@@ -49,6 +49,37 @@ public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, S
     }
 }
 
+/// Dedicated update-proof vault for paired consoles, manual endpoints, and PSN credentials.
+/// Stored separately in `~/Library/Application Support/DualStream/consoles.json` with automatic `.bak` backup.
+private struct ConsolesVault: Codable {
+    var schemaVersion: Int = 1
+    var pairedConsoles: [DSPairedConsole] = []
+    var manualEntries: [ManualConsoleEntry] = []
+    var psnCredentials: DSPSNCredentials? = nil
+    var manualPSNAccountIDBase64: String = ""
+
+    init(
+        pairedConsoles: [DSPairedConsole] = [],
+        manualEntries: [ManualConsoleEntry] = [],
+        psnCredentials: DSPSNCredentials? = nil,
+        manualPSNAccountIDBase64: String = ""
+    ) {
+        self.pairedConsoles = pairedConsoles
+        self.manualEntries = manualEntries
+        self.psnCredentials = psnCredentials
+        self.manualPSNAccountIDBase64 = manualPSNAccountIDBase64
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
+        self.pairedConsoles = (try? c.decodeIfPresent([DSPairedConsole].self, forKey: .pairedConsoles)) ?? []
+        self.manualEntries = (try? c.decodeIfPresent([ManualConsoleEntry].self, forKey: .manualEntries)) ?? []
+        self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
+        self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
+    }
+}
+
 @MainActor
 public final class SettingsStore: ObservableObject {
     public struct StoredPreferences: Codable {
@@ -79,6 +110,36 @@ public final class SettingsStore: ObservableObject {
         public var manualPSNAccountIDBase64: String = ""
 
         public var keyMap: [UInt16: String] = SettingsStore.defaultKeyMap
+
+        public init() {}
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.pairedConsoles = (try? c.decodeIfPresent([DSPairedConsole].self, forKey: .pairedConsoles)) ?? []
+            self.manualEntries = (try? c.decodeIfPresent([ManualConsoleEntry].self, forKey: .manualEntries)) ?? []
+            self.localPS5Profile = (try? c.decodeIfPresent(DSVideoEncodingProfile.self, forKey: .localPS5Profile))
+                ?? DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 22_000, codec: .hevc)
+            self.localPS4Profile = (try? c.decodeIfPresent(DSVideoEncodingProfile.self, forKey: .localPS4Profile))
+                ?? DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 15_000, codec: .avc)
+            self.audioBufferFrames = (try? c.decodeIfPresent(Int.self, forKey: .audioBufferFrames)) ?? 960
+            self.audioVolume = (try? c.decodeIfPresent(Float.self, forKey: .audioVolume)) ?? 1.0
+            self.isAudioMuted = (try? c.decodeIfPresent(Bool.self, forKey: .isAudioMuted)) ?? false
+            self.enableMicrophone = (try? c.decodeIfPresent(Bool.self, forKey: .enableMicrophone)) ?? false
+            self.isMicMuted = (try? c.decodeIfPresent(Bool.self, forKey: .isMicMuted)) ?? true
+            self.enableDualSenseFeatures = (try? c.decodeIfPresent(Bool.self, forKey: .enableDualSenseFeatures)) ?? true
+            self.rumbleIntensity = (try? c.decodeIfPresent(Float.self, forKey: .rumbleIntensity)) ?? 1.0
+            self.displayMode = (try? c.decodeIfPresent(VideoDisplayMode.self, forKey: .displayMode)) ?? .fit
+            self.startInFullscreen = (try? c.decodeIfPresent(Bool.self, forKey: .startInFullscreen)) ?? false
+            self.showHUDStats = (try? c.decodeIfPresent(Bool.self, forKey: .showHUDStats)) ?? true
+            self.enableRemoteKeyboard = (try? c.decodeIfPresent(Bool.self, forKey: .enableRemoteKeyboard)) ?? true
+            self.preventMacSleepDuringStream = (try? c.decodeIfPresent(Bool.self, forKey: .preventMacSleepDuringStream)) ?? true
+            self.autoDowngradeBitrate = (try? c.decodeIfPresent(Bool.self, forKey: .autoDowngradeBitrate)) ?? false
+            self.requestIDROnFECFailure = (try? c.decodeIfPresent(Bool.self, forKey: .requestIDROnFECFailure)) ?? true
+            self.verboseLogging = (try? c.decodeIfPresent(Bool.self, forKey: .verboseLogging)) ?? false
+            self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
+            self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
+            self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
+        }
     }
 
     nonisolated public static let defaultKeyMap: [UInt16: String] = [
@@ -115,19 +176,91 @@ public final class SettingsStore: ObservableObject {
     }
 
     private let storageKey = "com.nadhir.dualstream.preferences.v2"
+    private let supportDirectoryURL: URL
+    private let consolesVaultURL: URL
+    private let consolesBackupURL: URL
+    private let preferencesFileURL: URL
 
     public init() {
-        if let raw = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode(StoredPreferences.self, from: raw) {
-            self.preferences = decoded
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("DualStream", isDirectory: true)
+        self.supportDirectoryURL = dir
+        self.consolesVaultURL = dir.appendingPathComponent("consoles.json")
+        self.consolesBackupURL = dir.appendingPathComponent("consoles.bak.json")
+        self.preferencesFileURL = dir.appendingPathComponent("preferences.json")
+
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // 1. Load general preferences (Application Support first, UserDefaults fallback)
+        var loaded: StoredPreferences
+        if let fileData = try? Data(contentsOf: preferencesFileURL),
+           let decoded = try? JSONDecoder().decode(StoredPreferences.self, from: fileData) {
+            loaded = decoded
+        } else if let raw = UserDefaults.standard.data(forKey: storageKey),
+                  let decoded = try? JSONDecoder().decode(StoredPreferences.self, from: raw) {
+            loaded = decoded
         } else {
-            self.preferences = StoredPreferences()
+            loaded = StoredPreferences()
         }
+
+        // 2. Overlay dedicated update-proof ConsolesVault (primary or backup) so consoles survive all updates
+        let vault: ConsolesVault? = Self.loadVault(from: consolesVaultURL)
+            ?? Self.loadVault(from: consolesBackupURL)
+
+        if let vault {
+            // Merge paired consoles by MAC without ever dropping entries
+            var mergedPaired = vault.pairedConsoles
+            for existing in loaded.pairedConsoles where !mergedPaired.contains(where: { $0.serverMAC == existing.serverMAC }) {
+                mergedPaired.append(existing)
+            }
+            loaded.pairedConsoles = mergedPaired
+
+            var mergedManual = vault.manualEntries
+            for existing in loaded.manualEntries where !mergedManual.contains(where: { $0.hostAddress == existing.hostAddress }) {
+                mergedManual.append(existing)
+            }
+            loaded.manualEntries = mergedManual
+
+            if let creds = vault.psnCredentials {
+                loaded.psnCredentials = creds
+            }
+            if !vault.manualPSNAccountIDBase64.isEmpty && loaded.manualPSNAccountIDBase64.isEmpty {
+                loaded.manualPSNAccountIDBase64 = vault.manualPSNAccountIDBase64
+            }
+        }
+
+        self.preferences = loaded
+        persist()
+    }
+
+    private static func loadVault(from url: URL) -> ConsolesVault? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(ConsolesVault.self, from: data)
     }
 
     private func persist() {
-        if let encoded = try? JSONEncoder().encode(preferences) {
-            UserDefaults.standard.set(encoded, forKey: storageKey)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+
+        // 1. Save preferences to Application Support + UserDefaults mirror
+        if let encodedPrefs = try? encoder.encode(preferences) {
+            try? encodedPrefs.write(to: preferencesFileURL, options: .atomic)
+            UserDefaults.standard.set(encodedPrefs, forKey: storageKey)
+        }
+
+        // 2. Save dedicated ConsolesVault with automatic backup rotation
+        let vault = ConsolesVault(
+            pairedConsoles: preferences.pairedConsoles,
+            manualEntries: preferences.manualEntries,
+            psnCredentials: preferences.psnCredentials,
+            manualPSNAccountIDBase64: preferences.manualPSNAccountIDBase64
+        )
+        if let encodedVault = try? encoder.encode(vault) {
+            if let previous = try? Data(contentsOf: consolesVaultURL), !previous.isEmpty {
+                try? previous.write(to: consolesBackupURL, options: .atomic)
+            }
+            try? encodedVault.write(to: consolesVaultURL, options: .atomic)
         }
     }
 

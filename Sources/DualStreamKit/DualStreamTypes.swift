@@ -269,6 +269,19 @@ public struct DSPairedConsole: Identifiable, Codable, Hashable, Sendable {
         self.apName = apName
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.platform = (try? c.decodeIfPresent(DSConsolePlatform.self, forKey: .platform)) ?? .ps5
+        self.serverMAC = (try? c.decodeIfPresent(Data.self, forKey: .serverMAC)) ?? Data()
+        self.serverNickname = (try? c.decodeIfPresent(String.self, forKey: .serverNickname)) ?? "PlayStation"
+        self.registKey = (try? c.decodeIfPresent(Data.self, forKey: .registKey)) ?? Data(count: 16)
+        self.morningKey = (try? c.decodeIfPresent(Data.self, forKey: .morningKey)) ?? Data(count: 16)
+        self.keyType = (try? c.decodeIfPresent(UInt32.self, forKey: .keyType)) ?? 0
+        self.consolePasscode = try? c.decodeIfPresent(String.self, forKey: .consolePasscode)
+        self.apSSID = (try? c.decodeIfPresent(String.self, forKey: .apSSID)) ?? ""
+        self.apName = (try? c.decodeIfPresent(String.self, forKey: .apName)) ?? ""
+    }
+
     public var macAddressHex: String {
         serverMAC.map { String(format: "%02x", $0) }.joined()
     }

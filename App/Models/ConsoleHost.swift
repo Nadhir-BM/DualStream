@@ -33,9 +33,50 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
     public var pairedConsole: DSPairedConsole?
     public var isManual: Bool
     public var manualEntryID: UUID?
+    public var isAvailableOnLAN: Bool
+    public var isCloudLinked: Bool
+    public var cloudStatus: String?
+
+    public init(
+        id: String,
+        hostAddress: String,
+        name: String,
+        isPS5: Bool,
+        platform: DSConsolePlatform,
+        state: DSConsolePowerState,
+        runningAppTitle: String? = nil,
+        hostID: String? = nil,
+        macAddress: Data? = nil,
+        pairedConsole: DSPairedConsole? = nil,
+        isManual: Bool = false,
+        manualEntryID: UUID? = nil,
+        isAvailableOnLAN: Bool = false,
+        isCloudLinked: Bool = false,
+        cloudStatus: String? = nil
+    ) {
+        self.id = id
+        self.hostAddress = hostAddress
+        self.name = name
+        self.isPS5 = isPS5
+        self.platform = platform
+        self.state = state
+        self.runningAppTitle = runningAppTitle
+        self.hostID = hostID
+        self.macAddress = macAddress
+        self.pairedConsole = pairedConsole
+        self.isManual = isManual
+        self.manualEntryID = manualEntryID
+        self.isAvailableOnLAN = isAvailableOnLAN
+        self.isCloudLinked = isCloudLinked
+        self.cloudStatus = cloudStatus
+    }
 
     public var isPaired: Bool {
         pairedConsole != nil
+    }
+
+    public var hasReachableHost: Bool {
+        !hostAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public var statusLabel: String {
@@ -44,11 +85,17 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
             if let app = runningAppTitle, !app.isEmpty {
                 return "En jeu • \(app)"
             }
-            return "Allumée • Prête"
+            return isAvailableOnLAN ? "Allumée • Prête (LAN)" : "En ligne • Compte PSN"
         case .standby:
-            return "Mode repos"
+            return isAvailableOnLAN ? "Mode repos (LAN)" : "Mode repos • Compte PSN"
         case .unknown:
-            return isManual ? "Hôte manuel" : "Hors ligne"
+            if isCloudLinked {
+                return "Associée au compte PSN (Hors ligne)"
+            }
+            if isManual {
+                return "Hôte manuel"
+            }
+            return isPaired ? "Enregistrée • Hors réseau local" : "Hors ligne"
         }
     }
 }

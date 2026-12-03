@@ -42,12 +42,30 @@ public struct DSCloudConsoleEntry: Identifiable, Hashable, Sendable {
     public var name: String
     public var status: String
     public var macAddressHex: String
+    public var isPS5: Bool
 
-    public init(duid: String, name: String, status: String, macAddressHex: String) {
+    public init(duid: String, name: String, status: String, macAddressHex: String, isPS5: Bool = true) {
         self.duid = duid
         self.name = name
         self.status = status
         self.macAddressHex = macAddressHex
+        self.isPS5 = isPS5
+    }
+
+    public var macAddressBytes: Data? {
+        guard !macAddressHex.isEmpty else { return nil }
+        return Data(hexEncoded: macAddressHex)
+    }
+
+    public var powerState: DSConsolePowerState {
+        let upper = status.uppercased()
+        if upper.contains("ONLINE") || upper.contains("ACTIVE") || upper.contains("READY") || upper == "ON" {
+            return .ready
+        }
+        if upper.contains("STANDBY") || upper.contains("REST") || upper.contains("SLEEP") {
+            return .standby
+        }
+        return .unknown
     }
 }
 
@@ -212,9 +230,29 @@ public enum DSPSNCloudService {
         )
     }
 
-    /// Lists PlayStation 5 consoles registered to the signed-in PSN account via Sony Cloud Navigation API.
+    /// Lists PlayStation 5 & PlayStation 4 consoles registered to the signed-in PSN account via Sony Cloud Navigation API.
     public static func fetchCloudConsoles(accessToken: String) async throws -> [DSCloudConsoleEntry] {
-        let urlStr = "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/clients?platform=PS5&includeFields=device&limit=10&offset=0"
+        async let ps5Entries = fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS5", isPS5: true)
+        async let ps4Entries = fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS4", isPS5: false)
+
+        let combined = (try await ps5Entries) + (try await ps4Entries)
+        var seen = Set<String>()
+        var deduped: [DSCloudConsoleEntry] = []
+        for entry in combined {
+            let key = entry.macAddressHex.isEmpty ? entry.duid : entry.macAddressHex
+            if seen.insert(key).inserted {
+                deduped.append(entry)
+            }
+        }
+        return deduped
+    }
+
+    private static func fetchCloudConsoles(
+        accessToken: String,
+        platformQuery: String,
+        isPS5: Bool
+    ) async throws -> [DSCloudConsoleEntry] {
+        let urlStr = "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/clients?platform=\(platformQuery)&includeFields=device&limit=10&offset=0"
         guard let url = URL(string: urlStr) else { return [] }
 
         var req = URLRequest(url: url)
@@ -223,7 +261,11 @@ public enum DSPSNCloudService {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+        guard let http = resp as? HTTPURLResponse else { return [] }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(http.statusCode))")
+        }
+        guard (200...299).contains(http.statusCode),
               let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let clients = root["clients"] as? [[String: Any]] else {
             return []
@@ -231,11 +273,35 @@ public enum DSPSNCloudService {
 
         var entries: [DSCloudConsoleEntry] = []
         for item in clients {
-            let duid = (item["duid"] as? String) ?? UUID().uuidString
-            let name = (item["name"] as? String) ?? "PlayStation 5"
-            let status = (item["status"] as? String) ?? "unknown"
-            let mac = ((item["macAddress"] as? String) ?? "").replacingOccurrences(of: ":", with: "").lowercased()
-            entries.append(DSCloudConsoleEntry(duid: duid, name: name, status: status, macAddressHex: mac))
+            let device = item["device"] as? [String: Any]
+            let duid = (item["duid"] as? String)
+                ?? (device?["duid"] as? String)
+                ?? UUID().uuidString
+            let rawName = (item["name"] as? String)
+                ?? (device?["name"] as? String)
+                ?? (device?["modelName"] as? String)
+                ?? (isPS5 ? "PlayStation 5" : "PlayStation 4")
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? (isPS5 ? "PlayStation 5" : "PlayStation 4")
+                : rawName
+            let status = (item["status"] as? String)
+                ?? (device?["status"] as? String)
+                ?? (item["onlineStatus"] as? String)
+                ?? "unknown"
+            let rawMac = (item["macAddress"] as? String)
+                ?? (device?["macAddress"] as? String)
+                ?? ""
+            let mac = rawMac
+                .replacingOccurrences(of: ":", with: "")
+                .replacingOccurrences(of: "-", with: "")
+                .lowercased()
+            entries.append(DSCloudConsoleEntry(
+                duid: duid,
+                name: name,
+                status: status,
+                macAddressHex: mac,
+                isPS5: isPS5
+            ))
         }
         return entries
     }

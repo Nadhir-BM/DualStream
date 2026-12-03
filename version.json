@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.1",
-  "name": "DualStream v1.0.1 — Moteur Natif Apple Silicon Zéro Perte",
-  "body": "### Nouveautés DualStream v1.0.1\n- **Moteur 100 % natif Swift & C/NEON (`DualStreamKit` + `DualStreamCrypto`)** : zéro dépendance externe, uniquement les frameworks système Apple.\n- **Streaming zéro perte** : tampon noyau UDP 6 Mo, priorité temps réel Mach, QoS Wi-Fi Voice (`NET_SERVICE_TYPE_VO`), anneau d'assemblage 4 images concurrentes et reconstruction Cauchy Reed-Solomon accélérée Apple Silicon NEON.\n- **Décodage matériel VideoToolbox** : HEVC, HEVC HDR10 BT.2020 PQ et H.264 zéro copie via `IOSurface` + **Audio & Micro Opus natif** via `AudioToolbox`.\n- **Nouvelle interface DualStream Studio** : espace macOS natif avec barre latérale, préréglages Apple Silicon en 1 clic et HUD flottant translucide.\n- **Mises à jour automatiques** via GitHub Releases.",
+  "tag_name": "v1.0.2",
+  "name": "DualStream v1.0.2 — Sauvegarde Persistante & Consoles Compte PSN",
+  "body": "### Nouveautés DualStream v1.0.2\n- **Conservation garantie des consoles lors des mises à jour** : coffre persistant dédié (`Application Support/DualStream/consoles.json`) avec sauvegarde automatique (`.bak`) et décodage tolérant aux évolutions de version.\n- **Affichage des consoles liées au compte PlayStation (LAN + PSN Cloud)** : affiche vos consoles PS5 et PS4 associées à votre compte PSN même hors réseau local, avec badges **LAN** / **PSN**, renouvellement automatique du jeton OAuth2 et bouton **Actualiser PSN**.\n- **Consoles enregistrées toujours visibles** : vos consoles déjà associées restent présentes dans le tableau de bord même lorsqu'elles sont éteintes ou hors LAN.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.1.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.1.dmg"
+      "name": "DualStream-v1.0.2.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.2.dmg"
     },
     {
-      "name": "DualStream-v1.0.1.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.1.zip"
+      "name": "DualStream-v1.0.2.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.2.zip"
     }
   ]
 }

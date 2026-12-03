@@ -106,6 +106,7 @@ public struct PSNAuthModal: View {
                 await MainActor.run {
                     appState.settings.preferences.psnCredentials = creds
                     appState.telemetryLogger.info("Compte PSN connecté (Account ID prêt)", subsystem: "PSN")
+                    appState.refreshPSNCloudConsoles()
                     isExchanging = false
                     dismiss()
                 }
