@@ -290,7 +290,7 @@ public final class DSHandshakeCipher: @unchecked Sendable {
     public let seedVector: [UInt8]    // 16 bytes
 
     private var ecbCryptor: CCCryptorRef?
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
 
     private init(platform: DSConsolePlatform, cipherKey: [UInt8], seedVector: [UInt8]) throws {
         guard cipherKey.count == 16, seedVector.count == 16 else {
@@ -489,8 +489,8 @@ public final class DSHandshakeCipher: @unchecked Sendable {
         var keystreamBlock = [UInt8](repeating: 0, count: 16)
         var out = Data(count: data.count)
 
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
+        lock.lock()
+        defer { lock.unlock() }
 
         guard let cryptor = ecbCryptor else {
             throw DualStreamError.cryptoFailure("Disposed handshake cipher")
@@ -543,14 +543,14 @@ public final class DSHandshakeCipher: @unchecked Sendable {
 
 public final class DSKeyPositionTracker: @unchecked Sendable {
     private var previousPosition: UInt64 = 0
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
 
     public init() {}
 
     @inline(__always)
     public func resolve(low32: UInt32, commit: Bool) -> UInt64 {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
+        lock.lock()
+        defer { lock.unlock() }
 
         let prevLow = UInt32(truncatingIfNeeded: previousPosition)
         var high = UInt32(truncatingIfNeeded: previousPosition >> 32)
@@ -570,9 +570,9 @@ public final class DSKeyPositionTracker: @unchecked Sendable {
 
     @inline(__always)
     public func commit(_ position: UInt64) {
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         previousPosition = position
-        os_unfair_lock_unlock(&lock)
+        lock.unlock()
     }
 }
 
@@ -592,7 +592,7 @@ public final class DSStreamCipher: @unchecked Sendable {
     private var ecbCryptor: CCCryptorRef?
     private var currentGMACIndex: UInt64 = 0
     private var currentGMACKey: SymmetricKey
-    private var lock = os_unfair_lock_s()
+    private let lock = DSUnfairLock()
 
     /// Initializes Takion stream cipher (`streamIndex = 2` for client->console, `3` for console->client).
     public init(streamIndex: UInt8, handshakeKey: Data, sharedSecret: Data) throws {
@@ -721,7 +721,7 @@ public final class DSStreamCipher: @unchecked Sendable {
                 )
             }
 
-            os_unfair_lock_lock(&lock)
+            lock.lock()
             if let cryptor = ecbCryptor {
                 var moved = 0
                 cryptStatus = CCCryptorUpdate(
@@ -735,7 +735,7 @@ public final class DSStreamCipher: @unchecked Sendable {
             } else {
                 cryptStatus = CCCryptorStatus(kCCParamError)
             }
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
 
             guard cryptStatus == kCCSuccess else { return }
 
@@ -788,10 +788,10 @@ public final class DSStreamCipher: @unchecked Sendable {
         let targetKeyIndex = (keyPosition > 0 ? keyPosition - 1 : 0) / Self.gmacKeyRefreshStride
         let activeKey: SymmetricKey
 
-        os_unfair_lock_lock(&lock)
+        lock.lock()
         if targetKeyIndex == currentGMACIndex {
             activeKey = currentGMACKey
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
         } else if targetKeyIndex > currentGMACIndex {
             let refreshed = Self.deriveGMACKeyBytes(
                 index: targetKeyIndex,
@@ -802,9 +802,9 @@ public final class DSStreamCipher: @unchecked Sendable {
             currentGMACIndex = targetKeyIndex
             currentGMACKey = sym
             activeKey = sym
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
         } else {
-            os_unfair_lock_unlock(&lock)
+            lock.unlock()
             if targetKeyIndex == 0 {
                 activeKey = SymmetricKey(data: gmacBaseKey)
             } else {

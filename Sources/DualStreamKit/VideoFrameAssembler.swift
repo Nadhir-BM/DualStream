@@ -111,7 +111,7 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
     private var stragglerWaitStartNs: UInt64 = 0
     private var presentFlagsScratch = [UInt8](repeating: 0, count: 512)
 
-    private var stateLock = os_unfair_lock_s()
+    private let stateLock = DSUnfairLock()
     private var waitingForIDR: Bool = false
     private var lastIDRRequestNs: UInt64 = 0
     private var totalFramesRecoveredByFEC: UInt64 = 0
@@ -135,24 +135,24 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
     }
 
     public func configureProfiles(_ newProfiles: [DSVideoStreamProfile]) {
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         self.profiles = newProfiles
         self.activeProfileIndex = -1
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
     }
 
     public func telemetrySnapshot() -> (fecRecovered: UInt64, framesLost: UInt64, waitingForIDR: Bool) {
-        os_unfair_lock_lock(&stateLock)
-        defer { os_unfair_lock_unlock(&stateLock) }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         return (totalFramesRecoveredByFEC, totalFramesLost, waitingForIDR)
     }
 
     public func triggerManualIDRRequest() {
         let nowNs = DispatchTime.now().uptimeNanoseconds
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         waitingForIDR = true
         lastIDRRequestNs = nowNs
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
         onRequestIDR?()
     }
 
@@ -184,12 +184,12 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         let profileIdx = Int(unit.adaptiveStreamIndex)
         if profileIdx != activeProfileIndex {
             var switchedProfile: DSVideoStreamProfile?
-            os_unfair_lock_lock(&stateLock)
+            stateLock.lock()
             if profileIdx < profiles.count {
                 activeProfileIndex = profileIdx
                 switchedProfile = profiles[profileIdx]
             }
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
 
             if let prof = switchedProfile {
                 onParameterSetHeader?(prof.parameterSetHeader, prof.width, prof.height)
@@ -379,9 +379,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
                 let endMissing = slot.frameIndex &- 1
                 let skipped = Int(slot.frameIndex &- expectedNext)
                 pendingLostFramesCount += skipped
-                os_unfair_lock_lock(&stateLock)
+                stateLock.lock()
                 totalFramesLost &+= UInt64(skipped)
-                os_unfair_lock_unlock(&stateLock)
+                stateLock.unlock()
                 onCorruptFrameRange?(expectedNext, endMissing)
             }
         }
@@ -434,9 +434,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             }
 
             usedFEC = true
-            os_unfair_lock_lock(&stateLock)
+            stateLock.lock()
             totalFramesRecoveredByFEC &+= 1
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
         }
 
         // Assemble contiguous Annex-B bitstream from source shards (skipping 2-byte padding header per shard)
@@ -481,9 +481,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         // our corrupt-frame report with an intra refresh; meanwhile we keep decoding (brief artifacts
         // instead of a frozen image), exactly like chiaki-ng.
         if isKeyframe {
-            os_unfair_lock_lock(&stateLock)
+            stateLock.lock()
             waitingForIDR = false
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
         }
 
         let meta = DSAssembledVideoFrame(
@@ -540,10 +540,10 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         onCorruptFrameRange?(startCorrupt, slot.frameIndex)
 
         pendingLostFramesCount += lostCount
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         totalFramesLost &+= UInt64(lostCount)
         waitingForIDR = true // telemetry only: "recovering", frames keep flowing
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         lastRetiredFrameIndex = Int(slot.frameIndex)
         markFrameAccountedFor(slot.frameIndex)
@@ -551,13 +551,13 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
 
     private func requestImmediateIDR(nowNs: UInt64) {
         var shouldSend = false
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         if lastIDRRequestNs == 0 || nowNs &- lastIDRRequestNs >= Self.idrRequestSpacingNs {
             waitingForIDR = true
             lastIDRRequestNs = nowNs
             shouldSend = true
         }
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         if shouldSend {
             onRequestIDR?()
@@ -575,7 +575,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             DSNALUnitSpan(), DSNALUnitSpan(), DSNALUnitSpan(), DSNALUnitSpan()
         )
 
-        return withUnsafeMutablePointer(to: &spans.0) { spansBase in
+        // The C scanner writes up to 16 spans: give it the whole tuple's storage, not a pointer to `.0`.
+        return withUnsafeMutableBytes(of: &spans) { raw in
+            let spansBase = raw.baseAddress!.assumingMemoryBound(to: DSNALUnitSpan.self)
             let found = ds_scan_annexb_units(ptr, count, spansBase, 16)
             guard found > 0 else { return false }
 

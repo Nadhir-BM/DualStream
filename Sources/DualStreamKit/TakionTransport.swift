@@ -246,7 +246,7 @@ public final class DSTakionTransport: @unchecked Sendable {
     private var wakePipeWriteFD: Int32 = -1
     private var receiveThread: Thread?
 
-    private var stateLock = os_unfair_lock_s()
+    private let stateLock = DSUnfairLock()
     private var isStopping: Bool = false
     private let localTag: UInt32
     private var remoteTag: UInt32 = 0
@@ -263,7 +263,7 @@ public final class DSTakionTransport: @unchecked Sendable {
     private var postponedEncryptedDatagrams: [[UInt8]] = []
 
     // Sliding 256-packet congestion loss tracker (zero heap allocations)
-    private var congestionLock = os_unfair_lock_s()
+    private let congestionLock = DSUnfairLock()
     private var packetWindowInitialized = false
     private var highestVideoPacketSeq: UInt16 = 0
     private var slidingReceivedBitmap: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
@@ -358,10 +358,10 @@ public final class DSTakionTransport: @unchecked Sendable {
     }
 
     public func close() {
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         let alreadyStopping = isStopping
         isStopping = true
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         if !alreadyStopping && wakePipeWriteFD >= 0 {
             var b: UInt8 = 1
@@ -389,14 +389,14 @@ public final class DSTakionTransport: @unchecked Sendable {
     /// Installs negotiated ECDH AES-CTR/GMAC stream ciphers immediately after `BANG` verification.
     public func installStreamCiphers(local: DSStreamCipher, remote: DSStreamCipher) {
         var toReplay: [[UInt8]] = []
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         self.localCipher = local
         self.remoteCipher = remote
         if !postponedEncryptedDatagrams.isEmpty {
             toReplay = postponedEncryptedDatagrams
             postponedEncryptedDatagrams.removeAll(keepingCapacity: false)
         }
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         for var pkt in toReplay {
             pkt.withUnsafeMutableBufferPointer { ptr in
@@ -417,14 +417,14 @@ public final class DSTakionTransport: @unchecked Sendable {
     /// Same as `drainCongestionCounters` plus the number of media bytes received in the interval
     /// (used for the live bitrate readout).
     public func drainCongestionCountersWithBytes() -> (received: UInt16, lost: UInt16, bytes: UInt64) {
-        os_unfair_lock_lock(&congestionLock)
+        congestionLock.lock()
         let rx = UInt16(clamping: intervalReceivedCount)
         let lost = UInt16(clamping: intervalLostCount)
         let bytes = intervalReceivedBytes
         intervalReceivedCount = 0
         intervalLostCount = 0
         intervalReceivedBytes = 0
-        os_unfair_lock_unlock(&congestionLock)
+        congestionLock.unlock()
         return (rx, lost, bytes)
     }
 
@@ -441,8 +441,8 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     @inline(__always)
     private func recordVideoPacketSequence(_ seq: UInt16, byteCount: Int = 0) {
-        os_unfair_lock_lock(&congestionLock)
-        defer { os_unfair_lock_unlock(&congestionLock) }
+        congestionLock.lock()
+        defer { congestionLock.unlock() }
 
         intervalReceivedBytes &+= UInt64(byteCount)
 
@@ -525,8 +525,8 @@ public final class DSTakionTransport: @unchecked Sendable {
     @inline(__always)
     private func reserveLocalKeyPosition(advancingBy rawBytes: Int) -> (keyPos: UInt64, cipher: DSStreamCipher?) {
         let alignedAdvance = UInt64((max(rawBytes, 16) + 15) & ~15)
-        os_unfair_lock_lock(&stateLock)
-        defer { os_unfair_lock_unlock(&stateLock) }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard let cipher = localCipher else {
             return (0, nil)
         }
@@ -602,11 +602,11 @@ public final class DSTakionTransport: @unchecked Sendable {
         let seq: UInt32
         let tag: UInt32
 
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         seq = nextLocalSeqNum
         nextLocalSeqNum &+= 1
         tag = remoteTag
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         try packet.withUnsafeMutableBufferPointer { buf in
             guard let base = buf.baseAddress else { return }
@@ -638,13 +638,13 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         let nowNs = DispatchTime.now().uptimeNanoseconds
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         if !isStopping {
             outboundRetransmitQueue.append(
                 OutboundControlEntry(seqNum: seq, packetBytes: packet, lastSentMonotonicNs: nowNs)
             )
         }
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         return seq
     }
@@ -865,9 +865,9 @@ public final class DSTakionTransport: @unchecked Sendable {
     private func sendDataAck(cumulativeSeq: UInt32) {
         var buf = [UInt8](repeating: 0, count: 29) // 1 + 16 + 12
         let (keyPos, cipher) = reserveLocalKeyPosition(advancingBy: 32)
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         let tag = remoteTag
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         buf.withUnsafeMutableBufferPointer { ptr in
             guard let base = ptr.baseAddress else { return }
@@ -907,16 +907,16 @@ public final class DSTakionTransport: @unchecked Sendable {
         var rxBuffer = [UInt8](repeating: 0, count: 2048)
 
         while true {
-            os_unfair_lock_lock(&stateLock)
+            stateLock.lock()
             let stopping = isStopping
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
             if stopping { break }
 
             let ready = waitReadable(timeoutMs: 2)
             if ready < 0 {
-                os_unfair_lock_lock(&stateLock)
+                stateLock.lock()
                 let stoppingNow = isStopping
-                os_unfair_lock_unlock(&stateLock)
+                stateLock.unlock()
                 if !stoppingNow {
                     lastDisconnectReason = "le socket réseau du flux a été fermé par macOS"
                     logger?.log(.error, category: "Takion", "Boucle de réception arrêtée : socket invalide")
@@ -942,9 +942,9 @@ public final class DSTakionTransport: @unchecked Sendable {
                 }
                 if drainedInBurst == 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR {
                     // Check if wake pipe fired
-                    os_unfair_lock_lock(&stateLock)
+                    stateLock.lock()
                     let stopNow = isStopping
-                    os_unfair_lock_unlock(&stateLock)
+                    stateLock.unlock()
                     if stopNow { break }
                 }
             }
@@ -954,6 +954,11 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         onEvent?(.disconnected)
+    }
+
+    static func hexPrefix(_ bytes: [UInt8], _ n: Int) -> String {
+        guard n > 0 else { return "-" }
+        return bytes.prefix(min(n, 24)).map { String(format: "%02x", $0) }.joined()
     }
 
     private var transientSocketErrors: UInt32 = 0
@@ -979,8 +984,10 @@ public final class DSTakionTransport: @unchecked Sendable {
             pollfd(fd: pipeFD, events: Int16(POLLIN), revents: 0)
         )
         let nfds: nfds_t = pipeFD >= 0 ? 2 : 1
-        let rc = withUnsafeMutablePointer(to: &pfds.0) { ptr in
-            Darwin.poll(ptr, nfds, timeoutMs)
+        // Pointer to the WHOLE tuple storage: `withUnsafeMutablePointer(to: &pfds.0)` may hand poll()
+        // a temporary copy of the first element only, so the kernel would read garbage for the second.
+        let rc = withUnsafeMutableBytes(of: &pfds) { raw in
+            Darwin.poll(raw.baseAddress!.assumingMemoryBound(to: pollfd.self), nfds, timeoutMs)
         }
         if rc < 0 {
             return errno == EINTR ? 0 : -1
@@ -1038,9 +1045,12 @@ public final class DSTakionTransport: @unchecked Sendable {
             if attempt > 0 {
                 logger?.log(.info, category: "Takion", "Connexion au flux : nouvelle tentative \(attempt + 1)/8")
             }
-            _ = initPacket.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: initPacket.count) }
-            if waitReadable(timeoutMs: 1500) <= 0 { continue }
+            let sentInit = initPacket.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: initPacket.count) }
+            let readyInit = waitReadable(timeoutMs: 1500)
+            logger?.log(.debug, category: "Takion", "[\(port)] INIT #\(attempt + 1) envoyé=\(sentInit) attente=\(readyInit) errno=\(errno)")
+            if readyInit <= 0 { continue }
             let n = rx.withUnsafeMutableBytes { Darwin.recv(socketFD, $0.baseAddress, $0.count, 0) }
+            logger?.log(.debug, category: "Takion", "[\(port)] reçu \(n) octets : \(Self.hexPrefix(rx, n))")
             guard n >= 1 + 16 + 48 else { continue }
             guard rx[0] == PacketBaseType.control.rawValue else { continue }
 
@@ -1054,10 +1064,10 @@ public final class DSTakionTransport: @unchecked Sendable {
             let peerTag = rx.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 17, as: UInt32.self).bigEndian }
             guard peerTag != 0 else { continue }
 
-            os_unfair_lock_lock(&stateLock)
+            stateLock.lock()
             remoteTag = peerTag
             expectedRemoteSeqNum = peerTag
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
 
             for i in 0..<32 { cookie[i] = rx[33 + i] }
             gotInitAck = true
@@ -1084,11 +1094,14 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         for _ in 0..<4 {
-            _ = cookiePacket.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: cookiePacket.count) }
+            let sentCookie = cookiePacket.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: cookiePacket.count) }
             let deadline = DispatchTime.now().uptimeNanoseconds + 1_500_000_000
             while DispatchTime.now().uptimeNanoseconds < deadline {
-                if waitReadable(timeoutMs: 400) <= 0 { break }
+                let readyCookie = waitReadable(timeoutMs: 400)
+                logger?.log(.debug, category: "Takion", "[\(port)] COOKIE envoyé=\(sentCookie) attente=\(readyCookie) errno=\(errno)")
+                if readyCookie <= 0 { break }
                 let n = rx.withUnsafeMutableBytes { Darwin.recv(socketFD, $0.baseAddress, $0.count, 0) }
+                logger?.log(.debug, category: "Takion", "[\(port)] reçu \(n) octets : \(Self.hexPrefix(rx, n))")
                 guard n >= 17 else { continue }
                 guard rx[0] == PacketBaseType.control.rawValue else { continue }
                 let echoedTag = rx.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1, as: UInt32.self).bigEndian }
@@ -1111,14 +1124,14 @@ public final class DSTakionTransport: @unchecked Sendable {
         let nowNs = DispatchTime.now().uptimeNanoseconds
         var toResend: [[UInt8]] = []
 
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         for i in outboundRetransmitQueue.indices {
             if nowNs - outboundRetransmitQueue[i].lastSentMonotonicNs >= Self.controlRetransmitNs {
                 outboundRetransmitQueue[i].lastSentMonotonicNs = nowNs
                 toResend.append(outboundRetransmitQueue[i].packetBytes)
             }
         }
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         for pkt in toResend {
             _ = pkt.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: pkt.count) }
@@ -1131,16 +1144,16 @@ public final class DSTakionTransport: @unchecked Sendable {
         guard count > 0 else { return }
         let baseTypeRaw = base[0] & 0x0F
 
-        os_unfair_lock_lock(&stateLock)
+        stateLock.lock()
         let cipher = remoteCipher
         if expectCrypto && cipher == nil && (baseTypeRaw == PacketBaseType.video.rawValue || baseTypeRaw == PacketBaseType.audio.rawValue) {
             if postponedEncryptedDatagrams.count < 64 {
                 postponedEncryptedDatagrams.append(Array(UnsafeBufferPointer(start: base, count: count)))
             }
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
             return
         }
-        os_unfair_lock_unlock(&stateLock)
+        stateLock.unlock()
 
         // Verify GMAC if remote stream cipher is active
         var verifiedKeyPos: UInt64 = 0
@@ -1248,7 +1261,7 @@ public final class DSTakionTransport: @unchecked Sendable {
             var readyEvents: [InboundControlEntry] = []
             var ackToSend: UInt32?
 
-            os_unfair_lock_lock(&stateLock)
+            stateLock.lock()
             if DSSeq32.greaterOrEqual(seqNum, expectedRemoteSeqNum) {
                 let dist = seqNum &- expectedRemoteSeqNum
                 if dist < 32 {
@@ -1267,7 +1280,7 @@ public final class DSTakionTransport: @unchecked Sendable {
                 // Peer retransmitted an already-delivered DATA packet: re-ACK latest cumulative seq
                 ackToSend = expectedRemoteSeqNum &- 1
             }
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
 
             if let ackSeq = ackToSend {
                 sendDataAck(cumulativeSeq: ackSeq)
@@ -1285,7 +1298,7 @@ public final class DSTakionTransport: @unchecked Sendable {
             guard payloadLen == 12 + gapBlocks * 4 else { return }
 
             var ackedSeqs: [UInt32] = []
-            os_unfair_lock_lock(&stateLock)
+            stateLock.lock()
             outboundRetransmitQueue.removeAll { entry in
                 if DSSeq32.lessOrEqual(entry.seqNum, cumulativeAck) {
                     ackedSeqs.append(entry.seqNum)
@@ -1293,7 +1306,7 @@ public final class DSTakionTransport: @unchecked Sendable {
                 }
                 return false
             }
-            os_unfair_lock_unlock(&stateLock)
+            stateLock.unlock()
 
             for s in ackedSeqs {
                 onEvent?(.dataAck(seqNum: s))

@@ -63,6 +63,11 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
 
     private let inFlightLock: UnsafeMutablePointer<os_unfair_lock>
     private var inFlightFrames: Int = 0
+    /// HEVC/H.264 frames reference earlier ones: once a frame could not be decoded (or was skipped),
+    /// every following P-frame fails with kVTVideoDecoderBadDataErr until the next keyframe. In that
+    /// state we stop feeding the decoder and re-request an IDR every second (same as chiaki-ng).
+    private var awaitingKeyframe = false
+    private var lastAwaitIDRRequest: CFAbsoluteTime = 0
     private var resetGeneration: UInt64 = 0
 
     public init(codec: DSVideoCodec) {
@@ -100,6 +105,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         os_unfair_lock_lock(inFlightLock)
         resetGeneration &+= 1
         inFlightFrames = 0
+        awaitingKeyframe = false
         os_unfair_lock_unlock(inFlightLock)
 
         lock.lock()
@@ -280,11 +286,20 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         os_unfair_lock_lock(inFlightLock)
         let pending = inFlightFrames
         let generation = resetGeneration
-        if pending > 4 && !isIDR {
-            // Decoder is genuinely behind: drop this frame to catch up. One throttled refresh
-            // request is enough; flooding IDRs only adds bitrate spikes and more packet loss.
+        if isIDR {
+            awaitingKeyframe = false
+        } else if pending > 30 {
+            // Hopelessly behind (decoder stalled): skipping a frame breaks the reference chain anyway,
+            // so resynchronise cleanly on the next keyframe. Never drop frames for a small backlog:
+            // that was turning every later P-frame into a decode error.
+            awaitingKeyframe = true
+        }
+        if awaitingKeyframe {
+            let now = CFAbsoluteTimeGetCurrent()
+            let shouldAsk = now - lastAwaitIDRRequest >= 1.0
+            if shouldAsk { lastAwaitIDRRequest = now }
             os_unfair_lock_unlock(inFlightLock)
-            requestIDRThrottled(minInterval: 1.0)
+            if shouldAsk { onRequestIDR?() }
             return true
         }
         inFlightFrames = pending + 1
@@ -357,7 +372,15 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         let decodeMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
 
         guard status == noErr, decodeSucceeded, let pixelBuffer = decodedPixelBuffer else {
-            requestIDRThrottled(minInterval: 0.5)
+            // Reference chain broken: wait for a keyframe instead of feeding frames that will all fail.
+            os_unfair_lock_lock(inFlightLock)
+            let firstFailure = !awaitingKeyframe && currentGen == self.resetGeneration
+            if firstFailure {
+                awaitingKeyframe = true
+                lastAwaitIDRRequest = CFAbsoluteTimeGetCurrent()
+            }
+            os_unfair_lock_unlock(inFlightLock)
+            if firstFailure { onRequestIDR?() }
             return
         }
 
