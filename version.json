@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.10",
-  "name": "DualStream v1.0.10 — Image beaucoup plus fluide",
-  "body": "### DualStream v1.0.10 — Image beaucoup plus fluide\n\n- **Nouveau tampon anti-saccades.** Chaque image est maintenant placée sur une horloge lissée qui suit le rythme de la console, puis affichée pile sur un rafraîchissement de l'écran. Les variations du Wi-Fi et du temps de génération ne provoquent plus d'à-coups.\n- **Génération d'images en continu.** Les images sont traitées à la chaîne : plus d'image source affichée sans son image intermédiaire, et plus d'images intermédiaires jetées. En simulation, sur un flux 30 → 60 FPS avec Apple Frame Generation, les images irrégulières passent de ~32 % à moins de 1 %.\n- **DualStream Motion Flow ~40 % plus rapide** (≈ 2 ms par image générée sur M3), en réutilisant les calculs de l'image précédente.\n- **Plus de clignotement marche/arrêt** de la génération d'images quand le Mac est trop chargé : DualStream réduit d'abord le multiplicateur (×4 → ×3 → ×2), puis fait des pauses de plus en plus longues.\n- **Le lissage s'applique aussi sans génération d'images** ni upscaling.\n- **Nouvelle option « Anti-saccades renforcé »** (Vidéo → Fluidité & Netteté), activée par défaut. Elle donne une image parfaitement régulière, au prix d'environ 10 à 20 ms de latence en plus. Désactivez-la pour les jeux compétitifs.",
+  "tag_name": "v1.0.11",
+  "name": "DualStream v1.0.11 — Le son du jeu revient",
+  "body": "### DualStream v1.0.11 — Le son du jeu revient\n\n- **Le son du jeu fonctionne à nouveau.** Le décodeur audio s'arrêtait après le tout premier paquet (moins d'une seconde de son, puis silence complet). Chaque paquet audio est maintenant décodé. Le même défaut touchait l'envoi du micro, corrigé aussi.\n- **L'accueil PlayStation s'ouvre au lancement.** Dès que le flux démarre, DualStream affiche l'écran d'accueil de la console, comme si vous appuyiez sur la touche PS. Désactivable dans Vidéo → « Ouvrir l'accueil PlayStation au lancement ».\n- **Connexion compatible avec les PS5 récentes.** Quand la console n'envoie pas d'identifiant de session (nouveaux firmwares), DualStream en crée un lui-même après 5 s, comme chiaki-ng, au lieu d'échouer au bout de 15 s.\n- **Messages de la console correctement déchiffrés.** Un décalage du compteur de chiffrement rendait illisibles le statut de connexion et l'identifiant de session envoyés par la console.\n- **Message d'erreur clair** quand la PS5 refuse d'ouvrir la session de jeu : regardez l'écran de la console (choix de l'utilisateur, message, mise à jour en attente).",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.10.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.10.dmg"
+      "name": "DualStream-v1.0.11.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.11.dmg"
     },
     {
-      "name": "DualStream-v1.0.10.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.10.zip"
+      "name": "DualStream-v1.0.11.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.11.zip"
     }
   ]
 }

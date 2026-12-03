@@ -123,6 +123,8 @@ public final class SettingsStore: ObservableObject {
         public var upscalerSharpness: Float = 0.8
         /// Jitter buffer favours perfectly regular frames (a little more latency) over minimum latency.
         public var strongFramePacing: Bool = true
+        /// Show the PlayStation home screen as soon as the stream starts (like pressing PS).
+        public var openHomeOnConnect: Bool = true
 
         public var frameEnhancement: FrameEnhancementSettings {
             FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness, strongPacing: strongFramePacing)
@@ -167,6 +169,7 @@ public final class SettingsStore: ObservableObject {
             self.targetDisplayFPS = (try? c.decodeIfPresent(Int.self, forKey: .targetDisplayFPS)) ?? 0
             self.upscalerSharpness = (try? c.decodeIfPresent(Float.self, forKey: .upscalerSharpness)) ?? 0.8
             self.strongFramePacing = (try? c.decodeIfPresent(Bool.self, forKey: .strongFramePacing)) ?? true
+            self.openHomeOnConnect = (try? c.decodeIfPresent(Bool.self, forKey: .openHomeOnConnect)) ?? true
             self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
             self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap

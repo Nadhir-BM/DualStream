@@ -53,6 +53,12 @@ public struct DSAudioStreamHeader: Sendable, Equatable {
 
 // MARK: - Native Apple AudioToolbox Opus Decoder + Temporal FEC Jitter Ring
 
+/// Returned by the AudioConverter input callbacks when the current packet has been consumed.
+/// Returning 0 packets with `noErr` signals END OF STREAM: the converter then stays drained and
+/// produces no output for every following packet (the "no game audio" bug). A non-zero status
+/// only ends the current call, so the converter keeps decoding packet after packet.
+let dsAudioConverterNoMoreData: OSStatus = 0x6E6F_6474 // 'nodt'
+
 public final class DSOpusAudioReceiver: @unchecked Sendable {
     private struct JitterSlot {
         var occupied: Bool = false
@@ -364,7 +370,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             )
         }
 
-        if status == noErr && ioOutputFrames > 0 {
+        if (status == noErr || status == dsAudioConverterNoMoreData) && ioOutputFrames > 0 {
             let framesDecoded = Int(ioOutputFrames)
             pcmScratch.withUnsafeBufferPointer { pcmBuf in
                 if let base = pcmBuf.baseAddress {
@@ -388,7 +394,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         let ctx = Unmanaged<DecoderCallbackContext>.fromOpaque(inUserData).takeUnretainedValue()
         if ctx.consumed || ctx.packetPtr == nil {
             ioNumberDataPackets.pointee = 0
-            return noErr
+            return dsAudioConverterNoMoreData
         }
         ctx.consumed = true
         ioNumberDataPackets.pointee = 1
@@ -535,7 +541,7 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
                 }
             }
 
-            guard status == noErr, ioPackets == 1 else { continue }
+            guard status == noErr || status == dsAudioConverterNoMoreData, ioPackets == 1 else { continue }
             let encodedLen = Int(outPacketDesc.mDataByteSize)
             guard encodedLen > 3 else { continue }
 
@@ -586,7 +592,7 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
         let ctx = Unmanaged<EncoderCallbackContext>.fromOpaque(inUserData).takeUnretainedValue()
         if ctx.consumed || ctx.pcmPtr == nil {
             ioNumberDataPackets.pointee = 0
-            return noErr
+            return dsAudioConverterNoMoreData
         }
         ctx.consumed = true
         ioNumberDataPackets.pointee = ctx.frameCount

@@ -559,6 +559,7 @@ public struct StudioWorkspaceView: View {
                 Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
                     .disabled(!appState.settings.preferences.showHUDStats)
                 Toggle("Ouvrir le jeu en plein écran", isOn: $appState.settings.preferences.startInFullscreen)
+                Toggle("Ouvrir l'accueil PlayStation au lancement", isOn: $appState.settings.preferences.openHomeOnConnect)
                 Toggle("Empêcher la mise en veille du Mac pendant le jeu", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
                 Toggle("Redemander une image complète si le décodage échoue", isOn: $appState.settings.preferences.requestIDROnFECFailure)
             }

@@ -752,6 +752,17 @@ public final class AppState: ObservableObject {
             if settings.preferences.enableMicrophone {
                 startMicrophoneIfAllowed()
             }
+            if settings.preferences.openHomeOnConnect {
+                // Leave the console a moment to finish switching to the stream, then show
+                // the PlayStation home screen (same as pressing the PS button).
+                let session = activeSession
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    guard let self, self.isStreaming, let session, session === self.activeSession else { return }
+                    session.sendHomeButtonCommand()
+                    self.telemetryLogger.info("Écran d'accueil PlayStation ouvert", subsystem: "Session")
+                }
+            }
 
         case .loginPasscodeRequested(let previousIncorrect):
             showPasscodePrompt = true
