@@ -737,6 +737,10 @@ internal final class DSControlChannel: @unchecked Sendable {
     /// Recent PS5 firmware may never send a session ID: like chiaki-ng, continue with a
     /// locally generated one (seconds + 48 random bytes base64) so the stream can start.
     func applyFallbackSessionID() {
+        lock.lock()
+        let alreadyDelivered = sessionIDDelivered
+        lock.unlock()
+        guard !alreadyDelivered else { return }
         logger?.log(.info, category: "Control", "Aucun identifiant de session reçu : utilisation d'un identifiant de secours")
         lock.lock(); usedFallbackSessionID = true; lock.unlock()
         deliverSessionID(Self.generateFallbackSessionID())

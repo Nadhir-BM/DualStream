@@ -11,6 +11,7 @@
 		9DF03610737C84624338F26A /* GameControllerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */; };
 		1F8495F1EF76AB6A7ECA0BC3 /* KeyboardMouseMapper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */; };
 		C90757560B97AFB474750C3D /* AudioOutputEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */; };
+		A1D5E0000000000000000B01 /* AWDLSuppressor.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A1D5E0000000000000000F01 /* AWDLSuppressor.swift */; };
 		B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */; };
 		211A0B7E849171A7C63BC654 /* VideoRendererView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */; };
 		A41F258218D2846F9265DB3B /* FrameEnhancer.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */; };
@@ -67,6 +68,7 @@
 		B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameControllerManager.swift"; path = "App/Input/GameControllerManager.swift"; sourceTree = "<group>"; };
 		53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeyboardMouseMapper.swift"; path = "App/Input/KeyboardMouseMapper.swift"; sourceTree = "<group>"; };
 		D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AudioOutputEngine.swift"; path = "App/Media/AudioOutputEngine.swift"; sourceTree = "<group>"; };
+		A1D5E0000000000000000F01 /* AWDLSuppressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AWDLSuppressor.swift"; path = "App/Network/AWDLSuppressor.swift"; sourceTree = "<group>"; };
 		06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MicrophoneCaptureEngine.swift"; path = "App/Media/MicrophoneCaptureEngine.swift"; sourceTree = "<group>"; };
 		22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoRendererView.swift"; path = "App/Media/VideoRendererView.swift"; sourceTree = "<group>"; };
 		2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FrameEnhancer.swift"; path = "App/Media/FrameEnhancer.swift"; sourceTree = "<group>"; };
@@ -140,6 +142,7 @@
 				B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */,
 				53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */,
 				D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */,
+				A1D5E0000000000000000F01 /* AWDLSuppressor.swift */,
 				06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */,
 				22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */,
 				2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */,
@@ -326,6 +329,7 @@
 				9DF03610737C84624338F26A /* GameControllerManager.swift in Sources */,
 				1F8495F1EF76AB6A7ECA0BC3 /* KeyboardMouseMapper.swift in Sources */,
 				C90757560B97AFB474750C3D /* AudioOutputEngine.swift in Sources */,
+				A1D5E0000000000000000B01 /* AWDLSuppressor.swift in Sources */,
 				B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in Sources */,
 				211A0B7E849171A7C63BC654 /* VideoRendererView.swift in Sources */,
 				A41F258218D2846F9265DB3B /* FrameEnhancer.swift in Sources */,
