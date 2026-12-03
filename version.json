@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.3",
-  "name": "DualStream v1.0.3 — Fluidité & Simplicité",
-  "body": "### Nouveautés DualStream v1.0.3 — Plus fluide, plus simple\n- **Fini les gels d'image après une perte de paquet** : la vidéo continue d'être décodée pendant que la console répare l'image, au lieu de rester figée en attendant une image complète.\n- **Moins de pertes signalées à tort** : les paquets Wi-Fi arrivés en retard sont maintenant attendus quelques millisecondes au lieu d'être déclarés perdus, et une même perte n'est plus signalée plusieurs fois.\n- **Débit maintenu sur Wi-Fi** : les petites pertes déjà réparées par la correction d'erreurs ne font plus baisser la qualité d'image de la console.\n- **Moins de travail sur le fil réseau temps réel** : moins d'allocations par paquet, journal limité, images décodées réutilisées → moins de chutes de FPS.\n- **Audio** : les coupures de son se rattrapent environ 2× plus vite.\n- **Manette plus réactive** : les entrées sont envoyées immédiatement, sans attendre l'interface.\n- **Qualité automatique** (par défaut) : 1080p 60 FPS, débit choisi selon votre connexion (Ethernet ou Wi-Fi).\n- **Bouton Jouer unique** : réveille la console si elle est en repos puis lance la partie automatiquement. La dernière console utilisée apparaît en premier avec « Reprendre ».\n- **Connexion PSN intégrée** : connectez-vous directement dans l'app, sans copier-coller d'URL.\n- **Après l'association PIN** : bouton « Jouer maintenant ».\n- **La fenêtre de jeu se ferme toute seule** quand la session se termine (plus d'écran noir).\n- **Statistiques en jeu** : débit réel (Mbps) et pourcentage de perte, option pour les garder toujours affichées, option plein écran au lancement.\n- Interface simplifiée : textes plus clairs, réglages avancés masqués en mode automatique, menu clic droit sur les consoles (Jouer, Réveiller, Oublier).",
+  "tag_name": "v1.0.4",
+  "name": "DualStream v1.0.4 — Mises à jour fiables",
+  "body": "### DualStream v1.0.4 — Mises à jour fiables\n- **Correction de la mise à jour automatique** : l'app interroge maintenant directement GitHub et voit les nouvelles versions immédiatement (avant, un cache pouvait lui faire croire qu'elle était à jour).\n- **Installation plus sûre** : la nouvelle version est copiée avant de remplacer l'ancienne, qui n'est plus supprimée en cas d'échec. Si l'installation dans Applications est impossible, la nouvelle version est placée dans Téléchargements et un message explique quoi faire.\n- **Lien « Télécharger manuellement »** dans l'onglet Mises à jour.\n- Inclut toutes les améliorations de fluidité et de simplicité de la v1.0.3.\n\n> ⚠️ Si vous êtes en v1.0.2 ou v1.0.3 et que la mise à jour automatique ne se lance pas : téléchargez le fichier `.dmg` ci-dessous et glissez DualStream dans Applications pour remplacer l'ancienne version (vos consoles sont conservées). Les mises à jour suivantes se feront automatiquement.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.3.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.3.dmg"
+      "name": "DualStream-v1.0.4.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.4.dmg"
     },
     {
-      "name": "DualStream-v1.0.3.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.3.zip"
+      "name": "DualStream-v1.0.4.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.4.zip"
     }
   ]
 }

@@ -96,13 +96,9 @@ public final class UpdateManager: NSObject, ObservableObject {
         super.init()
 
         let current = currentAppVersion
-        if let stored = UserDefaults.standard.string(forKey: Self.lastInstalledVersionKey) {
-            if !Self.isRemoteVersionNewer(stored, than: current) {
-                UserDefaults.standard.set(current, forKey: Self.lastInstalledVersionKey)
-            }
-        } else {
-            UserDefaults.standard.set(current, forKey: Self.lastInstalledVersionKey)
-        }
+        // The running bundle is the source of truth. (Older builds recorded the new version before
+        // installing it; if that install failed, the record was ahead of reality.)
+        UserDefaults.standard.set(current, forKey: Self.lastInstalledVersionKey)
 
         setupNotifications()
         scheduleAutomaticChecks()
@@ -216,31 +212,14 @@ public final class UpdateManager: NSObject, ObservableObject {
         }
     }
 
+    public static var releasesPageURL: URL {
+        URL(string: "https://github.com/\(repoOwner)/\(repoName)/releases/latest")!
+    }
+
     private func fetchLatestRelease() async throws -> [String: Any]? {
-        // 1. Priorité au CDN raw Fastly (rapide et sans quota API GitHub)
-        let rawEndpoints = [
-            "https://raw.githubusercontent.com/\(Self.repoOwner)/\(Self.repoName)/main/version.json",
-            "https://raw.githubusercontent.com/\(Self.repoOwner)/\(Self.repoName)/refs/heads/main/version.json"
-        ]
-
-        for rawEndpoint in rawEndpoints {
-            if let rawUrl = URL(string: rawEndpoint) {
-                var rawReq = URLRequest(url: rawUrl)
-                rawReq.timeoutInterval = 4
-                rawReq.cachePolicy = .reloadIgnoringLocalCacheData
-                rawReq.setValue("DualStream/\(currentAppVersion) (macOS)", forHTTPHeaderField: "User-Agent")
-
-                if let (data, response) = try? await URLSession.shared.data(for: rawReq),
-                   let httpResponse = response as? HTTPURLResponse,
-                   (200...299).contains(httpResponse.statusCode),
-                   let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                   let tag = json["tag_name"] as? String, !tag.isEmpty {
-                    return json
-                }
-            }
-        }
-
-        // 2. Repli sur l'API REST GitHub Releases
+        // 1. GitHub Releases API first: always up to date the moment a release is published.
+        //    (The raw.githubusercontent.com CDN can keep serving an old version.json for a long time,
+        //    which made the app wrongly report "up to date".)
         let apiEndpoints = [
             "https://api.github.com/repos/\(Self.repoOwner)/\(Self.repoName)/releases/latest",
             "https://api.github.com/repos/\(Self.repoOwner)/\(Self.repoName)/releases?per_page=1"
@@ -251,8 +230,8 @@ public final class UpdateManager: NSObject, ObservableObject {
         for endpoint in apiEndpoints {
             guard let url = URL(string: endpoint) else { continue }
             var request = URLRequest(url: url)
-            request.timeoutInterval = 6
-            request.cachePolicy = .useProtocolCachePolicy
+            request.timeoutInterval = 8
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("DualStream/\(currentAppVersion) (macOS)", forHTTPHeaderField: "User-Agent")
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -272,8 +251,6 @@ public final class UpdateManager: NSObject, ObservableObject {
                                   let tag = first["tag_name"] as? String, !tag.isEmpty {
                             return first
                         }
-                    } else if httpResponse.statusCode == 404 {
-                        return nil
                     }
                 } catch {
                     // Nouvel essai après court délai
@@ -282,6 +259,30 @@ public final class UpdateManager: NSObject, ObservableObject {
                 if attempt < 2 {
                     try? await Task.sleep(nanoseconds: 600_000_000)
                 }
+            }
+        }
+
+        // 2. Fallback (API quota exceeded / blocked): version.json on the repo, with a cache-buster.
+        let buster = Int(Date().timeIntervalSince1970)
+        let rawEndpoints = [
+            "https://raw.githubusercontent.com/\(Self.repoOwner)/\(Self.repoName)/main/version.json?t=\(buster)",
+            "https://github.com/\(Self.repoOwner)/\(Self.repoName)/raw/main/version.json?t=\(buster)"
+        ]
+
+        for rawEndpoint in rawEndpoints {
+            guard let rawUrl = URL(string: rawEndpoint) else { continue }
+            var rawReq = URLRequest(url: rawUrl)
+            rawReq.timeoutInterval = 6
+            rawReq.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            rawReq.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            rawReq.setValue("DualStream/\(currentAppVersion) (macOS)", forHTTPHeaderField: "User-Agent")
+
+            if let (data, response) = try? await URLSession.shared.data(for: rawReq),
+               let httpResponse = response as? HTTPURLResponse,
+               (200...299).contains(httpResponse.statusCode),
+               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let tag = json["tag_name"] as? String, !tag.isEmpty {
+                return json
             }
         }
 
@@ -388,15 +389,7 @@ public final class UpdateManager: NSObject, ObservableObject {
             self.pendingApiAssetUrl = directApiUrl
             self.pendingAssetExtension = detectedExt
 
-            let isNewerThanBundle = Self.isRemoteVersionNewer(cleanRemoteVersion, than: currentVersion)
-            let isNewerThanInstalledRecord: Bool
-            if let lastInstalled = UserDefaults.standard.string(forKey: Self.lastInstalledVersionKey),
-               Self.normalizeVersionComponents(lastInstalled) == Self.normalizeVersionComponents(currentVersion) {
-                isNewerThanInstalledRecord = Self.isRemoteVersionNewer(cleanRemoteVersion, than: lastInstalled)
-            } else {
-                isNewerThanInstalledRecord = true
-            }
-            let isNewer = isNewerThanBundle && isNewerThanInstalledRecord
+            let isNewer = Self.isRemoteVersionNewer(cleanRemoteVersion, than: currentVersion)
 
             lastChecked = Date()
 
@@ -593,7 +586,6 @@ public final class UpdateManager: NSObject, ObservableObject {
 
             await MainActor.run {
                 self.stagedUpdateVersion = version
-                UserDefaults.standard.set(version, forKey: Self.lastInstalledVersionKey)
                 self.stagedUpdateContext = (tempDir, newAppURL, finalTargetAppPath)
                 self.state = .readyToRestart(version: version)
                 self.sendNotification(
@@ -628,57 +620,77 @@ public final class UpdateManager: NSObject, ObservableObject {
             return
         }
 
-        if let stagedVersion = stagedUpdateVersion {
-            UserDefaults.standard.set(stagedVersion, forKey: Self.lastInstalledVersionKey)
-        }
-
         state = .installing
 
         let currentPID = ProcessInfo.processInfo.processIdentifier
         let bundleID = Bundle.main.bundleIdentifier ?? "com.nadhir.dualstream"
         let scriptURL = context.tempDir.appendingPathComponent("relaunch.sh")
+        let logDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/DualStream", isDirectory: true)
+        try? FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        let logPath = logDir.appendingPathComponent("updater.log").path
+        let fallbackCopy = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Downloads/DualStream.app").path
+
         let scriptContent = """
         #!/bin/bash
-        exec > /tmp/dualstream_updater.log 2>&1
+        exec > "\(logPath)" 2>&1
         set -x
+        date
 
         PID=\(currentPID)
         NEW_APP="\(context.newAppURL.path)"
         TARGET_APP="\(context.targetAppPath)"
+        STAGED_APP="${TARGET_APP%.app}.update-$$.app"
+        OLD_APP="${TARGET_APP%.app}.old-$$.app"
         TEMP_DIR="\(context.tempDir.path)"
         BUNDLE_ID="\(bundleID)"
+        FALLBACK="\(fallbackCopy)"
 
+        # Wait (max 10 s) for DualStream to quit
         COUNT=0
         while kill -0 "$PID" 2>/dev/null; do
             sleep 0.2
             COUNT=$((COUNT + 1))
-            if [ $COUNT -ge 15 ]; then
+            if [ $COUNT -ge 50 ]; then
                 kill -9 "$PID" 2>/dev/null || true
                 break
             fi
         done
 
-        /usr/bin/xattr -r -d com.apple.quarantine "$NEW_APP" 2>/dev/null || true
+        /usr/bin/xattr -cr "$NEW_APP" 2>/dev/null || true
 
-        rm -rf "$TARGET_APP"
-        /usr/bin/ditto "$NEW_APP" "$TARGET_APP"
+        install_failed() {
+            echo "Installation impossible dans $TARGET_APP, copie dans $FALLBACK"
+            rm -rf "$STAGED_APP" "$FALLBACK"
+            /usr/bin/ditto "$NEW_APP" "$FALLBACK"
+            /usr/bin/codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$FALLBACK" 2>/dev/null || true
+            /usr/bin/osascript -e 'display dialog "La mise à jour automatique n’a pas pu remplacer DualStream dans Applications.\n\nLa nouvelle version a été placée dans votre dossier Téléchargements : glissez-la dans Applications pour remplacer l’ancienne." buttons {"OK"} default button 1 with title "DualStream"' 2>/dev/null || true
+            /usr/bin/open -R "$FALLBACK"
+            if [ -d "$OLD_APP" ] && [ ! -d "$TARGET_APP" ]; then mv "$OLD_APP" "$TARGET_APP"; fi
+            rm -rf "$TEMP_DIR"
+            exit 1
+        }
 
-        /usr/bin/xattr -cr "$TARGET_APP" 2>/dev/null || true
+        # 1. Copy the new version next to the old one (the old app is untouched if this fails)
+        rm -rf "$STAGED_APP"
+        /usr/bin/ditto "$NEW_APP" "$STAGED_APP" || install_failed
+        /usr/bin/codesign --force --deep --sign - -r='designated => identifier "'"$BUNDLE_ID"'"' --identifier "$BUNDLE_ID" "$STAGED_APP" 2>/dev/null || true
 
-        DEV_ID=$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null | grep "Apple Development" | head -n 1 | awk -F '"' '{print $2}')
-        if [ -n "$DEV_ID" ]; then
-            /usr/bin/codesign --force --deep --sign "$DEV_ID" -r='designated => identifier "'"$BUNDLE_ID"'"' --identifier "$BUNDLE_ID" "$TARGET_APP" 2>/dev/null || true
-        else
-            /usr/bin/codesign --force --deep --sign - -r='designated => identifier "'"$BUNDLE_ID"'"' --identifier "$BUNDLE_ID" "$TARGET_APP" 2>/dev/null || true
+        # 2. Swap
+        if [ -d "$TARGET_APP" ]; then
+            mv "$TARGET_APP" "$OLD_APP" || install_failed
         fi
+        mv "$STAGED_APP" "$TARGET_APP" || install_failed
+        rm -rf "$OLD_APP"
 
         /System/Library/Frameworks/CoreServices.framework/Versions/Current/Frameworks/LaunchServices.framework/Versions/Current/Support/lsregister -f -R -trusted "$TARGET_APP" 2>/dev/null || true
 
-        sleep 0.4
-
-        /usr/bin/open "$TARGET_APP" || /usr/bin/open -n "$TARGET_APP"
+        sleep 0.5
+        /usr/bin/open -n "$TARGET_APP" || /usr/bin/open "$TARGET_APP"
 
         rm -rf "$TEMP_DIR"
+        echo "Mise à jour terminée"
         """
 
         do {
@@ -690,10 +702,13 @@ public final class UpdateManager: NSObject, ObservableObject {
             try chmod.run()
             chmod.waitUntilExit()
 
+            // Double-fork through /bin/sh so the installer is re-parented to launchd and keeps
+            // running after DualStream quits.
             let relaunchProcess = Process()
-            relaunchProcess.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
-            relaunchProcess.arguments = ["/bin/bash", scriptURL.path]
+            relaunchProcess.executableURL = URL(fileURLWithPath: "/bin/sh")
+            relaunchProcess.arguments = ["-c", "/usr/bin/nohup /bin/bash \"$0\" >/dev/null 2>&1 &", scriptURL.path]
             try relaunchProcess.run()
+            relaunchProcess.waitUntilExit()
 
             NSApp.terminate(nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

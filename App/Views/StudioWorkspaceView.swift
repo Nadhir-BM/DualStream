@@ -776,6 +776,11 @@ public struct StudioWorkspaceView: View {
                         .foregroundStyle(.red)
                 }
 
+                Button("Télécharger manuellement depuis GitHub") {
+                    NSWorkspace.shared.open(UpdateManager.releasesPageURL)
+                }
+                .buttonStyle(.link)
+
                 Button("Rechercher des mises à jour") {
                     updateManager.checkForUpdates(manual: true)
                 }
