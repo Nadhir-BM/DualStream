@@ -600,7 +600,7 @@ internal final class DSControlChannel: @unchecked Sendable {
     }
 
     private func receiveLoop(initialBytes: Data) {
-        var streamBuf = initialBytes
+        var streamBuf = Data(initialBytes) // re-based copy: initialBytes is a slice of the HTTP response
         var rxChunk = [UInt8](repeating: 0, count: 2048)
 
         drainFrames(from: &streamBuf)
@@ -654,7 +654,9 @@ internal final class DSControlChannel: @unchecked Sendable {
 
             var plainPayload = Data()
             if payloadLen > 0 {
-                let encSlice = buffer.subdata(in: 8..<(8 + payloadLen))
+                // Data indices are absolute: after removeFirst() the buffer no longer starts at 0.
+                let base = buffer.startIndex
+                let encSlice = buffer.subdata(in: (base + 8)..<(base + 8 + payloadLen))
                 if let dec = try? cipher.decrypt(counter: nextRemoteCounter(), data: encSlice) {
                     plainPayload = dec
                 }
