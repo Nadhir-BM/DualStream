@@ -85,8 +85,19 @@ public final class DSTelemetryLogger: @unchecked Sendable {
         let currentSink = sink
         os_unfair_lock_unlock(lock)
 
-        guard enabled, let currentSink else { return }
-        currentSink(DSLogRecord(severity: severity, subsystem: subsystem, message: message()))
+        guard enabled else { return }
+        let text = message()
+        // Mirror warnings and errors to the macOS unified log so a failed session can be diagnosed
+        // afterwards (`log show --predicate 'subsystem == "com.nadhir.dualstream"'`).
+        if severity.rawValue >= DSLogSeverity.info.rawValue {
+            let osLog = Logger(subsystem: "com.nadhir.dualstream", category: subsystem)
+            switch severity {
+            case .error: osLog.error("\(text, privacy: .public)")
+            case .warning: osLog.warning("\(text, privacy: .public)")
+            default: osLog.notice("\(text, privacy: .public)")
+            }
+        }
+        currentSink?(DSLogRecord(severity: severity, subsystem: subsystem, message: text))
     }
 
     public func info(_ message: @autoclosure () -> String, subsystem: String = "Engine") {

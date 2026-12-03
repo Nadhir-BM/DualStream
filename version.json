@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.6",
-  "name": "DualStream v1.0.6 — Correctif de plantage",
-  "body": "### DualStream v1.0.6 — Correctif de plantage\n\n- **Correction du plantage au lancement du Remote Play** : l'app se fermait dès la connexion à la console quand celle-ci envoyait plusieurs messages d'un coup. C'est corrigé.\n- Inclut toutes les nouveautés de la v1.0.5 (génération d'images, AMD FSR 1, MetalFX, choix des FPS).\n\n> Si la v1.0.5 plante chez vous, la mise à jour automatique (onglet **Mises à jour**) installe ce correctif. Sinon, téléchargez le `.dmg` ci-dessous et remplacez l'app dans Applications.",
+  "tag_name": "v1.0.7",
+  "name": "DualStream v1.0.7 — Connexion du flux plus robuste",
+  "body": "### DualStream v1.0.7 — Connexion du flux plus robuste\n\n- **Moins de coupures « Flux audio/vidéo interrompu »** : une erreur réseau passagère (message ICMP, micro-coupure Wi-Fi) ne coupe plus la partie.\n- **Connexion plus patiente** : DualStream laisse jusqu'à ~12 secondes à la console pour ouvrir le flux vidéo (utile juste après un réveil).\n- **Message d'erreur précis** : en cas d'échec, l'app indique maintenant la vraie cause (console qui ne répond pas, socket fermé…), et le journal est enregistré dans le journal système de macOS pour le diagnostic.\n- Inclut les correctifs de la v1.0.6 et les nouveautés de la v1.0.5.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.6.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.6.dmg"
+      "name": "DualStream-v1.0.7.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.7.dmg"
     },
     {
-      "name": "DualStream-v1.0.6.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.6.zip"
+      "name": "DualStream-v1.0.7.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.7.zip"
     }
   ]
 }
