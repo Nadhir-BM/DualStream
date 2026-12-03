@@ -273,6 +273,9 @@ public final class DSTakionTransport: @unchecked Sendable {
     private var gmacFailuresSinceLastLog: UInt32 = 0
     private var lastGMACLogNs: UInt64 = 0
 
+    /// Human-readable reason of the last `.disconnected` event (shown to the user).
+    public private(set) var lastDisconnectReason: String = "Flux UDP Takion interrompu"
+
     // Hot-path callbacks
     public var onEvent: ((DSTakionEvent) -> Void)?
     public var onMediaUnit: ((DSTakionMediaUnit) -> Void)?
@@ -893,6 +896,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         ds_elevate_realtime_thread("com.nadhir.dualstream.takion.rx")
 
         guard performHandshake() else {
+            lastDisconnectReason = "la console n'a pas accepté la connexion du flux vidéo (port \(port))"
             onEvent?(.disconnected)
             return
         }
@@ -909,7 +913,16 @@ public final class DSTakionTransport: @unchecked Sendable {
             if stopping { break }
 
             let ready = waitReadable(timeoutMs: 2)
-            if ready < 0 { break }
+            if ready < 0 {
+                os_unfair_lock_lock(&stateLock)
+                let stoppingNow = isStopping
+                os_unfair_lock_unlock(&stateLock)
+                if !stoppingNow {
+                    lastDisconnectReason = "le socket réseau du flux a été fermé par macOS"
+                    logger?.log(.error, category: "Takion", "Boucle de réception arrêtée : socket invalide")
+                }
+                break
+            }
 
             if ready > 0 {
                 // Drain entire kernel UDP socket burst without re-entering poll()
@@ -943,6 +956,19 @@ public final class DSTakionTransport: @unchecked Sendable {
         onEvent?(.disconnected)
     }
 
+    private var transientSocketErrors: UInt32 = 0
+    private var lastSocketErrorLogNs: UInt64 = 0
+
+    private func noteTransientSocketError(_ code: Int32) {
+        transientSocketErrors &+= 1
+        let nowNs = DispatchTime.now().uptimeNanoseconds
+        if nowNs &- lastSocketErrorLogNs >= 1_000_000_000 {
+            lastSocketErrorLogNs = nowNs
+            let detail = code != 0 ? String(cString: strerror(code)) : "inconnue"
+            logger?.log(.warning, category: "Takion", "Erreur réseau passagère ignorée (\(detail), total \(transientSocketErrors))")
+        }
+    }
+
     private func waitReadable(timeoutMs: Int32) -> Int32 {
         let sock = socketFD
         let pipeFD = wakePipeReadFD
@@ -962,10 +988,23 @@ public final class DSTakionTransport: @unchecked Sendable {
         if pipeFD >= 0 && (pfds.1.revents & Int16(POLLIN)) != 0 {
             return -1
         }
-        if (pfds.0.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+        if (pfds.0.revents & Int16(POLLNVAL)) != 0 {
             return -1
         }
-        return (pfds.0.revents & Int16(POLLIN)) != 0 ? 1 : 0
+        if (pfds.0.revents & Int16(POLLIN)) != 0 {
+            return 1
+        }
+        if (pfds.0.revents & Int16(POLLERR | POLLHUP)) != 0 {
+            // A pending socket error on a connected UDP socket is usually an ICMP message
+            // (port unreachable while the console opens its stream port, Wi-Fi hiccup…).
+            // Read it to clear it and keep going instead of tearing the stream down.
+            var soError: Int32 = 0
+            var len = socklen_t(MemoryLayout<Int32>.size)
+            _ = getsockopt(sock, SOL_SOCKET, SO_ERROR, &soError, &len)
+            noteTransientSocketError(soError)
+            return 0
+        }
+        return 0
     }
 
     private func performHandshake() -> Bool {
@@ -993,7 +1032,12 @@ public final class DSTakionTransport: @unchecked Sendable {
         var gotInitAck = false
         var rx = [UInt8](repeating: 0, count: 512)
 
-        for _ in 0..<4 where !gotInitAck {
+        // The console can take a few seconds to open its stream port after the control session
+        // (especially right after waking up): keep knocking for ~12 s.
+        for attempt in 0..<8 where !gotInitAck {
+            if attempt > 0 {
+                logger?.log(.info, category: "Takion", "Connexion au flux : nouvelle tentative \(attempt + 1)/8")
+            }
             _ = initPacket.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: initPacket.count) }
             if waitReadable(timeoutMs: 1500) <= 0 { continue }
             let n = rx.withUnsafeMutableBytes { Darwin.recv(socketFD, $0.baseAddress, $0.count, 0) }
@@ -1020,7 +1064,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         guard gotInitAck else {
-            logger?.log(.error, category: "Takion", "Handshake INIT_ACK timeout (\(hostAddress):\(port))")
+            logger?.log(.error, category: "Takion", "La console ne répond pas sur le port du flux (\(hostAddress):\(port)) : vérifiez le pare-feu du Mac et que le Mac et la console sont sur le même réseau")
             return false
         }
 

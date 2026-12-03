@@ -1371,15 +1371,17 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             }
         }
 
-        transport.onEvent = { [weak self] event in
+        transport.onEvent = { [weak self, weak transport] event in
             guard let self else { return }
             switch event {
             case .connected:
                 self.handleStreamTakionConnected(pathMTU: pathMTU, rttUs: rttUs)
             case .disconnected:
                 guard !self.checkStopped() else { return }
+                let reason = transport?.lastDisconnectReason ?? "Flux UDP Takion interrompu"
+                self.logger.log(.error, category: "Session", "Flux interrompu : \(reason)")
                 self.stop()
-                self.onEvent?(.terminated(reason: .streamTransportDisconnected, detail: "Flux UDP Takion interrompu"))
+                self.onEvent?(.terminated(reason: .streamTransportDisconnected, detail: reason))
             case .controlData(let subtype, let payload):
                 self.handleStreamControlData(subtype: subtype, payload: payload)
             case .dataAck:
