@@ -706,11 +706,12 @@ public final class AppState: ObservableObject {
         }
     }
 
-    /// Routes decoded frames through Metal when the user enabled upscaling or frame generation.
+    /// Routes decoded SDR frames through the Metal presenter: its jitter buffer paces every frame on the
+    /// display refresh (smooth even without enhancements), and it adds upscaling / frame generation.
     /// HDR10 keeps the native AVSampleBufferDisplayLayer path (EDR tone mapping).
     private func configureEnhancedPresentation(profile: DSVideoEncodingProfile) {
         let enhancement = settings.preferences.frameEnhancement
-        guard enhancement.needsMetalPipeline, profile.codec != .hevcHDR10 else {
+        guard profile.codec != .hevcHDR10 else {
             videoRenderer.metalPresenter = nil
             usesEnhancedPresentation = false
             return
