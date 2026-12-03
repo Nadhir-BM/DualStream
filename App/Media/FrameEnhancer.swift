@@ -38,6 +38,7 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
 public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case off
     case appleLowLatency
+    case motionFlow
 
     public var id: String { rawValue }
 
@@ -45,6 +46,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         switch self {
         case .off: return "Désactivée"
         case .appleLowLatency: return "Apple Frame Generation (Metal + Neural Engine)"
+        case .motionFlow: return "DualStream Motion Flow (flux optique Metal)"
         }
     }
 
@@ -52,6 +54,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         switch self {
         case .off: return "Aucune image ajoutée : latence la plus faible."
         case .appleLowLatency: return "Crée des images intermédiaires en temps réel (VideoToolbox basse latence). ×2 à 60 FPS, jusqu'à ×4 à 30 FPS."
+        case .motionFlow: return "Estime le mouvement sur le GPU (flux optique) et crée les images intermédiaires, en gardant l'interface du jeu nette. Fonctionne sur tous les Mac, sans macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS."
         }
     }
 
@@ -59,7 +62,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
     public var maxMultiplier: Int {
         switch self {
         case .off: return 1
-        case .appleLowLatency: return 4
+        case .appleLowLatency, .motionFlow: return 4
         }
     }
 
@@ -70,6 +73,8 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         case .appleLowLatency:
             if #available(macOS 26.0, *) { return VTLowLatencyFrameInterpolationConfiguration.isSupported }
             return false
+        case .motionFlow:
+            return MTLCreateSystemDefaultDevice() != nil
         }
     }
 }
@@ -579,7 +584,6 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
     }
 }
 
-/// MetalFX frame interpolation, fed with motion vectors computed by VideoToolbox optical flow (macOS 26+).
 // MARK: - Presenter
 
 /// Displays decoded frames through Metal with optional upscaling and frame generation,
@@ -623,6 +627,8 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     private var windowStart = CACurrentMediaTime()
     public private(set) var presentedFPS: Double = 0
     public private(set) var activeMultiplier: Int = 1
+    /// In-between frames produced since the last reset (diagnostics).
+    public private(set) var generatedFrameCount = 0
     public var streamFPS: Int = 60
     public var screenMaxFPS: Int = 60
 
@@ -862,6 +868,9 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         }
         os_unfair_lock_unlock(lock)
         if let frames, !frames.isEmpty {
+            os_unfair_lock_lock(lock)
+            generatedFrameCount += frames.count
+            os_unfair_lock_unlock(lock)
             // previous (already shown) → generated frames → current, evenly spaced.
             enqueue(frames + [.pixelBuffer(current)], start: start, step: step, sequence: sequence)
         } else {
@@ -894,8 +903,15 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         if let existing { return existing }
 
         var created: FrameGenerator?
-        if #available(macOS 26.0, *), mode == .appleLowLatency {
-            created = AppleLowLatencyFrameGenerator(width: width, height: height, count: count)
+        switch mode {
+        case .appleLowLatency:
+            if #available(macOS 26.0, *) {
+                created = AppleLowLatencyFrameGenerator(width: width, height: height, count: count)
+            }
+        case .motionFlow:
+            created = MetalOpticalFlowFrameGenerator(width: width, height: height, count: count)
+        case .off:
+            break
         }
         os_unfair_lock_lock(lock)
         var old = generator
@@ -907,4 +923,542 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         _ = old
         return created
     }
+}
+
+// MARK: - DualStream Motion Flow (Metal optical-flow interpolation, every Mac)
+
+/// GPU frame interpolation that works without macOS 26:
+/// 1. luma pyramid (1/2 → 1/16) of both frames,
+/// 2. global camera motion search, then coarse-to-fine *bilateral* block matching: the motion vector is searched through the in-between
+///    position (prev at x − v/2, cur at x + v/2), so the interpolated frame has no holes,
+/// 3. 3×3 vector median, then a per-pixel choice among neighbouring vectors (sharp motion edges),
+/// 4. per-pixel motion-compensated blend with occlusion fallback (zero motion is one of the
+///    per-pixel candidates, so the game's HUD and still areas are reproduced exactly).
+final class MetalOpticalFlowFrameGenerator: FrameGenerator {
+    private let images: MetalImagePipeline
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let lumaPipeline: MTLComputePipelineState
+    private let downPipeline: MTLComputePipelineState
+    private let searchPipeline: MTLComputePipelineState
+    private let medianPipeline: MTLComputePipelineState
+    private let compositePipeline: MTLComputePipelineState
+    private let selectPipeline: MTLComputePipelineState
+    private let pixelFlow: MTLTexture
+    private let width: Int
+    private let height: Int
+    private let count: Int
+
+    private struct Level { let width: Int; let height: Int; let blockSize: Int; let radius: Int }
+    private let levels: [Level]
+    private var prevRGB: MTLTexture
+    private var curRGB: MTLTexture
+    private var lastCurrent: CVPixelBuffer?
+    private let prevLuma: [MTLTexture]
+    private let curLuma: [MTLTexture]
+    private let flows: [MTLTexture]
+    private let smoothedFlow: MTLTexture
+    private var outputPool: CVPixelBufferPool?
+
+    private struct SearchParams { var blocks: SIMD2<Int32>; var blockSize: Int32; var radius: Int32; var lambda: Float; var hasPrior: Int32; var subpixel: Int32; var globalScale: Float }
+    private static let globalCoarseRange: Int32 = 6
+    private static let globalFineRange: Int32 = 2
+    private let globalCostPipeline: MTLComputePipelineState
+    private let globalPickPipeline: MTLComputePipelineState
+    private let globalCosts: MTLBuffer
+    private let globalVector: MTLBuffer
+    private let globalCoarseVector: MTLBuffer
+    /// GPU time of the last generation, in seconds (diagnostics).
+    private(set) var lastGPUTime: CFTimeInterval = 0
+    /// Last global (camera) motion, in 1/8-level pixels (diagnostics).
+    var lastGlobalMotion: SIMD2<Float> { globalVector.contents().load(as: SIMD2<Float>.self) }
+
+    init?(width: Int, height: Int, count: Int) {
+        guard width >= 64, height >= 64, count >= 1,
+              let images = MetalImagePipeline(),
+              let library = try? images.device.makeLibrary(source: Self.shaderSource, options: nil) else { return nil }
+        let device = images.device
+        func make(_ name: String) -> MTLComputePipelineState? {
+            library.makeFunction(name: name).flatMap { try? device.makeComputePipelineState(function: $0) }
+        }
+        guard let luma = make("dsFlowLumaFromRGB"), let down = make("dsFlowDown2"), let search = make("dsFlowSearch"),
+              let median = make("dsFlowMedian"), let composite = make("dsFlowComposite"), let select = make("dsFlowSelect"),
+              let gCost = make("dsFlowGlobalCost"), let gPick = make("dsFlowGlobalPick"),
+              let gCosts = device.makeBuffer(length: 4 * 64 * 64, options: .storageModePrivate),
+              let gVec = device.makeBuffer(length: 8, options: .storageModeShared),
+              let gCoarse = device.makeBuffer(length: 8, options: .storageModePrivate),
+              let queue = device.makeCommandQueue() else { return nil }
+        self.images = images
+        self.device = device
+        self.queue = queue
+        self.lumaPipeline = luma
+        self.downPipeline = down
+        self.searchPipeline = search
+        self.medianPipeline = median
+        self.compositePipeline = composite
+        self.selectPipeline = select
+        self.globalCostPipeline = gCost
+        self.globalPickPipeline = gPick
+        self.globalCosts = gCosts
+        self.globalVector = gVec
+        self.globalCoarseVector = gCoarse
+        self.width = width
+        self.height = height
+        self.count = count
+
+        // Finest level is half resolution; 8-px blocks there = 16-px blocks on screen.
+        var lv: [Level] = []
+        var w = (width + 1) / 2, h = (height + 1) / 2
+        for i in 0..<4 {
+            let coarse = i >= 2
+            lv.append(Level(width: w, height: h, blockSize: coarse ? 4 : 8, radius: i == 3 ? 4 : 2))
+            w = max(8, (w + 1) / 2); h = max(8, (h + 1) / 2)
+        }
+        self.levels = lv
+
+        func tex(_ w: Int, _ h: Int, _ f: MTLPixelFormat) -> MTLTexture? {
+            images.makeTexture(width: w, height: h, format: f, usage: [.shaderRead, .shaderWrite])
+        }
+        guard let pr = tex(width, height, .rgba16Float), let cr = tex(width, height, .rgba16Float) else { return nil }
+        prevRGB = pr
+        curRGB = cr
+        var pl: [MTLTexture] = [], cl: [MTLTexture] = [], fl: [MTLTexture] = []
+        for l in lv {
+            guard let a = tex(l.width, l.height, .r16Float), let b = tex(l.width, l.height, .r16Float),
+                  let f = tex((l.width + l.blockSize - 1) / l.blockSize, (l.height + l.blockSize - 1) / l.blockSize, .rgba16Float) else { return nil }
+            pl.append(a); cl.append(b); fl.append(f)
+        }
+        prevLuma = pl
+        curLuma = cl
+        flows = fl
+        guard let sm = tex(fl[0].width, fl[0].height, .rgba16Float),
+              let pf = tex(lv[0].width, lv[0].height, .rg16Float) else { return nil }
+        smoothedFlow = sm
+        pixelFlow = pf
+
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+        ]
+        CVPixelBufferPoolCreate(kCFAllocatorDefault, [kCVPixelBufferPoolMinimumBufferCountKey as String: 6] as CFDictionary, attrs as CFDictionary, &outputPool)
+        if outputPool == nil { return nil }
+    }
+
+    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, count: Int, completion: @escaping ([EnhancedFrame]?) -> Void) {
+        guard count == self.count, CVPixelBufferGetWidth(current) == width, CVPixelBufferGetHeight(current) == height,
+              let pool = outputPool, let cb = queue.makeCommandBuffer() else {
+            completion(nil)
+            return
+        }
+        var keep: [AnyObject] = [previous, current]
+
+        // The previous "current" is this call's "previous": reuse its RGB conversion.
+        if let last = lastCurrent, last === previous {
+            swap(&prevRGB, &curRGB)
+        } else {
+            guard let k = images.encodeConversion(previous, into: prevRGB, commandBuffer: cb) else { completion(nil); return }
+            keep += k
+        }
+        guard let k2 = images.encodeConversion(current, into: curRGB, commandBuffer: cb) else {
+            lastCurrent = nil
+            completion(nil)
+            return
+        }
+        keep += k2
+        lastCurrent = current
+
+        guard let enc = cb.makeComputeCommandEncoder() else { completion(nil); return }
+        // 1. Luma pyramids.
+        for (rgb, pyr) in [(prevRGB, prevLuma), (curRGB, curLuma)] {
+            enc.setComputePipelineState(lumaPipeline)
+            enc.setTexture(rgb, index: 0)
+            enc.setTexture(pyr[0], index: 1)
+            dispatch(enc, lumaPipeline, pyr[0].width, pyr[0].height)
+            for i in 1..<pyr.count {
+                enc.setComputePipelineState(downPipeline)
+                enc.setTexture(pyr[i - 1], index: 0)
+                enc.setTexture(pyr[i], index: 1)
+                dispatch(enc, downPipeline, pyr[i].width, pyr[i].height)
+            }
+        }
+        // 2. Global camera motion: ±6 px on the 1/16 level (±96 px on screen), refined ±2 px on the 1/8 level.
+        let globalLevel = levels.count - 2
+        encodeGlobalSearch(enc, level: levels.count - 1, range: Self.globalCoarseRange, center: globalCoarseVector, centerScale: 0, output: globalCoarseVector)
+        encodeGlobalSearch(enc, level: globalLevel, range: Self.globalFineRange, center: globalCoarseVector, centerScale: 2, output: globalVector)
+
+        // 3. Coarse-to-fine bilateral block matching.
+        for i in stride(from: levels.count - 1, through: 0, by: -1) {
+            let l = levels[i]
+            let flow = flows[i]
+            var p = SearchParams(
+                blocks: SIMD2(Int32(flow.width), Int32(flow.height)),
+                blockSize: Int32(l.blockSize),
+                radius: Int32(l.radius),
+                lambda: 0.004,
+                hasPrior: i == levels.count - 1 ? 0 : 1,
+                subpixel: i == 0 ? 1 : 0,
+                globalScale: exp2(Float(globalLevel - i))
+            )
+            enc.setComputePipelineState(searchPipeline)
+            enc.setTexture(prevLuma[i], index: 0)
+            enc.setTexture(curLuma[i], index: 1)
+            enc.setTexture(i == levels.count - 1 ? flow : flows[i + 1], index: 2)
+            enc.setTexture(flow, index: 3)
+            enc.setBytes(&p, length: MemoryLayout<SearchParams>.stride, index: 0)
+            enc.setBuffer(globalVector, offset: 0, index: 1)
+            // One 32-lane SIMD group per block.
+            enc.dispatchThreadgroups(MTLSize(width: flow.width, height: flow.height, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        }
+        // 4. Vector median.
+        enc.setComputePipelineState(medianPipeline)
+        enc.setTexture(flows[0], index: 0)
+        enc.setTexture(smoothedFlow, index: 1)
+        dispatch(enc, medianPipeline, smoothedFlow.width, smoothedFlow.height)
+        // 5. Per-pixel vector selection at half resolution.
+        var bs = Int32(levels[0].blockSize)
+        enc.setComputePipelineState(selectPipeline)
+        enc.setTexture(prevLuma[0], index: 0)
+        enc.setTexture(curLuma[0], index: 1)
+        enc.setTexture(flows[0], index: 2)
+        enc.setTexture(smoothedFlow, index: 3)
+        enc.setTexture(pixelFlow, index: 4)
+        enc.setBytes(&bs, length: 4, index: 0)
+        dispatch(enc, selectPipeline, pixelFlow.width, pixelFlow.height)
+
+        // 6. One composite per in-between frame.
+        var outputs: [CVPixelBuffer] = []
+        let flowScale = Float(width) / Float(levels[0].width)
+        for i in 1...count {
+            var pb: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+            guard let pb, let (outTex, outRef) = images.texture(from: pb, plane: 0, format: .bgra8Unorm) else {
+                enc.endEncoding()
+                completion(nil)
+                return
+            }
+            keep.append(outRef)
+            var params = SIMD4<Float>(Float(i) / Float(count + 1), flowScale, 0, 0)
+            enc.setComputePipelineState(compositePipeline)
+            enc.setTexture(prevRGB, index: 0)
+            enc.setTexture(curRGB, index: 1)
+            enc.setTexture(pixelFlow, index: 2)
+            enc.setTexture(outTex, index: 3)
+            enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+            dispatch(enc, compositePipeline, width, height)
+            outputs.append(pb)
+        }
+        enc.endEncoding()
+        cb.addCompletedHandler { [weak self] buffer in
+            _ = keep
+            self?.lastGPUTime = buffer.gpuEndTime - buffer.gpuStartTime
+            completion(buffer.status == .completed ? outputs.map { EnhancedFrame.pixelBuffer($0) } : nil)
+        }
+        cb.commit()
+    }
+
+    private func encodeGlobalSearch(_ enc: MTLComputeCommandEncoder, level: Int, range: Int32, center: MTLBuffer, centerScale: Float, output: MTLBuffer) {
+        var range = range
+        var scale = centerScale
+        let side = Int(2 * range + 1)
+        enc.setComputePipelineState(globalCostPipeline)
+        enc.setTexture(prevLuma[level], index: 0)
+        enc.setTexture(curLuma[level], index: 1)
+        enc.setBuffer(globalCosts, offset: 0, index: 0)
+        enc.setBytes(&range, length: 4, index: 1)
+        enc.setBuffer(center, offset: 0, index: 2)
+        enc.setBytes(&scale, length: 4, index: 3)
+        enc.dispatchThreadgroups(MTLSize(width: side * side, height: 1, depth: 1),
+                                 threadsPerThreadgroup: MTLSize(width: min(256, globalCostPipeline.maxTotalThreadsPerThreadgroup), height: 1, depth: 1))
+        enc.memoryBarrier(scope: .buffers)
+        enc.setComputePipelineState(globalPickPipeline)
+        enc.setBuffer(globalCosts, offset: 0, index: 0)
+        enc.setBuffer(output, offset: 0, index: 1)
+        enc.setBytes(&range, length: 4, index: 2)
+        enc.setBuffer(center, offset: 0, index: 3)
+        enc.setBytes(&scale, length: 4, index: 4)
+        enc.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+        enc.memoryBarrier(scope: .buffers)
+    }
+
+    private func dispatch(_ enc: MTLComputeCommandEncoder, _ pipeline: MTLComputePipelineState, _ w: Int, _ h: Int) {
+        let tw = pipeline.threadExecutionWidth
+        let th = max(1, pipeline.maxTotalThreadsPerThreadgroup / tw)
+        enc.dispatchThreads(MTLSize(width: w, height: h, depth: 1), threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
+    }
+
+    static let shaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    constant float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+
+    // Full-res RGB -> half-res luma (one bilinear tap = 2x2 average).
+    kernel void dsFlowLumaFromRGB(texture2d<float, access::sample> src [[texture(0)]],
+                                  texture2d<float, access::write> dst [[texture(1)]],
+                                  uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+        constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+        float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
+        dst.write(float4(dot(src.sample(s, uv).rgb, kLuma)), gid);
+    }
+
+    kernel void dsFlowDown2(texture2d<float, access::sample> src [[texture(0)]],
+                            texture2d<float, access::write> dst [[texture(1)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+        constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+        float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
+        dst.write(float4(src.sample(s, uv).r), gid);
+    }
+
+    struct DSFlowParams { int2 blocks; int blockSize; int radius; float lambda; int hasPrior; int subpixel; float globalScale; };
+
+    // Global (camera) motion on a coarse level: one threadgroup per candidate vector,
+    // bilateral cost summed over the whole picture.
+    kernel void dsFlowGlobalCost(texture2d<float, access::sample> prevL [[texture(0)]],
+                                 texture2d<float, access::sample> curL [[texture(1)]],
+                                 device float *costs [[buffer(0)]],
+                                 constant int &range [[buffer(1)]],
+                                 device const float2 *center [[buffer(2)]],
+                                 constant float &centerScale [[buffer(3)]],
+                                 uint cand [[threadgroup_position_in_grid]],
+                                 uint tid [[thread_index_in_threadgroup]],
+                                 uint tcount [[threads_per_threadgroup]],
+                                 ushort lane [[thread_index_in_simdgroup]],
+                                 ushort sg [[simdgroup_index_in_threadgroup]]) {
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        int side = 2 * range + 1;
+        float2 c0 = center[0] * centerScale;
+        float2 v = c0 + float2(float(int(cand) % side - range), float(int(cand) / side - range));
+        float2 h = 0.5 * v;
+        uint w = prevL.get_width(), hgt = prevL.get_height();
+        // Skip a margin so that clamped borders do not bias the result.
+        uint m = uint(ceil(max(abs(c0.x), abs(c0.y)) * 0.5)) + uint(range) + 1;
+        uint iw = w - 2 * m, ih = hgt - 2 * m;
+        float sum = 0.0;
+        for (uint i = tid; i < iw * ih; i += tcount) {
+            float2 q = float2(m + i % iw, m + i / iw) + 0.5;
+            sum += abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r);
+        }
+        sum = simd_sum(sum);
+        threadgroup float partial[32];
+        if (lane == 0) partial[sg] = sum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0) {
+            float total = 0.0;
+            for (uint k = 0; k < (tcount + 31) / 32; k++) total += partial[k];
+            costs[cand] = total / float(iw * ih);
+        }
+    }
+
+    kernel void dsFlowGlobalPick(device const float *costs [[buffer(0)]],
+                                 device float2 *global [[buffer(1)]],
+                                 constant int &range [[buffer(2)]],
+                                 device const float2 *center [[buffer(3)]],
+                                 constant float &centerScale [[buffer(4)]],
+                                 uint tid [[thread_position_in_grid]]) {
+        if (tid != 0) return;
+        int side = 2 * range + 1;
+        int zero = range * side + range;
+        int best = zero;
+        // Prefer the search centre (no extra motion) unless another vector is clearly better.
+        float bestCost = costs[zero] * 0.98;
+        for (int i = 0; i < side * side; i++) {
+            if (costs[i] < bestCost) { bestCost = costs[i]; best = i; }
+        }
+        global[0] = center[0] * centerScale + float2(float(best % side - range), float(best / side - range));
+    }
+
+    // Bilateral matching cost: prev at x - v/2 against cur at x + v/2 (mean absolute luma difference).
+    static float dsFlowCost(texture2d<float, access::sample> a, texture2d<float, access::sample> b,
+                            float2 origin, int bs, float2 v) {
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        float2 h = 0.5 * v;
+        float sum = 0.0;
+        // 8-px blocks are sampled on a 4x4 grid (every other pixel): 4x cheaper, same precision in practice.
+        int stride = bs >= 8 ? 2 : 1;
+        int n = 0;
+        for (int y = 0; y < bs; y += stride) {
+            for (int x = 0; x < bs; x += stride) {
+                float2 q = origin + float2(x, y) + 0.5 + 0.5 * float(stride - 1);
+                sum += abs(a.sample(ps, q - h).r - b.sample(ps, q + h).r);
+                n++;
+            }
+        }
+        return sum / float(n);
+    }
+
+    // One SIMD group (32 lanes) per block: lanes evaluate candidates in parallel, then a SIMD reduction
+    // keeps the cheapest. Three stages: predictors, integer refinement, half-pixel refinement.
+    static void dsFlowPick(float cost, float2 v, ushort lane, thread float &bestCost, thread float2 &best) {
+        float m = simd_min(cost);
+        ushort winner = simd_min(cost == m ? lane : ushort(0xFFFF));
+        float2 w = simd_shuffle(v, winner);
+        if (m < bestCost) { bestCost = m; best = w; }
+    }
+
+    kernel void dsFlowSearch(texture2d<float, access::sample> prevL [[texture(0)]],
+                             texture2d<float, access::sample> curL [[texture(1)]],
+                             texture2d<float, access::sample> prior [[texture(2)]],
+                             texture2d<float, access::write> outFlow [[texture(3)]],
+                             constant DSFlowParams &p [[buffer(0)]],
+                             device const float2 *global [[buffer(1)]],
+                             uint2 block [[threadgroup_position_in_grid]],
+                             ushort lane [[thread_index_in_simdgroup]]) {
+        if (int(block.x) >= p.blocks.x || int(block.y) >= p.blocks.y) return;
+        constexpr sampler ls(coord::normalized, filter::linear, address::clamp_to_edge);
+        constexpr sampler ns(coord::normalized, filter::nearest, address::clamp_to_edge);
+        float2 origin = float2(block) * float(p.blockSize);
+        float2 uv = (float2(block) + 0.5) / float2(p.blocks);
+        float maxV = float(max(prevL.get_width(), prevL.get_height())) * 0.25;
+        const float INF = 1e9;
+
+        // Stage 1: zero motion, global camera motion, the coarser estimate and its four neighbours.
+        float2 globalV = global[0] * p.globalScale;
+        float2 anchor = p.hasPrior != 0 ? float2(0.0) : globalV;
+        float2 cand = float2(0.0);
+        bool active = lane == 0;
+        if (lane == 6) { cand = globalV; active = true; }
+        if (p.hasPrior != 0) {
+            float2 pt = 1.0 / float2(prior.get_width(), prior.get_height());
+            anchor = prior.sample(ls, uv).xy * 2.0;
+            float2 offs[4] = { float2(-pt.x, 0), float2(pt.x, 0), float2(0, -pt.y), float2(0, pt.y) };
+            if (lane == 1) { cand = anchor; active = true; }
+            else if (lane >= 2 && lane < 6) { cand = prior.sample(ns, uv + offs[lane - 2]).xy * 2.0; active = true; }
+        }
+        cand = clamp(cand, -maxV, maxV);
+        float c = active ? dsFlowCost(prevL, curL, origin, p.blockSize, cand) + p.lambda * length(cand - anchor) : INF;
+        float bestCost = INF;
+        float2 best = float2(0.0);
+        dsFlowPick(c, cand, lane, bestCost, best);
+
+        // Stage 2: integer refinement around the winner (up to 81 offsets, 32 per pass).
+        float2 center = best;
+        int side = 2 * p.radius + 1;
+        int total = side * side;
+        for (int base = 0; base < total; base += 32) {
+            int k = base + int(lane);
+            float2 v = center;
+            float cc = INF;
+            if (k < total) {
+                int dx = k % side - p.radius;
+                int dy = k / side - p.radius;
+                if (dx != 0 || dy != 0) {
+                    v = clamp(center + float2(dx, dy), -maxV, maxV);
+                    cc = dsFlowCost(prevL, curL, origin, p.blockSize, v) + p.lambda * length(v - anchor);
+                }
+            }
+            dsFlowPick(cc, v, lane, bestCost, best);
+        }
+
+        // Stage 3: half-pixel refinement on the finest level.
+        if (p.subpixel != 0) {
+            center = best;
+            float2 v = center;
+            float cc = INF;
+            if (lane < 9 && lane != 4) {
+                v = center + 0.5 * float2(float(lane % 3) - 1.0, float(lane / 3) - 1.0);
+                cc = dsFlowCost(prevL, curL, origin, p.blockSize, v) + p.lambda * length(v - anchor);
+            }
+            dsFlowPick(cc, v, lane, bestCost, best);
+        }
+        if (lane == 0) outFlow.write(float4(best, bestCost, 0.0), block);
+    }
+
+    // 3x3 component-wise median of the vector field.
+    kernel void dsFlowMedian(texture2d<float, access::read> src [[texture(0)]],
+                             texture2d<float, access::write> dst [[texture(1)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+        int2 maxC = int2(src.get_width() - 1, src.get_height() - 1);
+        float xs[9]; float ys[9];
+        int n = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                float2 v = src.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), maxC))).xy;
+                xs[n] = v.x; ys[n] = v.y; n++;
+            }
+        }
+        for (int i = 1; i < 9; i++) {
+            float kx = xs[i]; int j = i - 1;
+            while (j >= 0 && xs[j] > kx) { xs[j + 1] = xs[j]; j--; }
+            xs[j + 1] = kx;
+            float ky = ys[i]; j = i - 1;
+            while (j >= 0 && ys[j] > ky) { ys[j + 1] = ys[j]; j--; }
+            ys[j + 1] = ky;
+        }
+        dst.write(float4(xs[4], ys[4], 0.0, 0.0), gid);
+    }
+
+    // Per-pixel vector choice (half resolution): each pixel keeps, among the 4 nearest block vectors,
+    // the median vector and zero motion, the one that best matches prev/cur around it.
+    // Block vectors are unreliable in flat areas; this stops them from bleeding onto edges and text.
+    kernel void dsFlowSelect(texture2d<float, access::sample> prevL [[texture(0)]],
+                             texture2d<float, access::sample> curL [[texture(1)]],
+                             texture2d<float, access::read> blockFlow [[texture(2)]],
+                             texture2d<float, access::read> medianFlow [[texture(3)]],
+                             texture2d<float, access::write> outFlow [[texture(4)]],
+                             constant int &blockSize [[buffer(0)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= outFlow.get_width() || gid.y >= outFlow.get_height()) return;
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        float2 pos = float2(gid) + 0.5;
+        // The 4 blocks whose centres surround this pixel.
+        float2 bf = pos / float(blockSize) - 0.5;
+        int2 b0 = int2(floor(bf));
+        int2 maxB = int2(blockFlow.get_width() - 1, blockFlow.get_height() - 1);
+        float2 cand[6];
+        cand[0] = float2(0.0);
+        cand[1] = medianFlow.read(uint2(clamp(int2(round(bf)), int2(0), maxB))).xy;
+        cand[2] = blockFlow.read(uint2(clamp(b0, int2(0), maxB))).xy;
+        cand[3] = blockFlow.read(uint2(clamp(b0 + int2(1, 0), int2(0), maxB))).xy;
+        cand[4] = blockFlow.read(uint2(clamp(b0 + int2(0, 1), int2(0), maxB))).xy;
+        cand[5] = blockFlow.read(uint2(clamp(b0 + int2(1, 1), int2(0), maxB))).xy;
+        float bestCost = 1e9;
+        float2 best = cand[1];
+        for (int i = 0; i < 6; i++) {
+            float2 h = 0.5 * cand[i];
+            float c = 0.0;
+            // 5-tap cross window.
+            const float2 taps[5] = { float2(0, 0), float2(-1.5, 0), float2(1.5, 0), float2(0, -1.5), float2(0, 1.5) };
+            for (int k = 0; k < 5; k++) {
+                float2 q = pos + taps[k];
+                c += abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r);
+            }
+            // Ties (flat areas) go to the smooth median vector, then to zero motion.
+            c += (i == 1) ? 0.0 : 0.0012;
+            if (c < bestCost) { bestCost = c; best = cand[i]; }
+        }
+        outFlow.write(float4(best, 0.0, 0.0), gid);
+    }
+
+    // Motion-compensated in-between frame at phase t.
+    kernel void dsFlowComposite(texture2d<float, access::sample> prevRGB [[texture(0)]],
+                                texture2d<float, access::sample> curRGB [[texture(1)]],
+                                texture2d<float, access::sample> flow [[texture(2)]],
+                                texture2d<float, access::write> outTex [[texture(3)]],
+                                constant float4 &params [[buffer(0)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        constexpr sampler nn(coord::normalized, filter::nearest, address::clamp_to_edge);
+        float2 size = float2(outTex.get_width(), outTex.get_height());
+        float2 pos = float2(gid) + 0.5;
+        float t = params.x;
+        // Per-pixel vectors (zero motion included, so the HUD and still areas stay sharp).
+        float2 v = flow.sample(nn, pos / size).xy * params.y;
+
+        float4 a = prevRGB.sample(ps, pos - t * v);
+        float4 b = curRGB.sample(ps, pos + (1.0 - t) * v);
+        float dm = abs(dot(a.rgb - b.rgb, kLuma));
+        // The two motion samples disagree (occlusion / unreliable vector): use the nearest frame.
+        float4 nearest = t < 0.5 ? a : b;
+        float4 outC = mix(mix(a, b, t), nearest, smoothstep(0.08, 0.25, dm));
+        outTex.write(float4(saturate(outC.rgb), 1.0), gid);
+    }
+    """
 }

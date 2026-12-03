@@ -588,7 +588,7 @@ public struct StudioWorkspaceView: View {
         let streamFPS = prefs.streamFrameRate.rawValue
         let maxHz = screenMaxFPS
         let multiplier = prefs.frameEnhancement.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: maxHz)
-        let generationAvailable = FrameGenerationMode.appleLowLatency.isAvailableOnThisMac
+        let generationAvailable = prefs.frameGeneration.isAvailableOnThisMac
 
         Section {
             Picker("FPS reçus de la console", selection: $appState.settings.preferences.streamFrameRate) {
@@ -611,7 +611,7 @@ public struct StudioWorkspaceView: View {
             }
             Text(generationAvailable
                  ? prefs.frameGeneration.summary
-                 : "La génération d'images nécessite macOS 26 sur un Mac Apple Silicon.")
+                 : "Apple Frame Generation nécessite macOS 26 sur un Mac Apple Silicon. Choisissez DualStream Motion Flow, qui fonctionne sur tous les Mac.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -643,7 +643,7 @@ public struct StudioWorkspaceView: View {
         } header: {
             Text("Fluidité & Netteté")
         } footer: {
-            Text("La génération d'images ajoute environ une image de latence. Votre écran est limité à \(maxHz) Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream utilise l'interpolation temps réel d'Apple. Ces options sont ignorées en HDR10.")
+            Text("La génération d'images ajoute environ une image de latence. Votre écran est limité à \(maxHz) Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.")
         }
     }
 
