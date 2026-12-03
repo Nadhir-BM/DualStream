@@ -460,10 +460,13 @@ public struct StudioWorkspaceView: View {
                     let ps5 = SettingsStore.automaticProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
                     let ps4 = SettingsStore.automaticProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork)
                     LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? "Câble Ethernet" : "Wi-Fi")
-                    LabeledContent("PS5", value: "\(ps5.resolution.displayName) • \(ps5.frameRate.displayName) • \(ps5.bitrateKbps / 1000) Mbps")
-                    LabeledContent("PS4", value: "\(ps4.resolution.displayName) • \(ps4.frameRate.displayName) • \(ps4.bitrateKbps / 1000) Mbps")
+                    let fps = appState.settings.preferences.streamFrameRate.displayName
+                    LabeledContent("PS5", value: "\(ps5.resolution.displayName) • \(fps) • \(ps5.bitrateKbps / 1000) Mbps")
+                    LabeledContent("PS4", value: "\(ps4.resolution.displayName) • \(fps) • \(ps4.bitrateKbps / 1000) Mbps")
                 }
             }
+
+            smoothnessSection
 
             if !appState.settings.preferences.useAutomaticQuality {
             Section("Préréglages") {
@@ -501,11 +504,6 @@ public struct StudioWorkspaceView: View {
                         Text(res.displayName).tag(res)
                     }
                 }
-                Picker("Fréquence d'images", selection: $appState.settings.preferences.localPS5Profile.frameRate) {
-                    ForEach(DSFrameRatePreset.allCases) { fps in
-                        Text(fps.displayName).tag(fps)
-                    }
-                }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Débit cible (Bitrate)")
@@ -529,11 +527,6 @@ public struct StudioWorkspaceView: View {
                 Picker("Résolution PS4", selection: $appState.settings.preferences.localPS4Profile.resolution) {
                     ForEach(DSResolutionPreset.allCases) { res in
                         Text(res.displayName).tag(res)
-                    }
-                }
-                Picker("Fréquence PS4", selection: $appState.settings.preferences.localPS4Profile.frameRate) {
-                    ForEach(DSFrameRatePreset.allCases) { fps in
-                        Text(fps.displayName).tag(fps)
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
@@ -572,6 +565,86 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Vidéo")
+    }
+
+    // MARK: - Smoothness & sharpness (frame generation / upscaling)
+
+    private var screenMaxFPS: Int {
+        NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
+    }
+
+    private var displayFPSChoices: [Int] {
+        let maxHz = screenMaxFPS
+        var values = [0, 30, 60, 90, 120, 144, 165, 240].filter { $0 == 0 || $0 <= maxHz }
+        if !values.contains(appState.settings.preferences.targetDisplayFPS) {
+            values.append(appState.settings.preferences.targetDisplayFPS)
+        }
+        return values
+    }
+
+    @ViewBuilder
+    private var smoothnessSection: some View {
+        let prefs = appState.settings.preferences
+        let streamFPS = prefs.streamFrameRate.rawValue
+        let maxHz = screenMaxFPS
+        let multiplier = prefs.frameEnhancement.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: maxHz)
+        let generationAvailable = FrameGenerationMode.appleLowLatency.isAvailableOnThisMac
+
+        Section {
+            Picker("FPS reçus de la console", selection: $appState.settings.preferences.streamFrameRate) {
+                ForEach(DSFrameRatePreset.allCases) { fps in
+                    Text(fps == .fps30 ? "30 FPS (moins de débit, idéal en Wi-Fi)" : "60 FPS (recommandé)").tag(fps)
+                }
+            }
+
+            Picker("FPS affichés sur le Mac", selection: $appState.settings.preferences.targetDisplayFPS) {
+                ForEach(displayFPSChoices, id: \.self) { value in
+                    Text(value == 0 ? "Maximum de l'écran (\(maxHz) Hz)" : "\(value) FPS").tag(value)
+                }
+            }
+
+            Picker("Génération d'images", selection: $appState.settings.preferences.frameGeneration) {
+                ForEach(FrameGenerationMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                        .selectionDisabled(!mode.isAvailableOnThisMac)
+                }
+            }
+            Text(generationAvailable
+                 ? prefs.frameGeneration.summary
+                 : "La génération d'images nécessite macOS 26 sur un Mac Apple Silicon.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Picker("Netteté & agrandissement", selection: $appState.settings.preferences.upscaler) {
+                ForEach(VideoUpscaler.allCases) { up in
+                    Text(up.label).tag(up)
+                }
+            }
+            Text(prefs.upscaler.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if prefs.upscaler == .fsr1 {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Netteté FSR (RCAS)")
+                        Spacer()
+                        Text("\(Int(prefs.upscalerSharpness * 100)) %")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $appState.settings.preferences.upscalerSharpness, in: 0...1, step: 0.05)
+                }
+            }
+
+            LabeledContent("Résultat", value: prefs.frameGeneration != .off && multiplier > 1
+                ? "\(streamFPS) FPS reçus → \(streamFPS * multiplier) FPS affichés (×\(multiplier))"
+                : "\(streamFPS) FPS reçus → \(min(streamFPS, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : maxHz)) FPS affichés")
+        } header: {
+            Text("Fluidité & Netteté")
+        } footer: {
+            Text("La génération d'images ajoute environ une image de latence. Votre écran est limité à \(maxHz) Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream utilise l'interpolation temps réel d'Apple. Ces options sont ignorées en HDR10.")
+        }
     }
 
     // MARK: - 3. Audio & Controller Settings

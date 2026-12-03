@@ -113,6 +113,19 @@ public final class SettingsStore: ObservableObject {
         /// Keep the stats bar visible instead of auto-hiding the HUD.
         public var keepHUDVisible: Bool = false
 
+        /// FPS requested from the console (the stream itself).
+        public var streamFrameRate: DSFrameRatePreset = .fps60
+        /// Image enhancement applied on the Mac.
+        public var upscaler: VideoUpscaler = .off
+        public var frameGeneration: FrameGenerationMode = .off
+        /// FPS shown on screen (0 = maximum of the screen). Above the stream FPS, frame generation fills the gap.
+        public var targetDisplayFPS: Int = 0
+        public var upscalerSharpness: Float = 0.8
+
+        public var frameEnhancement: FrameEnhancementSettings {
+            FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness)
+        }
+
         public var psnCredentials: DSPSNCredentials? = nil
         public var manualPSNAccountIDBase64: String = ""
 
@@ -146,6 +159,11 @@ public final class SettingsStore: ObservableObject {
             self.useAutomaticQuality = (try? c.decodeIfPresent(Bool.self, forKey: .useAutomaticQuality)) ?? true
             self.lastConsoleMAC = try? c.decodeIfPresent(Data.self, forKey: .lastConsoleMAC)
             self.keepHUDVisible = (try? c.decodeIfPresent(Bool.self, forKey: .keepHUDVisible)) ?? false
+            self.streamFrameRate = (try? c.decodeIfPresent(DSFrameRatePreset.self, forKey: .streamFrameRate)) ?? .fps60
+            self.upscaler = (try? c.decodeIfPresent(VideoUpscaler.self, forKey: .upscaler)) ?? .off
+            self.frameGeneration = (try? c.decodeIfPresent(FrameGenerationMode.self, forKey: .frameGeneration)) ?? .off
+            self.targetDisplayFPS = (try? c.decodeIfPresent(Int.self, forKey: .targetDisplayFPS)) ?? 0
+            self.upscalerSharpness = (try? c.decodeIfPresent(Float.self, forKey: .upscalerSharpness)) ?? 0.8
             self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
             self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
@@ -294,8 +312,11 @@ public final class SettingsStore: ObservableObject {
 
     /// Profile to use for a connection: automatic (network-based) or the user's manual settings.
     public func effectiveVideoProfile(isPS5: Bool, wiredNetwork: Bool) -> DSVideoEncodingProfile {
-        guard preferences.useAutomaticQuality else { return videoProfile(isPS5: isPS5) }
-        return Self.automaticProfile(isPS5: isPS5, wiredNetwork: wiredNetwork)
+        var profile = preferences.useAutomaticQuality
+            ? Self.automaticProfile(isPS5: isPS5, wiredNetwork: wiredNetwork)
+            : videoProfile(isPS5: isPS5)
+        profile.frameRate = preferences.streamFrameRate
+        return profile
     }
 
     /// Automatic quality:

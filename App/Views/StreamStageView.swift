@@ -21,6 +21,7 @@ public struct StreamStageView: View {
             VideoRendererView(
                 renderer: appState.videoRenderer,
                 displayMode: appState.settings.preferences.displayMode,
+                presenter: appState.enhancedPresenterForView,
                 onMouseDown: { event, size in
                     appState.handleMouseDown(event, viewSize: size)
                     revealHUDTemporarily()
@@ -115,7 +116,15 @@ public struct StreamStageView: View {
             if appState.settings.preferences.showHUDStats && appState.isStreaming {
                 Divider().frame(height: 16).overlay(.white.opacity(0.25))
                 HStack(spacing: 10) {
-                    statChip("\(Int(appState.videoStats.fps.rounded())) FPS", color: .green)
+                    let streamFPS = Int(appState.videoStats.fps.rounded())
+                    if appState.usesEnhancedPresentation && appState.displayedFPS > streamFPS + 2 {
+                        statChip("\(streamFPS) → \(appState.displayedFPS) FPS", color: .green)
+                    } else {
+                        statChip("\(streamFPS) FPS", color: .green)
+                    }
+                    if appState.usesEnhancedPresentation && appState.settings.preferences.upscaler != .off {
+                        statChip(appState.settings.preferences.upscaler == .fsr1 ? "FSR" : "MetalFX", color: .orange)
+                    }
                     if appState.videoStats.width > 0 {
                         statChip("\(appState.videoStats.width)×\(appState.videoStats.height)", color: .white.opacity(0.85))
                     }

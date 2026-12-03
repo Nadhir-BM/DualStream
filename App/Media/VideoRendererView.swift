@@ -1,10 +1,13 @@
 import SwiftUI
 import AVFoundation
 import AppKit
+import QuartzCore
 
 public struct VideoRendererView: NSViewRepresentable {
     public let renderer: VideoToolboxRenderer
     public let displayMode: VideoDisplayMode
+    /// Non-nil when frames are presented through Metal (upscaling / frame generation).
+    public let presenter: MetalVideoPresenter?
     public let onMouseDown: (NSEvent, CGSize) -> Void
     public let onMouseUp: (NSEvent, CGSize) -> Void
     public let onMouseDragged: (NSEvent, CGSize) -> Void
@@ -12,12 +15,14 @@ public struct VideoRendererView: NSViewRepresentable {
     public init(
         renderer: VideoToolboxRenderer,
         displayMode: VideoDisplayMode,
+        presenter: MetalVideoPresenter? = nil,
         onMouseDown: @escaping (NSEvent, CGSize) -> Void = { _, _ in },
         onMouseUp: @escaping (NSEvent, CGSize) -> Void = { _, _ in },
         onMouseDragged: @escaping (NSEvent, CGSize) -> Void = { _, _ in }
     ) {
         self.renderer = renderer
         self.displayMode = displayMode
+        self.presenter = presenter
         self.onMouseDown = onMouseDown
         self.onMouseUp = onMouseUp
         self.onMouseDragged = onMouseDragged
@@ -30,6 +35,7 @@ public struct VideoRendererView: NSViewRepresentable {
         view.onMouseUp = onMouseUp
         view.onMouseDragged = onMouseDragged
         applyDisplayMode(displayMode, to: view.displayLayer)
+        view.setPresenter(presenter, displayMode: displayMode)
         return view
     }
 
@@ -43,6 +49,7 @@ public struct VideoRendererView: NSViewRepresentable {
         nsView.onMouseUp = onMouseUp
         nsView.onMouseDragged = onMouseDragged
         applyDisplayMode(displayMode, to: nsView.displayLayer)
+        nsView.setPresenter(presenter, displayMode: displayMode)
     }
 
     private func applyDisplayMode(_ mode: VideoDisplayMode, to layer: AVSampleBufferDisplayLayer) {
@@ -60,6 +67,9 @@ public struct VideoRendererView: NSViewRepresentable {
 
 public final class VideoContainerNSView: NSView {
     public let displayLayer = AVSampleBufferDisplayLayer()
+    /// Metal output used for FSR / MetalFX upscaling and frame generation.
+    public let metalLayer = CAMetalLayer()
+    private weak var presenter: MetalVideoPresenter?
     public var onMouseDown: ((NSEvent, CGSize) -> Void)?
     public var onMouseUp: ((NSEvent, CGSize) -> Void)?
     public var onMouseDragged: ((NSEvent, CGSize) -> Void)?
@@ -75,6 +85,50 @@ public final class VideoContainerNSView: NSView {
         displayLayer.drawsAsynchronously = true
         displayLayer.preventsDisplaySleepDuringVideoPlayback = true
         layer?.addSublayer(displayLayer)
+        metalLayer.isOpaque = true
+        metalLayer.backgroundColor = NSColor.black.cgColor
+        metalLayer.isHidden = true
+        layer?.addSublayer(metalLayer)
+    }
+
+    func setPresenter(_ newPresenter: MetalVideoPresenter?, displayMode: VideoDisplayMode) {
+        if let newPresenter {
+            newPresenter.displayMode = displayMode
+            if presenter !== newPresenter {
+                presenter = newPresenter
+                updateDrawableSize()
+                newPresenter.attach(layer: metalLayer)
+            }
+            if metalLayer.isHidden || !displayLayer.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                metalLayer.isHidden = false
+                displayLayer.isHidden = true
+                CATransaction.commit()
+            }
+        } else if !metalLayer.isHidden || displayLayer.isHidden {
+            presenter = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            metalLayer.isHidden = true
+            displayLayer.isHidden = false
+            CATransaction.commit()
+        }
+    }
+
+    private func updateDrawableSize() {
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        metalLayer.contentsScale = scale
+        let size = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+        if metalLayer.drawableSize != size {
+            metalLayer.drawableSize = size
+            presenter?.setNeedsRedraw()
+        }
+    }
+
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateDrawableSize()
     }
 
     required init?(coder: NSCoder) {
@@ -88,6 +142,8 @@ public final class VideoContainerNSView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         displayLayer.frame = bounds
+        metalLayer.frame = bounds
+        updateDrawableSize()
         CATransaction.commit()
     }
 

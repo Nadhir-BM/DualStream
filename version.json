@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.4",
-  "name": "DualStream v1.0.4 — Mises à jour fiables",
-  "body": "### DualStream v1.0.4 — Mises à jour fiables\n- **Correction de la mise à jour automatique** : l'app interroge maintenant directement GitHub et voit les nouvelles versions immédiatement (avant, un cache pouvait lui faire croire qu'elle était à jour).\n- **Installation plus sûre** : la nouvelle version est copiée avant de remplacer l'ancienne, qui n'est plus supprimée en cas d'échec. Si l'installation dans Applications est impossible, la nouvelle version est placée dans Téléchargements et un message explique quoi faire.\n- **Lien « Télécharger manuellement »** dans l'onglet Mises à jour.\n- Inclut toutes les améliorations de fluidité et de simplicité de la v1.0.3.\n\n> ⚠️ Si vous êtes en v1.0.2 ou v1.0.3 et que la mise à jour automatique ne se lance pas : téléchargez le fichier `.dmg` ci-dessous et glissez DualStream dans Applications pour remplacer l'ancienne version (vos consoles sont conservées). Les mises à jour suivantes se feront automatiquement.",
+  "tag_name": "v1.0.5",
+  "name": "DualStream v1.0.5 — Fluidité & Netteté",
+  "body": "### DualStream v1.0.5 — Fluidité & Netteté\n\nNouvelle section **Vidéo → Fluidité & Netteté** :\n\n- **Génération d'images (Frame Generation)** : DualStream crée des images intermédiaires en temps réel avec l'interpolation basse latence d'Apple (VideoToolbox, Metal + Neural Engine). Exemple : un flux à **30 FPS affiché à 60 FPS**, ou **60 → 120 FPS** sur un écran 120 Hz (ProMotion ou moniteur externe), quand votre Mac est assez rapide. Si le Mac ne suit pas, DualStream désactive automatiquement la génération pour éviter les saccades.\n- **AMD FidelityFX Super Resolution 1 (FSR)** : agrandissement EASU + netteté RCAS réglable. Fonctionne sur tous les Mac.\n- **Apple MetalFX Upscaling** : agrandissement intelligent d'Apple vers la résolution de votre écran.\n- **Choix des FPS** : choisissez les FPS reçus de la console (30 ou 60) et, séparément, les FPS affichés sur le Mac (30, 60, 90, 120, 144… jusqu'au maximum de l'écran).\n- Le HUD affiche les FPS réels, par exemple **30 → 60 FPS**, et le filtre actif (FSR / MetalFX).\n\n> ℹ️ La génération d'images nécessite **macOS 26** sur un Mac Apple Silicon. Elle ajoute environ une image de latence. AMD FSR 3 Frame Generation ne peut pas fonctionner sur un flux vidéo, car il a besoin des données internes du jeu : DualStream utilise donc l'interpolation temps réel d'Apple. Les options sont ignorées en HDR10.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.4.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.4.dmg"
+      "name": "DualStream-v1.0.5.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.5.dmg"
     },
     {
-      "name": "DualStream-v1.0.4.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.4.zip"
+      "name": "DualStream-v1.0.5.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.5.zip"
     }
   ]
 }

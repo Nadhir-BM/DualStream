@@ -70,6 +70,20 @@ DualStream vous prévient quand une nouvelle version sort et l'installe en un cl
 
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+
+### 🚀 Génération d'images
+Interpolation temps réel d'Apple (Metal + Neural Engine) : un flux 30 FPS affiché à 60 FPS, ou 60 → 120 FPS sur écran 120 Hz. Vous choisissez les FPS reçus et les FPS affichés.
+
+</td>
+<td width="50%" valign="top">
+
+### 🔍 AMD FSR & MetalFX
+Agrandissement et netteté avec **AMD FidelityFX Super Resolution 1** (tous les Mac) ou **Apple MetalFX Upscaling**, jusqu'à la résolution native de votre écran.
+
+</td>
+</tr>
 </table>
 
 ---
@@ -144,7 +158,7 @@ Laissez la **qualité automatique** activée (onglet Vidéo). Si votre Wi-Fi est
 |---|---|
 | `DualStreamCrypto` (C, `-O3`) | Reed-Solomon Cauchy vectorisé ARM64 NEON, ECDH secp256k1, réglage des sockets temps réel |
 | `DualStreamKit` (Swift) | Protocole Takion, assemblage vidéo + FEC, audio Opus (AudioToolbox), découverte, association, PSN |
-| `DualStream` (SwiftUI) | Interface, décodage VideoToolbox, rendu `AVSampleBufferDisplayLayer`, manettes, mises à jour |
+| `DualStream` (SwiftUI) | Interface, décodage VideoToolbox, rendu `AVSampleBufferDisplayLayer` ou Metal (FSR 1, MetalFX, interpolation VideoToolbox), manettes, mises à jour |
 
 **Compiler**
 
@@ -153,7 +167,7 @@ Laissez la **qualité automatique** activée (onglet Vidéo). Si votre Wi-Fi est
 swift test
 
 # Build Release + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.4
+./Scripts/build_dmg.sh 1.0.5
 ```
 
 Prérequis : macOS 14+, Xcode 15+, Mac Apple Silicon.
