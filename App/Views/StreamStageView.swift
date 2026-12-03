@@ -10,6 +10,7 @@ public struct StreamStageView: View {
     @State private var hideHUDWorkItem: DispatchWorkItem?
     @State private var passcodeDraft: String = ""
     @State private var keyboardDraft: String = ""
+    @State private var lastHUDRevealTime: CFAbsoluteTime = 0
 
     public init() {}
 
@@ -68,6 +69,25 @@ public struct StreamStageView: View {
         }
         .onAppear {
             revealHUDTemporarily()
+            // Nothing to show (connection refused before the window opened): close right away.
+            if !appState.isStreaming && !appState.isConnecting {
+                DispatchQueue.main.async { dismiss() }
+                return
+            }
+            if appState.settings.preferences.startInFullscreen {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    if let window = NSApp.keyWindow, !window.styleMask.contains(.fullScreen) {
+                        window.toggleFullScreen(nil)
+                    }
+                }
+            }
+        }
+        .onChange(of: appState.isStreaming || appState.isConnecting) { _, active in
+            // Session ended (console turned off, network lost, error…): close the stream window
+            // instead of leaving a black screen. The reason stays visible in the main window.
+            if !active {
+                dismiss()
+            }
         }
         .onDisappear {
             if appState.isStreaming || appState.isConnecting {
@@ -101,11 +121,18 @@ public struct StreamStageView: View {
                     }
                     statChip(appState.videoStats.codecName + (appState.videoStats.isHardwareAccelerated ? " HW" : ""), color: .cyan)
                     statChip(String(format: "%.1f ms", appState.videoStats.decodeTimeMs), color: .white.opacity(0.85))
+                    if appState.streamBitrateMbps > 0 {
+                        statChip(String(format: "%.1f Mbps", appState.streamBitrateMbps), color: .white.opacity(0.85))
+                    }
+                    statChip(
+                        String(format: "Perte %.1f%%", appState.packetLossPercent),
+                        color: appState.packetLossPercent < 1 ? .green : (appState.packetLossPercent < 3 ? .yellow : .orange)
+                    )
                     if appState.fecRecoveredFrames > 0 {
-                        statChip("FEC +\(appState.fecRecoveredFrames)", color: .mint)
+                        statChip("Réparées \(appState.fecRecoveredFrames)", color: .mint)
                     }
                     if appState.framesLostTotal > 0 {
-                        statChip("Pertes \(appState.framesLostTotal)", color: .orange)
+                        statChip("Images perdues \(appState.framesLostTotal)", color: .orange)
                     }
                 }
             }
@@ -151,7 +178,8 @@ public struct StreamStageView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
-        .background(.ultraThinMaterial.opacity(0.92), in: Capsule())
+        // Plain translucent fill instead of a live blur: blurring the video costs GPU time every frame.
+        .background(Color.black.opacity(0.62), in: Capsule())
         .environment(\.colorScheme, .dark)
         .overlay(
             Capsule()
@@ -188,12 +216,14 @@ public struct StreamStageView: View {
             Text(appState.statusMessage)
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text("Négociation cryptographique ECDH + probing MTU + initialisation décodeur matériel…")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.7))
+            Button("Annuler") {
+                appState.disconnect(enterStandby: false)
+                dismiss()
+            }
+            .buttonStyle(.bordered)
         }
         .padding(28)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background(Color.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 18))
         .environment(\.colorScheme, .dark)
     }
 
@@ -280,12 +310,19 @@ public struct StreamStageView: View {
     // MARK: - HUD Auto-Hide & Keyboard Monitors
 
     private func revealHUDTemporarily() {
-        withAnimation(.easeOut(duration: 0.18)) {
-            showHUD = true
+        // Mouse moves fire continuously: only restart the timer a few times per second.
+        let now = CFAbsoluteTimeGetCurrent()
+        if showHUD && now - lastHUDRevealTime < 0.4 { return }
+        lastHUDRevealTime = now
+
+        if !showHUD {
+            withAnimation(.easeOut(duration: 0.18)) {
+                showHUD = true
+            }
         }
         hideHUDWorkItem?.cancel()
         let item = DispatchWorkItem {
-            if appState.isStreaming {
+            if appState.isStreaming && !appState.settings.preferences.keepHUDVisible {
                 withAnimation(.easeIn(duration: 0.35)) {
                     showHUD = false
                 }

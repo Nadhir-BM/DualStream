@@ -49,6 +49,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private var vtSessionFormatGeneration: UInt64 = 0
     private var vtSessionCodec: DSVideoCodec?
     private var vtSessionIsHardware = false
+    /// Output format description reused across frames (only rebuilt when the decoded buffer layout changes).
+    private var cachedOutputFormat: CMVideoFormatDescription?
 
     private let inFlightLock: UnsafeMutablePointer<os_unfair_lock>
     private var inFlightFrames: Int = 0
@@ -269,9 +271,11 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         os_unfair_lock_lock(inFlightLock)
         let pending = inFlightFrames
         let generation = resetGeneration
-        if pending > 3 && !isIDR {
+        if pending > 4 && !isIDR {
+            // Decoder is genuinely behind: drop this frame to catch up. One throttled refresh
+            // request is enough; flooding IDRs only adds bitrate spikes and more packet loss.
             os_unfair_lock_unlock(inFlightLock)
-            requestIDRThrottled(minInterval: 0.25)
+            requestIDRThrottled(minInterval: 1.0)
             return true
         }
         inFlightFrames = pending + 1
@@ -321,7 +325,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             formatGeneration: formatGeneration,
             codec: codec
         ) else {
-            requestIDRThrottled(minInterval: 0.25)
+            requestIDRThrottled(minInterval: 0.5)
             return
         }
 
@@ -332,7 +336,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         let status = VTDecompressionSessionDecodeFrame(
             session,
             sampleBuffer: sampleBuffer,
-            flags: [],
+            flags: [._1xRealTimePlayback],
             infoFlagsOut: nil
         ) { status, infoFlags, imageBuffer, _, _ in
             if status == noErr, !infoFlags.contains(.frameDropped), let imageBuffer {
@@ -344,7 +348,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         let decodeMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
 
         guard status == noErr, decodeSucceeded, let pixelBuffer = decodedPixelBuffer else {
-            requestIDRThrottled(minInterval: 0.25)
+            requestIDRThrottled(minInterval: 0.5)
             return
         }
 
@@ -352,13 +356,22 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         emaDecodeMs = emaDecodeMs == 0 ? decodeMs : (emaDecodeMs * 0.85 + decodeMs * 0.15)
         lock.unlock()
 
-        var outFormat: CMVideoFormatDescription?
-        let fmtStatus = CMVideoFormatDescriptionCreateForImageBuffer(
-            allocator: kCFAllocatorDefault,
-            imageBuffer: pixelBuffer,
-            formatDescriptionOut: &outFormat
-        )
-        guard fmtStatus == noErr, let outFormat else { return }
+        // Reuse the output format description: creating one per frame is wasted work at 60 fps.
+        let outFormat: CMVideoFormatDescription
+        if let cached = cachedOutputFormat,
+           CMVideoFormatDescriptionMatchesImageBuffer(cached, imageBuffer: pixelBuffer) {
+            outFormat = cached
+        } else {
+            var created: CMVideoFormatDescription?
+            let fmtStatus = CMVideoFormatDescriptionCreateForImageBuffer(
+                allocator: kCFAllocatorDefault,
+                imageBuffer: pixelBuffer,
+                formatDescriptionOut: &created
+            )
+            guard fmtStatus == noErr, let created else { return }
+            cachedOutputFormat = created
+            outFormat = created
+        }
 
         let pts = CMClockGetTime(CMClockGetHostTimeClock())
         var timing = CMSampleTimingInfo(
@@ -465,6 +478,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         vtSession = nil
         vtSessionFormatGeneration = 0
         vtSessionCodec = nil
+        cachedOutputFormat = nil
     }
 
     private func decrementInFlight(generation: UInt64) {
@@ -657,7 +671,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         let renderer = layer.sampleBufferRenderer
         if renderer.status == .failed {
             renderer.flush()
-            requestIDRThrottled(minInterval: 0.25)
+            requestIDRThrottled(minInterval: 0.5)
         }
         renderer.enqueue(sampleBuffer)
     }

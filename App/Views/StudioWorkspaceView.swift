@@ -4,7 +4,7 @@ import DualStreamKit
 
 public enum StudioSection: String, CaseIterable, Identifiable {
     case consoles = "Consoles"
-    case video = "Vidéo & Codec"
+    case video = "Vidéo"
     case audioInput = "Audio & Manette"
     case psnAccount = "Compte PSN"
     case updates = "Mises à jour"
@@ -138,9 +138,9 @@ public struct StudioWorkspaceView: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("DualStream Studio")
+                        Text("DualStream")
                             .font(.largeTitle.weight(.bold))
-                        Text("Streaming PlayStation natif Apple Silicon • Moteur zéro perte FEC NEON")
+                        Text("Choisissez une console et appuyez sur Jouer.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -222,7 +222,7 @@ public struct StudioWorkspaceView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi.exclamationmark")
                             .foregroundStyle(.orange)
-                        Text("Interface AirDrop/AWDL active : DualStream compense automatiquement les micro-sauts Wi-Fi grâce au tampon UDP 6 Mo et au FEC NEON immédiat.")
+                        Text("AirDrop / Handoff est actif et peut provoquer des micro-coupures Wi-Fi. Pour un jeu plus fluide, désactivez AirDrop ou branchez un câble Ethernet.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -340,16 +340,29 @@ public struct StudioWorkspaceView: View {
             HStack(spacing: 8) {
                 if card.isPaired && card.hasReachableHost {
                     Button {
-                        appState.connect(to: card)
+                        appState.play(card)
                         openWindow(id: "stream")
                     } label: {
-                        Label("Jouer", systemImage: "play.fill")
+                        if appState.wakingConsoleID == card.id {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Réveil…")
+                            }
                             .frame(maxWidth: .infinity)
+                        } else {
+                            Label(
+                                appState.isLastPlayedConsole(card) ? "Reprendre" : "Jouer",
+                                systemImage: "play.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
                     }
                     .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled(appState.isConnecting)
+                    .help(card.state == .standby ? "Réveille la console puis lance la partie" : "Lancer la partie")
 
-                    if card.state == .standby || card.state == .unknown {
+                    if card.state == .unknown {
                         Button {
                             appState.wakeConsole(card)
                         } label: {
@@ -396,6 +409,28 @@ public struct StudioWorkspaceView: View {
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+        .contextMenu {
+            if card.isPaired && card.hasReachableHost {
+                Button("Jouer") {
+                    appState.play(card)
+                    openWindow(id: "stream")
+                }
+                Button("Réveiller la console") {
+                    appState.wakeConsole(card)
+                }
+            }
+            if let mac = card.pairedConsole?.serverMAC {
+                Divider()
+                Button("Oublier cette console", role: .destructive) {
+                    appState.removePairedConsole(mac: mac)
+                }
+            }
+            if let manualID = card.manualEntryID {
+                Button("Supprimer l'adresse IP manuelle", role: .destructive) {
+                    appState.removeManualEndpoint(id: manualID)
+                }
+            }
+        }
     }
 
     private func stateColor(_ state: DSConsolePowerState) -> Color {
@@ -410,24 +445,52 @@ public struct StudioWorkspaceView: View {
 
     private var videoSettingsView: some View {
         Form {
-            Section("Préréglages Apple Silicon (1 clic)") {
+            Section("Qualité de l'image") {
+                Toggle(isOn: $appState.settings.preferences.useAutomaticQuality) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Automatique (recommandé)").font(.headline)
+                        Text("DualStream choisit la meilleure qualité selon votre connexion pour éviter les saccades.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+
+                if appState.settings.preferences.useAutomaticQuality {
+                    let ps5 = SettingsStore.automaticProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
+                    let ps4 = SettingsStore.automaticProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork)
+                    LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? "Câble Ethernet" : "Wi-Fi")
+                    LabeledContent("PS5", value: "\(ps5.resolution.displayName) • \(ps5.frameRate.displayName) • \(ps5.bitrateKbps / 1000) Mbps")
+                    LabeledContent("PS4", value: "\(ps4.resolution.displayName) • \(ps4.frameRate.displayName) • \(ps4.bitrateKbps / 1000) Mbps")
+                }
+            }
+
+            if !appState.settings.preferences.useAutomaticQuality {
+            Section("Préréglages") {
                 ForEach(MacPerformancePreset.allCases) { preset in
+                    let isActive = appState.settings.matchingPreset == preset
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(preset.title).font(.headline)
                             Text(preset.summary).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Appliquer") {
-                            appState.settings.applyPerformancePreset(preset)
+                        if isActive {
+                            Label("Actif", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .labelStyle(.titleAndIcon)
+                        } else {
+                            Button("Choisir") {
+                                appState.settings.applyPerformancePreset(preset)
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.bordered)
                     }
                     .padding(.vertical, 4)
                 }
             }
 
-            Section("Profil PlayStation 5 (Décodage matériel VideoToolbox)") {
+            Section("Réglages avancés PlayStation 5") {
                 Picker("Codec vidéo", selection: $appState.settings.preferences.localPS5Profile.codec) {
                     ForEach(DSVideoCodec.allCases) { codec in
                         Text(codec.displayName).tag(codec)
@@ -462,7 +525,7 @@ public struct StudioWorkspaceView: View {
                 }
             }
 
-            Section("Profil PlayStation 4") {
+            Section("Réglages avancés PlayStation 4") {
                 Picker("Résolution PS4", selection: $appState.settings.preferences.localPS4Profile.resolution) {
                     ForEach(DSResolutionPreset.allCases) { res in
                         Text(res.displayName).tag(res)
@@ -491,21 +554,24 @@ public struct StudioWorkspaceView: View {
                     )
                 }
             }
+            }
 
-            Section("Résilience zéro perte & Affichage") {
+            Section("Affichage") {
                 Picker("Mise à l'échelle vidéo", selection: $appState.settings.preferences.displayMode) {
                     ForEach(VideoDisplayMode.allCases) { mode in
                         Text(mode.label).tag(mode)
                     }
                 }
-                Toggle("Afficher la barre télémétrie HUD pendant le jeu", isOn: $appState.settings.preferences.showHUDStats)
-                Toggle("Demande d'image clé IDR ultra-rapide si FEC insuffisant", isOn: $appState.settings.preferences.requestIDROnFECFailure)
-                Toggle("Abaissement automatique du débit en cas de congestion", isOn: $appState.settings.preferences.autoDowngradeBitrate)
-                Toggle("Empêcher la mise en veille du Mac pendant le streaming", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
+                Toggle("Afficher les statistiques (FPS, débit, pertes) pendant le jeu", isOn: $appState.settings.preferences.showHUDStats)
+                Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
+                    .disabled(!appState.settings.preferences.showHUDStats)
+                Toggle("Ouvrir le jeu en plein écran", isOn: $appState.settings.preferences.startInFullscreen)
+                Toggle("Empêcher la mise en veille du Mac pendant le jeu", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
+                Toggle("Redemander une image complète si le décodage échoue", isOn: $appState.settings.preferences.requestIDROnFECFailure)
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Vidéo & Codec")
+        .navigationTitle("Vidéo")
     }
 
     // MARK: - 3. Audio & Controller Settings
@@ -594,10 +660,6 @@ public struct StudioWorkspaceView: View {
                         }
                     }
                     HStack {
-                        Button("Synchroniser mes consoles PSN") {
-                            appState.refreshPSNCloudConsoles()
-                        }
-                        .disabled(appState.settings.preferences.psnCredentials == nil || appState.isRefreshingCloudConsoles)
                         Button("Reconnecter PSN…") {
                             showPSNSheet = true
                         }

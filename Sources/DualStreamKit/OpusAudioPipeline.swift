@@ -64,12 +64,27 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
     private final class DecoderCallbackContext {
         var packetPtr: UnsafePointer<UInt8>?
         var packetSize: UInt32 = 0
-        var packetDesc = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: 0)
+        /// Stable heap storage: AudioConverter keeps the descriptor pointer after the callback returns,
+        /// so it must not point into a temporary (`withUnsafeMutablePointer` escape was undefined behaviour).
+        let packetDesc: UnsafeMutablePointer<AudioStreamPacketDescription> = {
+            let p = UnsafeMutablePointer<AudioStreamPacketDescription>.allocate(capacity: 1)
+            p.initialize(to: AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: 0))
+            return p
+        }()
         var consumed: Bool = false
+
+        deinit {
+            packetDesc.deinitialize(count: 1)
+            packetDesc.deallocate()
+        }
     }
 
     private static let jitterCapacity = 8
     private static let jitterPrefillCount = 2
+    /// How many newer frames we accept to hold before giving up on a missing one.
+    /// Each packet carries redundant copies of the previous frames, so 3 is enough to let that
+    /// redundancy heal the gap, while keeping audio dropouts to ~30 ms instead of ~70 ms.
+    private static let gapSkipThreshold = 3
 
     private var lock = os_unfair_lock_s()
     private var header = DSAudioStreamHeader()
@@ -230,7 +245,8 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             return // Already buffered
         }
 
-        var targetIdx = slots.firstIndex(where: { !$0.occupied })
+        var targetIdx: Int?
+        for i in 0..<slots.count where !slots[i].occupied { targetIdx = i; break }
         if targetIdx == nil {
             // Evict oldest buffered slot and advance expected sequence
             if let oldestIdx = findOldestSlotIndexLocked() {
@@ -287,7 +303,12 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         }
 
         while occupiedCount > 0 {
-            if let exactIdx = slots.firstIndex(where: { $0.occupied && $0.frameIndex == nextExpectedSeq }) {
+            var exactFound: Int?
+            for i in 0..<slots.count where slots[i].occupied && slots[i].frameIndex == nextExpectedSeq {
+                exactFound = i
+                break
+            }
+            if let exactIdx = exactFound {
                 let len = slots[exactIdx].length
                 slots[exactIdx].occupied = false
                 occupiedCount -= 1
@@ -300,7 +321,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             }
 
             // Missing expected frame: wait until buffer fills so next packet's inline temporal FEC can heal the gap!
-            if occupiedCount >= Self.jitterCapacity - 1, let oldestIdx = findOldestSlotIndexLocked() {
+            if occupiedCount >= Self.gapSkipThreshold, let oldestIdx = findOldestSlotIndexLocked() {
                 nextExpectedSeq = slots[oldestIdx].frameIndex
                 continue
             }
@@ -315,7 +336,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
 
         callbackCtx.packetPtr = ptr
         callbackCtx.packetSize = UInt32(length)
-        callbackCtx.packetDesc = AudioStreamPacketDescription(
+        callbackCtx.packetDesc.pointee = AudioStreamPacketDescription(
             mStartOffset: 0,
             mVariableFramesInPacket: ioOutputFrames,
             mDataByteSize: UInt32(length)
@@ -375,9 +396,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         ioData.pointee.mBuffers.mData = UnsafeMutableRawPointer(mutating: ctx.packetPtr)
         ioData.pointee.mBuffers.mDataByteSize = ctx.packetSize
         if let descOut = outDataPacketDescription {
-            withUnsafeMutablePointer(to: &ctx.packetDesc) { descPtr in
-                descOut.pointee = descPtr
-            }
+            descOut.pointee = ctx.packetDesc
         }
         return noErr
     }

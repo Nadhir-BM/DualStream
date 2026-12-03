@@ -221,4 +221,85 @@ final class DualStreamKitTests: XCTestCase {
         // Check recovered byte from dropped shard 1 (offset 62 in assembled frame)
         XCTAssertEqual(deliveredPayload?[62], UInt8(102))
     }
+
+    // MARK: - v1.0.3 loss-handling regressions
+
+    /// Feeds one source shard of a (non-keyframe) HEVC P-frame.
+    private func feedShard(
+        _ assembler: DSVideoFrameAssembler,
+        frame: UInt16,
+        unit: UInt16,
+        sourceUnits: UInt16
+    ) {
+        // 2-byte padding header (0) + Annex-B start code + HEVC TRAIL_R slice header (type 1 -> 0x02 0x01)
+        var bytes: [UInt8] = [0, 0, 0, 0, 0, 1, 0x02, 0x01]
+        bytes += (0..<24).map { UInt8(truncatingIfNeeded: Int(frame) &* 31 &+ $0) }
+        bytes.withUnsafeBufferPointer { buf in
+            let mu = DSTakionMediaUnit(
+                packetIndex: frame &* 8 &+ unit,
+                frameIndex: frame,
+                unitIndex: unit,
+                unitsInFrameTotal: sourceUnits,
+                unitsInFrameFEC: 0,
+                codec: 0,
+                isVideo: true,
+                isHaptics: false,
+                hasNALUInfo: true,
+                wordAt0x18: 0,
+                adaptiveStreamIndex: 0,
+                byteAt0x2C: 0,
+                keyPosition: 0,
+                payloadPtr: buf.baseAddress!,
+                payloadCount: buf.count
+            )
+            assembler.ingestMediaUnit(mu)
+        }
+    }
+
+    func testLostFrameDoesNotFreezeFollowingFrames() {
+        let assembler = DSVideoFrameAssembler(codec: .hevc, requestIDROnFECFailure: true)
+        var delivered: [UInt16] = []
+        var corruptReports: [(UInt16, UInt16)] = []
+        assembler.onVideoFrame = { _, meta in delivered.append(meta.frameIndex); return true }
+        assembler.onCorruptFrameRange = { a, b in corruptReports.append((a, b)) }
+
+        feedShard(assembler, frame: 1, unit: 0, sourceUnits: 1)
+        // Frame 2 is entirely lost on the network.
+        for f: UInt16 in 3...6 {
+            feedShard(assembler, frame: f, unit: 0, sourceUnits: 1)
+        }
+
+        // Every received frame must still be displayed (no "wait for IDR" freeze).
+        XCTAssertEqual(delivered, [1, 3, 4, 5, 6])
+        // The gap is reported exactly once and counted once.
+        XCTAssertEqual(corruptReports.count, 1)
+        XCTAssertEqual(corruptReports.first?.0, 2)
+        XCTAssertEqual(corruptReports.first?.1, 2)
+        XCTAssertEqual(assembler.telemetrySnapshot().framesLost, 1)
+    }
+
+    func testReorderedStragglerIsNotDeclaredLost() {
+        let assembler = DSVideoFrameAssembler(codec: .hevc, requestIDROnFECFailure: true)
+        var delivered: [UInt16] = []
+        var corruptReports = 0
+        assembler.onVideoFrame = { _, meta in delivered.append(meta.frameIndex); return true }
+        assembler.onCorruptFrameRange = { _, _ in corruptReports += 1 }
+
+        feedShard(assembler, frame: 1, unit: 0, sourceUnits: 1)
+        feedShard(assembler, frame: 2, unit: 0, sourceUnits: 2)   // frame 2 half received
+        feedShard(assembler, frame: 3, unit: 0, sourceUnits: 1)   // newer frame already complete
+        feedShard(assembler, frame: 2, unit: 1, sourceUnits: 2)   // late (reordered) packet arrives
+
+        XCTAssertEqual(delivered, [1, 2, 3])
+        XCTAssertEqual(corruptReports, 0)
+        XCTAssertEqual(assembler.telemetrySnapshot().framesLost, 0)
+    }
+
+    func testReportedPacketLossIsCapped() {
+        // 10% real loss is reported as at most 1.5% so the console keeps its bitrate.
+        XCTAssertEqual(DSTakionTransport.cappedLossForReport(received: 900, lost: 100, maxRatio: 0.015), 15)
+        // Loss under the cap is reported unchanged.
+        XCTAssertEqual(DSTakionTransport.cappedLossForReport(received: 1000, lost: 5, maxRatio: 0.015), 5)
+        XCTAssertEqual(DSTakionTransport.cappedLossForReport(received: 1000, lost: 0, maxRatio: 0.015), 0)
+    }
 }

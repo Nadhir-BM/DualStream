@@ -269,6 +269,9 @@ public final class DSTakionTransport: @unchecked Sendable {
     private var slidingReceivedBitmap: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
     private var intervalReceivedCount: UInt32 = 0
     private var intervalLostCount: UInt32 = 0
+    private var intervalReceivedBytes: UInt64 = 0
+    private var gmacFailuresSinceLastLog: UInt32 = 0
+    private var lastGMACLogNs: UInt64 = 0
 
     // Hot-path callbacks
     public var onEvent: ((DSTakionEvent) -> Void)?
@@ -404,19 +407,41 @@ public final class DSTakionTransport: @unchecked Sendable {
     // MARK: - Congestion Window Snapshot
 
     public func drainCongestionCounters() -> (received: UInt16, lost: UInt16) {
+        let c = drainCongestionCountersWithBytes()
+        return (c.received, c.lost)
+    }
+
+    /// Same as `drainCongestionCounters` plus the number of media bytes received in the interval
+    /// (used for the live bitrate readout).
+    public func drainCongestionCountersWithBytes() -> (received: UInt16, lost: UInt16, bytes: UInt64) {
         os_unfair_lock_lock(&congestionLock)
         let rx = UInt16(clamping: intervalReceivedCount)
         let lost = UInt16(clamping: intervalLostCount)
+        let bytes = intervalReceivedBytes
         intervalReceivedCount = 0
         intervalLostCount = 0
+        intervalReceivedBytes = 0
         os_unfair_lock_unlock(&congestionLock)
-        return (rx, lost)
+        return (rx, lost, bytes)
+    }
+
+    /// Caps the loss ratio we *report* to the console. The PlayStation lowers its bitrate (and
+    /// therefore image quality) aggressively as soon as it sees loss; small Wi-Fi loss is fully
+    /// absorbed by FEC, so reporting it raw only degrades the stream. Same strategy as chiaki-ng.
+    public static func cappedLossForReport(received: UInt16, lost: UInt16, maxRatio: Double) -> UInt16 {
+        guard lost > 0, maxRatio >= 0 else { return lost }
+        let total = Double(received) + Double(lost)
+        guard total > 0 else { return 0 }
+        let cap = (total * maxRatio).rounded(.down)
+        return UInt16(clamping: Int(min(Double(lost), cap)))
     }
 
     @inline(__always)
-    private func recordVideoPacketSequence(_ seq: UInt16) {
+    private func recordVideoPacketSequence(_ seq: UInt16, byteCount: Int = 0) {
         os_unfair_lock_lock(&congestionLock)
         defer { os_unfair_lock_unlock(&congestionLock) }
+
+        intervalReceivedBytes &+= UInt64(byteCount)
 
         if !packetWindowInitialized {
             packetWindowInitialized = true
@@ -1127,7 +1152,16 @@ public final class DSTakionTransport: @unchecked Sendable {
                   expectedTag.1 == receivedTag.1,
                   expectedTag.2 == receivedTag.2,
                   expectedTag.3 == receivedTag.3 else {
-                logger?.log(.warning, category: "Takion", "Dropped packet (type \(baseTypeRaw)) due to GMAC mismatch")
+                // Rate-limited: logging every bad packet floods the UI thread exactly when the
+                // network is already struggling.
+                gmacFailuresSinceLastLog &+= 1
+                let nowNs = DispatchTime.now().uptimeNanoseconds
+                if nowNs &- lastGMACLogNs >= 1_000_000_000 {
+                    let n = gmacFailuresSinceLastLog
+                    gmacFailuresSinceLastLog = 0
+                    lastGMACLogNs = nowNs
+                    logger?.log(.warning, category: "Takion", "\(n) paquet(s) rejeté(s) (GMAC invalide) durant la dernière seconde")
+                }
                 return
             }
             remoteKeyTracker.commit(verifiedKeyPos)
@@ -1350,7 +1384,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         if isVideo {
-            recordVideoPacketSequence(pktIdx)
+            recordVideoPacketSequence(pktIdx, byteCount: count)
         }
 
         let unit = DSTakionMediaUnit(

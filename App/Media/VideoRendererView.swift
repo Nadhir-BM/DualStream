@@ -34,7 +34,11 @@ public struct VideoRendererView: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: VideoContainerNSView, context: Context) {
-        renderer.displayLayer = nsView.displayLayer
+        // Only touch the layer when something actually changed: SwiftUI calls this often
+        // and re-setting layer properties can trigger implicit layout work mid-stream.
+        if renderer.displayLayer !== nsView.displayLayer {
+            renderer.displayLayer = nsView.displayLayer
+        }
         nsView.onMouseDown = onMouseDown
         nsView.onMouseUp = onMouseUp
         nsView.onMouseDragged = onMouseDragged
@@ -42,13 +46,14 @@ public struct VideoRendererView: NSViewRepresentable {
     }
 
     private func applyDisplayMode(_ mode: VideoDisplayMode, to layer: AVSampleBufferDisplayLayer) {
+        let gravity: AVLayerVideoGravity
         switch mode {
-        case .fit:
-            layer.videoGravity = .resizeAspect
-        case .fill:
-            layer.videoGravity = .resizeAspectFill
-        case .stretch:
-            layer.videoGravity = .resize
+        case .fit: gravity = .resizeAspect
+        case .fill: gravity = .resizeAspectFill
+        case .stretch: gravity = .resize
+        }
+        if layer.videoGravity != gravity {
+            layer.videoGravity = gravity
         }
     }
 }

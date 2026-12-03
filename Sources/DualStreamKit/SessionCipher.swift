@@ -777,13 +777,12 @@ public final class DSStreamCipher: @unchecked Sendable {
         count: Int,
         tagOut: UnsafeMutablePointer<UInt8>
     ) throws {
-        var ivBytes = [UInt8](repeating: 0, count: 16)
-        ivBytes.withUnsafeMutableBufferPointer { ptr in
-            Self.addLittleEndianCounter(
-                into: ptr.baseAddress!,
-                base: ivBase,
-                increment: keyPosition >> 4
-            )
+        // IV built on the stack (no heap array per packet).
+        var ivTuple: (UInt64, UInt64) = (0, 0)
+        let nonce: AES.GCM.Nonce = try withUnsafeMutableBytes(of: &ivTuple) { raw in
+            let p = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            Self.addLittleEndianCounter(into: p, base: ivBase, increment: keyPosition >> 4)
+            return try AES.GCM.Nonce(data: UnsafeRawBufferPointer(raw))
         }
 
         let targetKeyIndex = (keyPosition > 0 ? keyPosition - 1 : 0) / Self.gmacKeyRefreshStride
@@ -818,7 +817,6 @@ public final class DSStreamCipher: @unchecked Sendable {
             }
         }
 
-        let nonce = try AES.GCM.Nonce(data: ivBytes)
         let aad = UnsafeRawBufferPointer(start: buffer, count: count)
         let sealed = try AES.GCM.seal(Data(), using: activeKey, nonce: nonce, authenticating: aad)
         sealed.tag.withUnsafeBytes { tagRaw in

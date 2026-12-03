@@ -1,6 +1,59 @@
 import SwiftUI
 import AppKit
+import WebKit
 import DualStreamKit
+
+/// Embedded Sony sign-in page. Intercepts the OAuth redirect so the user never has to copy/paste a URL.
+struct PSNLoginWebView: NSViewRepresentable {
+    let onCode: (String) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
+        view.load(URLRequest(url: DSPSNCloudService.buildLoginURL()))
+        return view
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let onCode: (String) -> Void
+        private var delivered = false
+
+        init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
+
+        private func captureIfRedirect(_ url: URL?) -> Bool {
+            guard !delivered, let url,
+                  url.absoluteString.hasPrefix(DSPSNCloudService.redirectURI),
+                  let code = DSPSNCloudService.extractAuthorizationCode(from: url.absoluteString) else {
+                return false
+            }
+            delivered = true
+            DispatchQueue.main.async { self.onCode(code) }
+            return true
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            decisionHandler(captureIfRedirect(navigationAction.request.url) ? .cancel : .allow)
+        }
+
+        func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+            if captureIfRedirect(webView.url) { webView.stopLoading() }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            _ = captureIfRedirect(webView.url)
+        }
+    }
+}
 
 public struct PSNAuthModal: View {
     @EnvironmentObject private var appState: AppState
@@ -10,6 +63,8 @@ public struct PSNAuthModal: View {
     @State private var manualDecimalID: String = ""
     @State private var isExchanging: Bool = false
     @State private var errorMessage: String? = nil
+    @State private var showEmbeddedLogin: Bool = false
+    @State private var showOtherMethods: Bool = false
 
     public init() {}
 
@@ -22,15 +77,45 @@ public struct PSNAuthModal: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Connexion PlayStation Network")
                         .font(.title3.weight(.semibold))
-                    Text("Permet d'obtenir automatiquement votre identifiant PSN (8 octets) pour l'association PIN.")
+                    Text("Nécessaire une seule fois pour associer vos consoles.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            GroupBox("Méthode 1 — Connexion OAuth2 officielle (Recommandé)") {
+            if showEmbeddedLogin {
+                ZStack {
+                    PSNLoginWebView { code in
+                        showEmbeddedLogin = false
+                        exchange(code: code)
+                    }
+                    .frame(height: 520)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            } else if isExchanging {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Connexion à votre compte…")
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 18)
+            } else {
+                Button {
+                    errorMessage = nil
+                    showEmbeddedLogin = true
+                } label: {
+                    Label("Se connecter avec PlayStation", systemImage: "person.crop.circle.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+
+            DisclosureGroup("Autres méthodes de connexion", isExpanded: $showOtherMethods) {
+            VStack(alignment: .leading, spacing: 12) {
+            GroupBox("Via le navigateur (copier-coller)") {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("1. Cliquez sur le bouton ci-dessous pour ouvrir la page de connexion Sony dans votre navigateur.\n2. Après connexion, copiez l'URL de la page blanche « redirect » (contenant ?code=...) et collez-la ci-dessous.")
+                    Text("1. Ouvrez la page de connexion Sony dans votre navigateur.\n2. Après connexion, copiez l'adresse de la page « redirect » (contenant ?code=...) et collez-la ci-dessous.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
 
@@ -63,7 +148,7 @@ public struct PSNAuthModal: View {
                 .padding(8)
             }
 
-            GroupBox("Méthode 2 — Identifiant numérique PSN direct") {
+            GroupBox("Identifiant PSN numérique") {
                 HStack(spacing: 10) {
                     TextField("User ID numérique (ou Base64 8 octets)", text: $manualDecimalID)
                         .textFieldStyle(.roundedBorder)
@@ -75,6 +160,10 @@ public struct PSNAuthModal: View {
                 }
                 .padding(8)
             }
+            }
+            .padding(.top, 6)
+            }
+            .font(.callout)
 
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -89,7 +178,7 @@ public struct PSNAuthModal: View {
             }
         }
         .padding(22)
-        .frame(width: 540)
+        .frame(width: 560)
     }
 
     private func exchangeCode() {
@@ -97,6 +186,10 @@ public struct PSNAuthModal: View {
             errorMessage = "Impossible d'extraire le paramètre « code » de cette URL."
             return
         }
+        exchange(code: code)
+    }
+
+    private func exchange(code: String) {
         isExchanging = true
         errorMessage = nil
 
