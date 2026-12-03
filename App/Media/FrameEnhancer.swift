@@ -611,6 +611,7 @@ struct FramePacer<Payload> {
     /// Recent margins (time to spare before the refresh a group is shown at).
     private var margins: [CFTimeInterval] = []
     private var groupsSinceReset = 0
+    private var groupsSinceEvaluation = 0
 
     init(nominalInterval: CFTimeInterval) {
         self.nominalInterval = nominalInterval
@@ -622,6 +623,7 @@ struct FramePacer<Payload> {
         delay = 0.008
         margins.removeAll()
         groupsSinceReset = 0
+        groupsSinceEvaluation = 0
         lateGroups = 0
     }
 
@@ -662,22 +664,34 @@ struct FramePacer<Payload> {
         let margin = vsync(after: firstDue) - leadTime - now
         groupsSinceReset += 1
         if margin < 0 { lateGroups += 1 }
-        if groupsSinceReset <= 20 {
-            // Start-up: converge quickly.
-            if margin < 0.0005 { delay = min(0.12, delay + (0.001 - margin)) }
+        if groupsSinceReset <= 12 {
+            // Start-up: converge quickly, but never chase a single stall (Wi-Fi / AWDL hop).
+            if margin < 0.0005, margin > -2 * nominalInterval {
+                delay = min(0.12, delay + (0.001 - margin))
+            }
         } else {
+            // Sliding window of the last ~120 groups, re-evaluated every 30 groups.
             margins.append(margin)
-            if margins.count >= 120 {
-                // Cover `coverage` of groups: a rare outlier costs one repeated frame, not permanent latency.
+            if margins.count > 120 { margins.removeFirst(margins.count - 120) }
+            groupsSinceEvaluation += 1
+            if margins.count >= 45, groupsSinceEvaluation >= 30 {
+                groupsSinceEvaluation = 0
+                // Cover `coverage` of groups: the rest costs one repeated frame, not permanent latency.
                 let sorted = margins.sorted()
                 let low = sorted[min(sorted.count - 1, Int(Double(sorted.count) * (1 - coverage)))]
+                var change: CFTimeInterval = 0
                 if low < 0.0005 {
-                    delay = min(0.12, delay + (0.001 - low))
+                    change = min(0.12, delay + (0.001 - low)) - delay
                 } else if low > refreshPeriod + 0.002 {
-                    // A whole refresh to spare: show everything one refresh earlier.
-                    delay = max(0.001, delay - refreshPeriod)
+                    // Whole refreshes to spare: show everything that many refreshes earlier, at once.
+                    let spare = ((low - 0.002) / refreshPeriod).rounded(.down) * refreshPeriod
+                    change = max(0.001, delay - spare) - delay
                 }
-                margins.removeAll(keepingCapacity: true)
+                if change != 0 {
+                    delay += change
+                    // Past groups would have had the same shift: keep the window consistent.
+                    for i in margins.indices { margins[i] += change }
+                }
             }
         }
         let base = previous + delay
@@ -730,6 +744,10 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     private var lastShown: EnhancedFrame?
     private var needsRedraw = false
     private var lastTarget: CFTimeInterval = 0
+    /// Presentations that missed their target refresh (drives the 1 → 2 frame-latency fallback).
+    private var latePresentations = 0
+    private var checkedPresentations = 0
+    private var needsHigherFrameLatency = false
 
     private var previousSource: CVPixelBuffer?
     private var generator: FrameGenerator?
@@ -837,6 +855,12 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         displayLink?.invalidate()
         let link = CAMetalDisplayLink(metalLayer: layer)
         link.delegate = self
+        // One frame of latency instead of the default two: rendering a video frame (conversion,
+        // upscaling, draw) takes a few ms, so the extra refresh of queueing is pure lag.
+        // Falls back to 2 automatically if presentations start missing their refresh.
+        link.preferredFrameLatency = 1
+        latePresentations = 0
+        checkedPresentations = 0
         displayLink = link
         updateDisplayLinkRate()
         let thread = Thread { [weak link] in
@@ -886,7 +910,30 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         let mode = displayMode
         os_unfair_lock_unlock(lock)
 
+        os_unfair_lock_lock(lock)
+        let raiseLatency = needsHigherFrameLatency
+        needsHigherFrameLatency = false
+        os_unfair_lock_unlock(lock)
+        if raiseLatency { link.preferredFrameLatency = 2 }
         guard let frame = chosen else { return }
+        if link.preferredFrameLatency < 2 {
+            let period = pacer.refreshPeriod
+            update.drawable.addPresentedHandler { [weak self] drawable in
+                guard let self, drawable.presentedTime > 0 else { return }
+                let late = drawable.presentedTime - target > period * 0.5
+                os_unfair_lock_lock(self.lock)
+                self.checkedPresentations += 1
+                if late { self.latePresentations += 1 }
+                let checked = self.checkedPresentations, lateCount = self.latePresentations
+                if checked >= 240 { self.checkedPresentations = 0; self.latePresentations = 0 }
+                os_unfair_lock_unlock(self.lock)
+                if checked >= 240, Double(lateCount) / Double(checked) > 0.05 {
+                    os_unfair_lock_lock(self.lock)
+                    self.needsHigherFrameLatency = true
+                    os_unfair_lock_unlock(self.lock)
+                }
+            }
+        }
         render(frame, drawable: update.drawable, settings: s, mode: mode)
 
         presentedInWindow += 1

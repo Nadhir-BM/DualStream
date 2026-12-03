@@ -17,6 +17,7 @@ public final class AppState: ObservableObject {
     public let controllerManager = GameControllerManager()
     public let keyboardMapper = KeyboardMouseMapper(keyMap: SettingsStore.defaultKeyMap)
     public let powerManager = MacPowerManager()
+    private let awdlSuppressor = AWDLSuppressor()
     public let telemetryLogger = DSTelemetryLogger()
 
     @Published public var discoveredBeacons: [DSDiscoveredBeacon] = []
@@ -37,6 +38,8 @@ public final class AppState: ObservableObject {
     @Published public var framesLostTotal: UInt64 = 0
     @Published public var isWaitingForIDR: Bool = false
     @Published public var isAWDLRunning: Bool = false
+    /// True once the user chose to keep AirDrop / AWDL off while DualStream runs.
+    @Published public var isAWDLSuppressed: Bool = false
     /// Measured incoming media bitrate (Mbps) and real packet loss (%), refreshed twice a second.
     @Published public var streamBitrateMbps: Double = 0
     @Published public var packetLossPercent: Double = 0
@@ -869,6 +872,30 @@ public final class AppState: ObservableObject {
                     self.lastError = "Autorisation microphone refusée par macOS."
                 }
             }
+        }
+    }
+
+    /// Keeps AirDrop / AWDL off until DualStream quits (one administrator prompt).
+    public func suppressAWDL() {
+        if let error = awdlSuppressor.activate() {
+            if error != "Opération annulée." { lastError = error }
+            return
+        }
+        isAWDLSuppressed = true
+        telemetryLogger.info("AirDrop / AWDL coupé pendant le jeu", subsystem: "Réseau")
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            self?.isAWDLRunning = ds_is_awdl_interface_running()
+        }
+    }
+
+    public func restoreAWDL() {
+        awdlSuppressor.restore()
+        isAWDLSuppressed = false
+        telemetryLogger.info("AirDrop / AWDL réactivé", subsystem: "Réseau")
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self?.isAWDLRunning = ds_is_awdl_interface_running()
         }
     }
 

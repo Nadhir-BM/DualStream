@@ -218,13 +218,31 @@ public struct StudioWorkspaceView: View {
                     .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                if appState.isAWDLRunning {
+                if appState.isAWDLSuppressed {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wifi")
+                            .foregroundStyle(.green)
+                        Text("AirDrop / AWDL est coupé pendant le jeu : plus de micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Réactiver") { appState.restoreAWDL() }
+                            .controlSize(.small)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                } else if appState.isAWDLRunning {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi.exclamationmark")
                             .foregroundStyle(.orange)
-                        Text("AirDrop / Handoff est actif et peut provoquer des micro-coupures Wi-Fi. Pour un jeu plus fluide, désactivez AirDrop ou branchez un câble Ethernet.")
+                        Text("AirDrop / Handoff est actif : le Wi-Fi s'interrompt ~100 ms deux fois par seconde, ce qui ajoute de la latence et des saccades. Coupez-le pendant le jeu ou branchez un câble Ethernet.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Couper pendant le jeu") { appState.suppressAWDL() }
+                            .controlSize(.small)
+                            .help("Demande le mot de passe administrateur une fois ; AirDrop est réactivé à la fermeture de DualStream.")
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -672,7 +690,7 @@ public struct StudioWorkspaceView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Tampon audio anti-coupure")
+                        Text("Tampon audio minimal")
                         Spacer()
                         Text("\(appState.settings.preferences.audioBufferFrames) éch. (\(appState.settings.preferences.audioBufferFrames / 48) ms)")
                             .font(.body.monospacedDigit())
@@ -683,9 +701,12 @@ public struct StudioWorkspaceView: View {
                             get: { Double(appState.settings.preferences.audioBufferFrames) },
                             set: { appState.settings.preferences.audioBufferFrames = Int($0) }
                         ),
-                        in: 480...2400,
+                        in: 240...2400,
                         step: 240
                     )
+                    Text("DualStream mesure les retards du réseau et agrandit ce tampon tout seul quand il le faut (Wi-Fi, AirDrop), puis le réduit dès que la connexion redevient stable.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Toggle("Activer le microphone au démarrage de la session", isOn: $appState.settings.preferences.enableMicrophone)
             }
