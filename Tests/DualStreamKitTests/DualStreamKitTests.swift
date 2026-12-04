@@ -383,4 +383,15 @@ final class DualStreamKitTests: XCTestCase {
         XCTAssertGreaterThan(decodedFrames, 50 * 480, "decoded \(decodedFrames) frames")
         XCTAssertGreaterThan(loudPackets, 50)
     }
+
+    func testMergeKeepsControllerMotion() {
+        var pad = DSGamepadState()
+        pad.gyroX = 1.5
+        pad.accelZ = -1
+        let merged = DSGamepadState.merged(DSGamepadState(), pad)
+        XCTAssertEqual(merged.gyroX, 1.5)
+        XCTAssertEqual(merged.accelZ, -1)
+        let withKeyboard = DSGamepadState.merged(merged, DSGamepadState())
+        XCTAssertEqual(withKeyboard.gyroX, 1.5)
+    }
 }

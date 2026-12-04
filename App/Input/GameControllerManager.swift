@@ -1,5 +1,5 @@
 import Foundation
-import GameController
+@preconcurrency import GameController
 import CoreHaptics
 import AppKit
 import DualStreamKit
@@ -16,16 +16,21 @@ public final class GameControllerManager: ObservableObject {
 
     @Published public private(set) var connectedGamepads: [ConnectedGamepad] = []
     public var onStateChanged: (() -> Void)?
+    /// Receives every controller change directly on the input queue (not the main thread).
+    public nonisolated let router = InputRouter()
+    /// Controller events are handled here, at the highest priority, so drawing the interface never
+    /// delays a button press.
+    private nonisolated static let inputQueue = DispatchQueue(label: "com.nadhir.dualstream.controller-input", qos: .userInteractive)
     public var onStreamMenuShortcut: (() -> Void)?
 
     private var hapticEngines: [ObjectIdentifier: CHHapticEngine] = [:]
     private var hapticPlayers: [ObjectIdentifier: CHHapticAdvancedPatternPlayer] = [:]
     private var lastRumbleTime: CFAbsoluteTime = 0
-    private var lastMotionTime: CFAbsoluteTime = 0
     private var lastRumbleValues: (left: UInt8, right: UInt8, multiplier: Float)?
     private var lastLEDColor: (r: UInt8, g: UInt8, b: UInt8)?
     private var lastTriggerLeft: (type: UInt8, data: [UInt8])?
     private var lastTriggerRight: (type: UInt8, data: [UInt8])?
+    private var knownControllerIDs = Set<ObjectIdentifier>()
 
     public init() {
         GCController.shouldMonitorBackgroundEvents = true
@@ -57,6 +62,11 @@ public final class GameControllerManager: ObservableObject {
             return ConnectedGamepad(id: oid, controller: controller)
         }
 
+        for key in knownControllerIDs where !activeIDs.contains(key) {
+            router.controllerRemoved(key)
+        }
+        knownControllerIDs = activeIDs
+
         for key in Array(hapticEngines.keys) where !activeIDs.contains(key) {
             try? hapticPlayers[key]?.stop(atTime: CHHapticTimeImmediate)
             hapticPlayers.removeValue(forKey: key)
@@ -70,7 +80,7 @@ public final class GameControllerManager: ObservableObject {
         var combined = DSGamepadState()
 
         for item in connectedGamepads {
-            let single = readState(from: item.controller)
+            let single = Self.readState(from: item.controller)
             combined = DSGamepadState.merged(combined, single)
         }
         return combined
@@ -167,26 +177,32 @@ public final class GameControllerManager: ObservableObject {
     }
 
     private func configureCallbacks(for controller: GCController) {
-        controller.handlerQueue = .main
+        let router = self.router
+        let oid = ObjectIdentifier(controller)
+        let motionGate = MotionGate()
+        controller.handlerQueue = Self.inputQueue
 
         if let extended = controller.extendedGamepad {
-            extended.valueChangedHandler = { [weak self] _, _ in
-                MainActor.assumeIsolated {
-                    self?.onStateChanged?()
-                }
+            extended.valueChangedHandler = { [weak controller] _, _ in
+                guard let controller else { return }
+                router.controllerChanged(oid, physical: Self.readState(from: controller))
             }
         }
         if let motion = controller.motion {
             motion.sensorsActive = true
-            motion.valueChangedHandler = { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    let now = CFAbsoluteTimeGetCurrent()
-                    guard (now - self.lastMotionTime) >= 0.008 else { return }
-                    self.lastMotionTime = now
-                    self.onStateChanged?()
-                }
+            motion.valueChangedHandler = { [weak controller] _ in
+                guard let controller else { return }
+                // Motion fires up to ~1 kHz: 125 Hz is what the console samples.
+                let now = CFAbsoluteTimeGetCurrent()
+                guard now - motionGate.last >= 0.008 else { return }
+                motionGate.last = now
+                router.controllerChanged(oid, physical: Self.readState(from: controller))
             }
+        }
+        // Publish the resting state right away (a newly connected pad releases everything).
+        Self.inputQueue.async { [weak controller] in
+            guard let controller else { return }
+            router.controllerChanged(oid, physical: Self.readState(from: controller))
         }
     }
 
@@ -244,7 +260,7 @@ public final class GameControllerManager: ObservableObject {
         }
     }
 
-    private func readState(from controller: GCController) -> DSGamepadState {
+    nonisolated static func readState(from controller: GCController) -> DSGamepadState {
         var state = DSGamepadState()
 
         guard let gp = controller.extendedGamepad else { return state }
@@ -307,4 +323,9 @@ public final class GameControllerManager: ObservableObject {
 
         return state
     }
+}
+
+/// Last motion forward time of one controller (only touched on the controller input queue).
+private final class MotionGate: @unchecked Sendable {
+    var last: CFAbsoluteTime = 0
 }

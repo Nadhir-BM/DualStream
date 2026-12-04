@@ -923,6 +923,8 @@ internal final class DSControlChannel: @unchecked Sendable {
 internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private static let historyCapacity = 16
     private static let stateIntervalNs: UInt64 = 8_000_000 // 8 ms = 125 Hz continuous motion/sticks
+    /// Changes are sent right away, but never more than once per millisecond.
+    private static let minStateSpacingNs: UInt64 = 1_000_000
 
     private let transport: DSTakionTransport
     private let lock = DSUnfairLock()
@@ -936,6 +938,8 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private var historyRing: [DSGamepadWireFormatter.HistoryEvent] = []
     private var pendingImmediateHistory = false
     private var releaseResendDeadlinesNs: [UInt64] = []
+    /// Wakes the sender as soon as the controller moves (instead of waiting for the next 4 ms tick).
+    private let wake = DispatchSemaphore(value: 0)
 
     init(transport: DSTakionTransport) {
         self.transport = transport
@@ -1032,7 +1036,10 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         if immediateFlush {
             pendingImmediateHistory = true
         }
+        let changed = newState != prev
         lock.unlock()
+
+        if changed { wake.signal() }
 
         if immediateFlush {
             flushHistoryNow()
@@ -1089,7 +1096,9 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
                 dueHistoryTail = true
             }
             let sSeq: UInt16
-            let shouldSendState = (nowNs - lastStateSentNs >= Self.stateIntervalNs) || (curState != previousState)
+            let sinceLast = nowNs &- lastStateSentNs
+            let shouldSendState = sinceLast >= Self.stateIntervalNs
+                || (curState != previousState && sinceLast >= Self.minStateSpacingNs)
             if shouldSendState {
                 sSeq = stateSeq
                 stateSeq &+= 1
@@ -1109,7 +1118,8 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
                 try? transport.sendFeedbackState(sequence: sSeq, state: curState)
             }
 
-            usleep(4_000) // 4 ms cadence check
+            // Sleep until the controller changes, at most 4 ms (periodic resend / release tail).
+            _ = wake.wait(timeout: .now() + .milliseconds(4))
         }
     }
 }

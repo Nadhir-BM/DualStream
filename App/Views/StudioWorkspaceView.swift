@@ -6,6 +6,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     case consoles = "Consoles"
     case video = "Vidéo"
     case audioInput = "Audio & Manette"
+    case controls = "Touches"
     case psnAccount = "Compte PSN"
     case updates = "Mises à jour"
     case diagnostics = "Diagnostic"
@@ -17,6 +18,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
         case .consoles: return "gamecontroller.fill"
         case .video: return "sparkles.tv.fill"
         case .audioInput: return "waveform.and.mic"
+        case .controls: return "keyboard"
         case .psnAccount: return "person.crop.circle.badge.checkmark"
         case .updates: return "arrow.down.circle.fill"
         case .diagnostics: return "waveform.path.ecg.rectangle"
@@ -122,6 +124,8 @@ public struct StudioWorkspaceView: View {
             videoSettingsView
         case .audioInput:
             audioAndControllerView
+        case .controls:
+            ControlsMappingView()
         case .psnAccount:
             psnAccountView
         case .updates:
@@ -619,6 +623,12 @@ public struct StudioWorkspaceView: View {
         let generationAvailable = prefs.frameGeneration.isAvailableOnThisMac
 
         Section {
+            if prefs.lowLatencyMode {
+                Label("Mode « Latence minimale » actif (onglet Audio & Manette) : 60 FPS, sans génération d'images ni tampon anti-saccades.", systemImage: "bolt.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                Toggle("Latence minimale", isOn: $appState.settings.preferences.lowLatencyMode)
+            }
             Picker("FPS reçus de la console", selection: $appState.settings.preferences.streamFrameRate) {
                 ForEach(DSFrameRatePreset.allCases) { fps in
                     Text(fps == .fps30 ? "30 FPS (moins de débit, idéal en Wi-Fi)" : "60 FPS (recommandé)").tag(fps)
@@ -718,6 +728,24 @@ public struct StudioWorkspaceView: View {
                         .foregroundStyle(.secondary)
                 }
                 Toggle("Activer le microphone au démarrage de la session", isOn: $appState.settings.preferences.enableMicrophone)
+            }
+
+            Section {
+                Toggle(isOn: $appState.settings.preferences.lowLatencyMode) {
+                    Label("Latence minimale (recommandé pour jouer)", systemImage: "bolt.fill")
+                }
+                Text(appState.settings.preferences.lowLatencyMode
+                     ? "La manette répond le plus vite possible : 60 FPS reçus, pas de génération d'images, tampon anti-saccades réduit au minimum. Les réglages de fluidité de l'onglet Vidéo sont ignorés."
+                     : "Désactivé : les réglages de fluidité de l'onglet Vidéo (génération d'images, anti-saccades) s'appliquent, au prix de 20 à 60 ms de retard en plus.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button {
+                    selectedSection = .controls
+                } label: {
+                    Label("Personnaliser les touches…", systemImage: "keyboard")
+                }
+            } header: {
+                Text("Réactivité")
             }
 
             Section("Manette DualSense / DualShock & Clavier") {

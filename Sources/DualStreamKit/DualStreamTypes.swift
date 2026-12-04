@@ -408,10 +408,19 @@ public struct DSGamepadState: Equatable, Sendable {
             out.touch1 = b.touch1
         }
 
-        out.gyroX = a.gyroX; out.gyroY = a.gyroY; out.gyroZ = a.gyroZ
-        out.accelX = a.accelX; out.accelY = a.accelY; out.accelZ = a.accelZ
-        out.orientX = a.orientX; out.orientY = a.orientY; out.orientZ = a.orientZ; out.orientW = a.orientW
+        // Motion comes from whichever side actually has sensor data (merging into an empty state
+        // used to wipe the controller's gyroscope).
+        let m = a.hasMotionData || !b.hasMotionData ? a : b
+        out.gyroX = m.gyroX; out.gyroY = m.gyroY; out.gyroZ = m.gyroZ
+        out.accelX = m.accelX; out.accelY = m.accelY; out.accelZ = m.accelZ
+        out.orientX = m.orientX; out.orientY = m.orientY; out.orientZ = m.orientZ; out.orientW = m.orientW
         return out
+    }
+
+    public var hasMotionData: Bool {
+        // Anything other than the resting defaults (gravity on Z, identity orientation).
+        gyroX != 0 || gyroY != 0 || gyroZ != 0 || accelX != 0 || accelY != 0 || accelZ != 1
+            || orientX != 0 || orientY != 0 || orientZ != 0 || orientW != 1
     }
 }
 
