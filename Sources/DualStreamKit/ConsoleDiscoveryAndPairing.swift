@@ -433,6 +433,23 @@ public enum DSConsolePairingClient {
     private static let pairingPort: UInt16 = 9295
     private static let modernClientType = "dabfa2ec873de5839bee8d3f4c0239c4282c07c25c6077a2931afcf0adc0d34f"
 
+    /// Human explanation of the RP-Application-Reason codes a console sends back on refusal.
+    static func pairingRefusalMessage(reasonHex: String, isPS5: Bool) -> String {
+        let console = isPS5 ? "PS5" : "PS4"
+        switch reasonHex.lowercased().replacingOccurrences(of: "0x", with: "") {
+        case "80108b02":
+            return "La \(console) refuse ce compte PSN (code 80108b02). Le profil qui affiche le code PIN sur la console doit être le compte PSN utilisé par DualStream. Ouvrez la session de votre compte sur la console avant de générer le code, ou indiquez l'Account ID du profil de la console dans « Autre compte PSN »."
+        case "80108b09":
+            return "Code PIN refusé (code 80108b09). Le code expire au bout de quelques minutes : générez-en un nouveau sur la console et saisissez-le aussitôt."
+        case "80108b10":
+            return "La \(console) est déjà utilisée en Lecture à distance (code 80108b10). Fermez l'autre session puis réessayez."
+        case "80108b11":
+            return "Version du système incompatible (code 80108b11). Essayez l'autre choix de « Modèle de console »."
+        default:
+            return "Refusé par la console (code \(reasonHex)). Vérifiez le code PIN à 8 chiffres et le compte PSN."
+        }
+    }
+
     /// Registers this Mac with a PlayStation 4 or PlayStation 5 using the 8-digit PIN displayed on screen.
     public static func pairConsole(
         hostAddress: String,
@@ -547,7 +564,7 @@ public enum DSConsolePairingClient {
 
             if httpResp.statusCode != 200 {
                 let reasonHex = httpResp.value(caseInsensitive: "RP-Application-Reason") ?? "\(httpResp.statusCode)"
-                throw DualStreamError.pairingFailed("Refusé par la console (code \(reasonHex)). Vérifiez le code PIN à 8 chiffres et l'Account ID PSN.")
+                throw DualStreamError.pairingFailed(pairingRefusalMessage(reasonHex: reasonHex, isPS5: platform.isPS5))
             }
 
             let encryptedBody = responseData.subdata(in: headerEndRange.upperBound..<responseData.count)

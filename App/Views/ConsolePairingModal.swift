@@ -10,6 +10,8 @@ public struct ConsolePairingModal: View {
     @State private var platform: DSConsolePlatform
     @State private var pinCode: String = ""
     @State private var consolePasscode: String = ""
+    @State private var otherAccountID: String = ""
+    @State private var showOtherAccount: Bool = false
     @State private var isPairing: Bool = false
     @State private var errorMessage: String? = nil
     @State private var pairedConsole: DSPairedConsole? = nil
@@ -86,10 +88,20 @@ public struct ConsolePairingModal: View {
                 TextField("Code PIN à 8 chiffres", text: $pinCode, prompt: Text("12345678"))
                     .font(.system(.body, design: .monospaced))
                 SecureField("Code d'accès profil (optionnel)", text: $consolePasscode, prompt: Text("4 chiffres si activé sur le profil"))
+                Section {
+                    DisclosureGroup("Autre compte PSN", isExpanded: $showOtherAccount) {
+                        TextField("Account ID du profil de la console", text: $otherAccountID,
+                                  prompt: Text("User ID numérique ou Account ID Base64"))
+                            .font(.system(.body, design: .monospaced))
+                        Text("À remplir seulement si le profil qui affiche le code PIN sur la console n'est pas votre compte PSN connecté dans DualStream.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             .formStyle(.grouped)
 
-            if appState.settings.activeAccountIDBytes == nil {
+            if appState.settings.activeAccountIDBytes == nil && otherAccountIDBytes == nil {
                 Label("Aucun Account ID PSN détecté. Connectez d'abord votre compte PSN dans l'onglet « Compte PSN ».", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
@@ -122,11 +134,30 @@ public struct ConsolePairingModal: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(isPairing || pinCode.filter(\.isNumber).count != 8 || appState.settings.activeAccountIDBytes == nil)
+                .disabled(isPairing || pinCode.filter(\.isNumber).count != 8
+                          || (appState.settings.activeAccountIDBytes == nil && otherAccountIDBytes == nil)
+                          || (!otherAccountIDTrimmed.isEmpty && otherAccountIDBytes == nil))
             }
         }
         .padding(22)
         .frame(width: 500)
+    }
+
+    private var otherAccountIDTrimmed: String {
+        otherAccountID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Account ID typed in "Autre compte PSN": numeric user ID or 8-byte Base64.
+    private var otherAccountIDBytes: Data? {
+        let trimmed = otherAccountIDTrimmed
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.allSatisfy(\.isNumber),
+           let b64 = DSPSNCloudService.encodeAccountIDBase64(fromDecimalUserID: trimmed),
+           let data = Data(base64Encoded: b64), data.count == 8 {
+            return data
+        }
+        if let data = Data(base64Encoded: trimmed), data.count == 8 { return data }
+        return nil
     }
 
     private func startPairing() {
@@ -138,7 +169,8 @@ public struct ConsolePairingModal: View {
                     hostAddress: hostAddress,
                     platform: platform,
                     pinCodeString: pinCode,
-                    consolePasscode: consolePasscode
+                    consolePasscode: consolePasscode,
+                    accountIDOverride: otherAccountIDBytes
                 )
                 await MainActor.run {
                     isPairing = false

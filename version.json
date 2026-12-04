@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.15",
-  "name": "DualStream v1.0.15 — Jeu à distance réparé",
-  "body": "### DualStream v1.0.15 — Jeu à distance réparé\n\n- **La connexion à distance fonctionne à nouveau.** En v1.0.14, sur les comptes PSN sans PS4, le PSN refuse la recherche de consoles PS4 (erreur 400) et DualStream abandonnait alors toute la liste, y compris la PS5. Cliquer sur Jouer affichait « n'apparaît pas sur votre compte PSN ». Une seule réponse valide suffit désormais.\n- Si la liste des consoles PSN ne peut pas être chargée au moment de jouer, la cause est maintenant indiquée dans Diagnostic.\n- Testé depuis un autre réseau Ethernet : console trouvée sur le compte PSN, connexion via le PSN, vidéo 720p à ~60 i/s et son.",
+  "tag_name": "v1.0.16",
+  "name": "DualStream v1.0.16 — Association PS4 avec un autre compte PSN",
+  "body": "### DualStream v1.0.16 — Association PS4 avec un autre compte PSN\n\n- **Nouvelle option « Autre compte PSN » dans la fenêtre d'association.** Une console n'accepte l'association que pour le compte PSN du profil qui affiche le code PIN. Si la PS4 ou la PS5 appartient à un autre compte, saisissez l'Account ID de ce profil (User ID numérique ou Account ID Base64) : l'association se fait avec ce compte, sans toucher à votre compte connecté.\n- **Messages d'erreur clairs** au lieu de « Refusé par la console » :\n  - 80108b02 : la console ne reconnaît pas ce compte PSN (profil différent) ;\n  - 80108b09 : code PIN faux ou expiré ;\n  - 80108b10 : console déjà utilisée en Lecture à distance ;\n  - 80108b11 : version du système incompatible.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.15.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.15.dmg"
+      "name": "DualStream-v1.0.16.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.16.dmg"
     },
     {
-      "name": "DualStream-v1.0.15.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.15.zip"
+      "name": "DualStream-v1.0.16.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.16.zip"
     }
   ]
 }
