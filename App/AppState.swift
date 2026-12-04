@@ -522,9 +522,10 @@ public final class AppState: ObservableObject {
         hostAddress: String,
         platform: DSConsolePlatform,
         pinCodeString: String,
-        consolePasscode: String?
+        consolePasscode: String?,
+        accountIDOverride: Data? = nil
     ) async throws -> DSPairedConsole {
-        guard let accountIDBytes = settings.activeAccountIDBytes else {
+        guard let accountIDBytes = accountIDOverride ?? settings.activeAccountIDBytes else {
             throw DualStreamError.pairingFailed("Compte PSN non configuré. Connectez votre compte PSN dans la barre latérale.")
         }
         let digits = pinCodeString.filter(\.isNumber)
