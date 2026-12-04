@@ -26,7 +26,7 @@ final class AWDLSuppressor {
         let pid = ProcessInfo.processInfo.processIdentifier
         let flag = stopFlagPath.replacingOccurrences(of: "'", with: "'\\''")
         let loop = "while /bin/kill -0 \(pid) 2>/dev/null && [ ! -e '\(flag)' ]; do "
-            + "/sbin/ifconfig awdl0 down 2>/dev/null; /bin/sleep 1; done; "
+            + "/sbin/ifconfig awdl0 down 2>/dev/null; /bin/sleep 0.3; done; "
             + "/sbin/ifconfig awdl0 up; /bin/rm -f '\(flag)'"
         let shell = "/sbin/ifconfig awdl0 down; /usr/bin/nohup /bin/sh -c \"\(loop)\" >/dev/null 2>&1 &"
         let escaped = shell

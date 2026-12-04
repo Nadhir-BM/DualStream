@@ -780,7 +780,20 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         didSet {
             os_unfair_lock_lock(lock)
             pacer.nominalInterval = 1.0 / Double(max(streamFPS, 1))
+            applyPacingLimitsLocked()
             os_unfair_lock_unlock(lock)
+        }
+    }
+
+    /// Jitter-buffer limits. Low latency still needs ~1.5 source frames of room (more with frame
+    /// generation): a tighter cap turns every network hiccup into a repeated frame (stutter).
+    private func applyPacingLimitsLocked() {
+        if settings.lowLatency {
+            pacer.coverage = 0.985
+            pacer.maxDelay = 0.03 + 1.5 * pacer.nominalInterval
+        } else {
+            pacer.coverage = settings.strongPacing ? 0.995 : 0.97
+            pacer.maxDelay = 0.12
         }
     }
     public var screenMaxFPS: Int = 60
@@ -801,8 +814,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     public func configure(_ newSettings: FrameEnhancementSettings) {
         os_unfair_lock_lock(lock)
         settings = newSettings
-        pacer.coverage = newSettings.lowLatency ? 0.92 : (newSettings.strongPacing ? 0.995 : 0.97)
-        pacer.maxDelay = newSettings.lowLatency ? 0.02 : 0.12
+        applyPacingLimitsLocked()
         os_unfair_lock_unlock(lock)
         updateDisplayLinkRate()
     }

@@ -65,7 +65,12 @@ public final class GameControllerManager: ObservableObject {
         for key in knownControllerIDs where !activeIDs.contains(key) {
             router.controllerRemoved(key)
         }
+        let newPads = !activeIDs.subtracting(knownControllerIDs).isEmpty
         knownControllerIDs = activeIDs
+        if newPads, let c = lightBarOverride {
+            lastLEDColor = nil
+            setLight(r: c.r, g: c.g, b: c.b)
+        }
 
         for key in Array(hapticEngines.keys) where !activeIDs.contains(key) {
             try? hapticPlayers[key]?.stop(atTime: CHHapticTimeImmediate)
@@ -145,7 +150,32 @@ public final class GameControllerManager: ObservableObject {
         }
     }
 
+    /// Colour chosen in the settings: wins over the colour the game asks for.
+    public var lightBarOverride: LightBarColor? {
+        didSet {
+            guard oldValue != lightBarOverride else { return }
+            lastLEDColor = nil
+            if let c = lightBarOverride {
+                setLight(r: c.r, g: c.g, b: c.b)
+            } else if let game = lastGameLEDColor {
+                setLight(r: game.r, g: game.g, b: game.b)
+            } else {
+                setLight(r: 0, g: 0, b: 64) // PlayStation blue
+            }
+        }
+    }
+    private var lastGameLEDColor: (r: UInt8, g: UInt8, b: UInt8)?
+
     public func applyLEDColor(r: UInt8, g: UInt8, b: UInt8) {
+        lastGameLEDColor = (r, g, b)
+        if let c = lightBarOverride {
+            setLight(r: c.r, g: c.g, b: c.b)
+        } else {
+            setLight(r: r, g: g, b: b)
+        }
+    }
+
+    private func setLight(r: UInt8, g: UInt8, b: UInt8) {
         if let prev = lastLEDColor, prev.r == r && prev.g == g && prev.b == b {
             return
         }
@@ -174,6 +204,7 @@ public final class GameControllerManager: ObservableObject {
         for engine in hapticEngines.values {
             engine.stop(completionHandler: nil)
         }
+        if let c = lightBarOverride { setLight(r: c.r, g: c.g, b: c.b) }
     }
 
     private func configureCallbacks(for controller: GCController) {

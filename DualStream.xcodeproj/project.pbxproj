@@ -12,6 +12,7 @@
 		093B4D9E52BB1F383FECD74C /* InputMapping.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 114E5CB65E4A9ADCA451816D /* InputMapping.swift */; };
 		1F8495F1EF76AB6A7ECA0BC3 /* KeyboardMouseMapper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */; };
 		C90757560B97AFB474750C3D /* AudioOutputEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */; };
+		B93B835C531A371FAB4F9397 /* RemoteAccessHelper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 96ADD3679C9644968DFEC792 /* RemoteAccessHelper.swift */; };
 		A1D5E0000000000000000B01 /* AWDLSuppressor.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A1D5E0000000000000000F01 /* AWDLSuppressor.swift */; };
 		B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */; };
 		211A0B7E849171A7C63BC654 /* VideoRendererView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */; };
@@ -75,6 +76,7 @@
 		114E5CB65E4A9ADCA451816D /* InputMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InputMapping.swift"; path = "App/Input/InputMapping.swift"; sourceTree = "<group>"; };
 		D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AudioOutputEngine.swift"; path = "App/Media/AudioOutputEngine.swift"; sourceTree = "<group>"; };
 		A1D5E0000000000000000F01 /* AWDLSuppressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AWDLSuppressor.swift"; path = "App/Network/AWDLSuppressor.swift"; sourceTree = "<group>"; };
+		96ADD3679C9644968DFEC792 /* RemoteAccessHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemoteAccessHelper.swift"; path = "App/Network/RemoteAccessHelper.swift"; sourceTree = "<group>"; };
 		06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MicrophoneCaptureEngine.swift"; path = "App/Media/MicrophoneCaptureEngine.swift"; sourceTree = "<group>"; };
 		22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoRendererView.swift"; path = "App/Media/VideoRendererView.swift"; sourceTree = "<group>"; };
 		2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FrameEnhancer.swift"; path = "App/Media/FrameEnhancer.swift"; sourceTree = "<group>"; };
@@ -154,6 +156,7 @@
 				114E5CB65E4A9ADCA451816D /* InputMapping.swift */,
 				D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */,
 				A1D5E0000000000000000F01 /* AWDLSuppressor.swift */,
+				96ADD3679C9644968DFEC792 /* RemoteAccessHelper.swift */,
 				06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */,
 				22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */,
 				2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */,
@@ -349,6 +352,7 @@
 				093B4D9E52BB1F383FECD74C /* InputMapping.swift in Sources */,
 				C90757560B97AFB474750C3D /* AudioOutputEngine.swift in Sources */,
 				A1D5E0000000000000000B01 /* AWDLSuppressor.swift in Sources */,
+				B93B835C531A371FAB4F9397 /* RemoteAccessHelper.swift in Sources */,
 				B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in Sources */,
 				211A0B7E849171A7C63BC654 /* VideoRendererView.swift in Sources */,
 				A41F258218D2846F9265DB3B /* FrameEnhancer.swift in Sources */,

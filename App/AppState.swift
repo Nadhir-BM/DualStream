@@ -125,6 +125,7 @@ public final class AppState: ObservableObject {
         // Controllers feed the router from their own high-priority queue (no main-thread hop);
         // the keyboard joins it from the main thread.
         controllerManager.router.setControllerMap(settings.preferences.controllerMap)
+        controllerManager.lightBarOverride = settings.preferences.customLightBarColor
         keyboardMapper.onStateChanged = { [weak self] in
             Self.runOnMainNow { self?.pushCombinedGamepadState() }
         }
@@ -151,6 +152,7 @@ public final class AppState: ObservableObject {
                 self.isAudioMuted = prefs.isAudioMuted
                 self.keyboardMapper.keyMap = prefs.keyMap
                 self.controllerManager.router.setControllerMap(prefs.controllerMap)
+                self.controllerManager.lightBarOverride = prefs.customLightBarColor
                 self.beaconScanner?.setManualEndpoints(prefs.manualEntries.map(\.hostAddress))
                 self.rebuildConsoleCards()
             }
@@ -210,6 +212,8 @@ public final class AppState: ObservableObject {
     // MARK: - PSN Cloud Console Sync
 
     private var cloudSyncRetries = 0
+    /// PS4s whose remote access (UPnP + public address) was set up during this launch.
+    private var remoteAccessPrepared = Set<Data>()
 
     /// PSN sometimes answers empty or fails right after launch / a network change: retry a few times.
     private func scheduleCloudSyncRetry() {
@@ -456,6 +460,41 @@ public final class AppState: ObservableObject {
         if consoleCards != cards {
             consoleCards = cards
         }
+        prepareRemoteAccessForLocalPS4s(cards)
+    }
+
+    /// Sony's PSN no longer lists PS4 consoles, so a PS4 is reached remotely at its home public
+    /// address. While it is on the same network, open the Remote Play ports on the box (UPnP) and
+    /// remember that address as the PS4's remote endpoint.
+    private func prepareRemoteAccessForLocalPS4s(_ cards: [ConsoleCardModel]) {
+        for card in cards where card.isAvailableOnLAN && !card.isPS5 && !card.isCloudLinked {
+            guard let paired = card.pairedConsole, !remoteAccessPrepared.contains(paired.serverMAC),
+                  Self.isPrivateIPv4(card.hostAddress) else { continue }
+            remoteAccessPrepared.insert(paired.serverMAC)
+            let host = card.hostAddress, name = paired.serverNickname, mac = paired.serverMAC
+            Task.detached(priority: .utility) { [weak self] in
+                let result = await RemoteAccessHelper.setUp(consoleAddress: host, label: name)
+                await MainActor.run { self?.applyRemoteAccessResult(result, name: name, mac: mac) }
+            }
+        }
+    }
+
+    private func applyRemoteAccessResult(_ result: RemoteAccessHelper.Result, name: String, mac: Data) {
+        if result.forwardedPorts.isEmpty {
+            telemetryLogger.info("Accès à distance \(name) : ports non ouverts automatiquement (\(result.failure ?? "UPnP indisponible")). Redirigez TCP 9295 et UDP 9295-9297 + 987 vers la PS4 dans la box pour jouer à distance.", subsystem: "Réseau")
+        } else {
+            telemetryLogger.info("Accès à distance \(name) : ports ouverts sur \(result.routerName ?? "la box") (\(result.forwardedPorts.joined(separator: ", "))).", subsystem: "Réseau")
+        }
+        guard let ip = result.publicAddress, !RemoteAccessHelper.isPrivateOrCGNAT(ip) else {
+            telemetryLogger.info("Accès à distance \(name) : adresse publique introuvable (box en CGNAT ?).", subsystem: "Réseau")
+            return
+        }
+        // One remote endpoint per PS4: replace an older public address (it can change).
+        var entries = settings.preferences.manualEntries
+        entries.removeAll { $0.registeredMAC == mac && $0.hostAddress != ip && !Self.isPrivateIPv4($0.hostAddress) }
+        if entries != settings.preferences.manualEntries { settings.preferences.manualEntries = entries }
+        settings.addManualEndpoint(address: ip, name: name, mac: mac)
+        telemetryLogger.info("Accès à distance \(name) : adresse publique enregistrée pour jouer hors de chez vous.", subsystem: "Réseau")
     }
 
     public func isLastPlayedConsole(_ card: ConsoleCardModel) -> Bool {
@@ -568,7 +607,9 @@ public final class AppState: ObservableObject {
     /// True when the console is linked to the PSN account but not on this network: it is then
     /// reached over the Internet through PSN (hole punching), like the official app.
     public func usesInternetRoute(_ card: ConsoleCardModel) -> Bool {
-        guard card.isCloudLinked || card.isPaired, !card.isAvailableOnLAN,
+        // PSN can only reach a PS4 it lists, and Sony no longer lists PS4 consoles: a PS4 off the
+        // LAN goes through its home public address instead.
+        guard card.isCloudLinked || (card.isPaired && card.isPS5), !card.isAvailableOnLAN,
               settings.preferences.psnCredentials != nil else { return false }
         // A manual public address (port forwarding) keeps priority; a local one is useless off-LAN.
         let host = card.hostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -578,6 +619,7 @@ public final class AppState: ObservableObject {
     /// Whether the "Jouer" button can start a session for this card.
     public func canPlay(_ card: ConsoleCardModel) -> Bool {
         usesInternetRoute(card) || (card.isPaired && card.hasReachableHost)
+            || (card.isPaired && !card.isPS5 && !card.isAvailableOnLAN) // explains how to reach it
     }
 
     private func cloudDUID(for card: ConsoleCardModel, in consoles: [DSCloudConsoleEntry]? = nil) -> String? {
@@ -599,6 +641,7 @@ public final class AppState: ObservableObject {
     }
 
     public func connect(to card: ConsoleCardModel) {
+        prepareWiFiForStreaming()
         if usesInternetRoute(card) {
             connectOverInternet(card)
             return
@@ -608,6 +651,10 @@ public final class AppState: ObservableObject {
             return
         }
         guard card.hasReachableHost else {
+            if !card.isPS5 {
+                lastError = "Sony ne permet plus de joindre une PS4 via le PSN. Connectez une fois ce Mac au réseau de la PS4 : DualStream ouvrira l'accès à distance sur la box (UPnP) et retiendra son adresse. Sinon, ajoutez l'IP publique de la box (clic droit → « Ajouter une IP distante… ») avec TCP 9295 et UDP 9295-9297 + 987 redirigés vers la PS4."
+                return
+            }
             lastError = "Adresse IP non détectée pour \(card.name) (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle."
             return
         }
@@ -1016,6 +1063,19 @@ public final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    /// AWDL declined this launch: do not ask again before the next launch.
+    private var awdlPromptDeclined = false
+
+    /// On Wi-Fi, AirDrop / Handoff (AWDL) pulls the radio off the router's channel for ~100 ms
+    /// about twice a second: the main cause of stutter. Cut it automatically before streaming.
+    private func prepareWiFiForStreaming() {
+        isAWDLRunning = ds_is_awdl_interface_running()
+        guard settings.preferences.autoSuppressAWDL, !isWiredNetwork, isAWDLRunning,
+              !isAWDLSuppressed, !awdlPromptDeclined else { return }
+        suppressAWDL()
+        if !isAWDLSuppressed { awdlPromptDeclined = true }
     }
 
     /// Keeps AirDrop / AWDL off until DualStream quits (one administrator prompt).

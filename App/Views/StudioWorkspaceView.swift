@@ -624,7 +624,7 @@ public struct StudioWorkspaceView: View {
 
         Section {
             if prefs.lowLatencyMode {
-                Label("Mode « Latence minimale » actif (onglet Audio & Manette) : 60 FPS, sans génération d'images ni tampon anti-saccades.", systemImage: "bolt.fill")
+                Label("Mode « Latence minimale » actif (onglet Audio & Manette) : 60 FPS reçus et tampon anti-saccades réduit. Sur un écran 60 Hz, la génération d'images n'ajoute rien à 60 FPS : elle sert sur les écrans 120 Hz et plus.", systemImage: "bolt.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
                 Toggle("Latence minimale", isOn: $appState.settings.preferences.lowLatencyMode)
@@ -735,8 +735,14 @@ public struct StudioWorkspaceView: View {
                     Label("Latence minimale (recommandé pour jouer)", systemImage: "bolt.fill")
                 }
                 Text(appState.settings.preferences.lowLatencyMode
-                     ? "La manette répond le plus vite possible : 60 FPS reçus, pas de génération d'images, tampon anti-saccades réduit au minimum. Les réglages de fluidité de l'onglet Vidéo sont ignorés."
+                     ? "La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit (juste ce qu'il faut pour rester fluide). Le choix « FPS reçus » et « Anti-saccades renforcé » de l'onglet Vidéo est ignoré."
                      : "Désactivé : les réglages de fluidité de l'onglet Vidéo (génération d'images, anti-saccades) s'appliquent, au prix de 20 à 60 ms de retard en plus.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
+                    Label("Couper AirDrop / Handoff pendant le jeu en Wi-Fi", systemImage: "wifi")
+                }
+                Text("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. DualStream les coupe au lancement du jeu (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button {
@@ -747,6 +753,8 @@ public struct StudioWorkspaceView: View {
             } header: {
                 Text("Réactivité")
             }
+
+            lightBarSection
 
             Section("Manette DualSense / DualShock & Clavier") {
                 HStack {
@@ -773,6 +781,72 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Audio & Manette")
+    }
+
+    private static let lightBarPresets: [(String, LightBarColor)] = [
+        ("Bleu PlayStation", LightBarColor(r: 0, g: 60, b: 255)),
+        ("Rouge", LightBarColor(r: 255, g: 0, b: 0)),
+        ("Vert", LightBarColor(r: 0, g: 255, b: 40)),
+        ("Violet", LightBarColor(r: 150, g: 0, b: 255)),
+        ("Rose", LightBarColor(r: 255, g: 40, b: 160)),
+        ("Orange", LightBarColor(r: 255, g: 100, b: 0)),
+        ("Cyan", LightBarColor(r: 0, g: 220, b: 255)),
+        ("Blanc", LightBarColor(r: 255, g: 255, b: 255)),
+        ("Éteinte", LightBarColor(r: 0, g: 0, b: 0)),
+    ]
+
+    private var lightBarBinding: Binding<Color> {
+        Binding(
+            get: {
+                let c = appState.settings.preferences.customLightBarColor ?? LightBarColor(r: 0, g: 60, b: 255)
+                return Color(red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255)
+            },
+            set: { color in
+                guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+                func byte(_ v: CGFloat) -> UInt8 { UInt8(max(0, min(255, (v * 255).rounded()))) }
+                appState.settings.preferences.customLightBarColor = LightBarColor(
+                    r: byte(rgb.redComponent), g: byte(rgb.greenComponent), b: byte(rgb.blueComponent))
+            }
+        )
+    }
+
+    private var lightBarSection: some View {
+        let custom = appState.settings.preferences.customLightBarColor
+        return Section {
+            Toggle("Choisir la couleur moi-même", isOn: Binding(
+                get: { custom != nil },
+                set: { on in
+                    appState.settings.preferences.customLightBarColor = on ? (custom ?? Self.lightBarPresets[0].1) : nil
+                }
+            ))
+            if custom != nil {
+                HStack(spacing: 10) {
+                    ForEach(Self.lightBarPresets, id: \.0) { name, color in
+                        Button {
+                            appState.settings.preferences.customLightBarColor = color
+                        } label: {
+                            Circle()
+                                .fill(Color(red: Double(color.r) / 255, green: Double(color.g) / 255, blue: Double(color.b) / 255))
+                                .frame(width: 24, height: 24)
+                                .overlay(Circle().strokeBorder(Color.primary.opacity(custom == color ? 0.9 : 0.2), lineWidth: custom == color ? 2.5 : 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help(name)
+                    }
+                    Spacer()
+                    ColorPicker("Autre", selection: lightBarBinding, supportsOpacity: false)
+                }
+                Text("La couleur s'applique tout de suite à la manette branchée ou appairée, et remplace celle demandée par les jeux.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Désactivé : la barre lumineuse suit la couleur choisie par le jeu.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Barre lumineuse de la manette")
+        }
     }
 
     // MARK: - 4. PSN Account & Paired Consoles
