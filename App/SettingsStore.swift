@@ -128,11 +128,17 @@ public final class SettingsStore: ObservableObject {
 
         /// Minimum input-to-image delay: 60 FPS, no frame generation, smallest jitter buffer.
         public var lowLatencyMode: Bool = true
+        /// Cut AirDrop / AWDL automatically when a stream starts on Wi-Fi (its ~100 ms radio
+        /// pauses twice a second are the main cause of stutter).
+        public var autoSuppressAWDL: Bool = true
+        /// Light bar colour forced on the controller (nil = the colour the game asks for).
+        public var customLightBarColor: LightBarColor? = nil
 
         public var frameEnhancement: FrameEnhancementSettings {
             var settings = FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness, strongPacing: strongFramePacing)
             if lowLatencyMode {
-                settings.frameGeneration = .off
+                // Frame generation stays available (useful on 120 Hz screens); only the jitter
+                // buffer is kept small.
                 settings.strongPacing = false
                 settings.lowLatency = true
             }
@@ -186,6 +192,8 @@ public final class SettingsStore: ObservableObject {
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
             self.controllerMap = (try? c.decodeIfPresent([String: String].self, forKey: .controllerMap)) ?? [:]
             self.lowLatencyMode = (try? c.decodeIfPresent(Bool.self, forKey: .lowLatencyMode)) ?? true
+            self.autoSuppressAWDL = (try? c.decodeIfPresent(Bool.self, forKey: .autoSuppressAWDL)) ?? true
+            self.customLightBarColor = try? c.decodeIfPresent(LightBarColor.self, forKey: .customLightBarColor)
         }
     }
 
@@ -450,4 +458,13 @@ public final class SettingsStore: ObservableObject {
     public var effectiveLogMask: UInt32 {
         preferences.verboseLogging ? DSTelemetryLogger.verboseMask : DSTelemetryLogger.standardMask
     }
+}
+
+
+/// RGB colour of the controller light bar.
+public struct LightBarColor: Codable, Equatable, Sendable {
+    public var r: UInt8
+    public var g: UInt8
+    public var b: UInt8
+    public init(r: UInt8, g: UInt8, b: UInt8) { self.r = r; self.g = g; self.b = b }
 }

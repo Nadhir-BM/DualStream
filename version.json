@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.18",
-  "name": "DualStream v1.0.18 — Manette plus réactive et mappage des touches",
-  "body": "### DualStream v1.0.18 — Manette plus réactive et mappage des touches\n\n- **Mode « Latence minimale », activé par défaut** (Audio & Manette). Il force 60 i/s, coupe la génération d'images et réduit le tampon anti-saccades à 20 ms au plus. Tu peux le désactiver pour retrouver tes réglages de fluidité.\n- **La manette ne dépend plus de l'interface.** Ses boutons partent directement vers la console, sur une file prioritaire, et chaque mouvement est envoyé tout de suite au lieu d'attendre jusqu'à 4 ms.\n- **Nouvel onglet « Touches ».** Choisis l'action de chaque bouton de la manette (le bouton s'allume quand tu appuies), et clique sur une touche du clavier pour la changer. Les noms suivent ton clavier (AZERTY). Les changements s'appliquent même en pleine partie.\n- **Moins d'images figées.** Après une erreur de décodage, l'image repart au bout de 0,25 s au lieu d'attendre une image complète, redemandée maintenant toutes les 0,3 s.\n- **Gyroscope corrigé :** les capteurs de mouvement de la manette étaient remis à zéro avant l'envoi à la console.\n- **Touche bloquée corrigée :** changer d'app en tenant une touche du clavier ne la laisse plus enfoncée sur la console.",
+  "tag_name": "v1.0.19",
+  "name": "DualStream v1.0.19 — Moins de saccades, PS4 à distance, couleur de la LED",
+  "body": "### DualStream v1.0.19 — Moins de saccades, PS4 à distance, couleur de la LED\n\n- **Saccades Wi-Fi supprimées à la source.** Les mesures montrent que le Wi-Fi du Mac s'interrompt ~100 ms toutes les 0,5 s pour AirDrop / Handoff. DualStream les coupe maintenant automatiquement au lancement d'une partie en Wi-Fi (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture. Désactivable dans Audio & Manette.\n- **Tampon anti-saccades recalibré** en mode « Latence minimale » : environ 55 ms au maximum à 60 i/s au lieu de 20 ms, ce qui retire les saccades de la v1.0.18 en gardant une latence basse.\n- **PS4 à distance.** Sony ne liste plus les PS4 pour le jeu à distance via le PSN. Quand ton Mac est sur le réseau de la PS4, DualStream ouvre maintenant les ports Remote Play sur la box (UPnP) et retient son adresse publique, pour s'y connecter directement depuis l'extérieur. Si la box refuse UPnP, l'app indique les ports à rediriger.\n- **Couleur de la barre lumineuse** au choix (9 couleurs prêtes ou n'importe quelle autre), dans Audio & Manette. Elle remplace la couleur demandée par les jeux.\n- **Génération d'images** de nouveau utilisable en mode « Latence minimale », avec un tampon adapté (elle sert à 30 i/s ou sur un écran 120 Hz).",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.18.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.18.dmg"
+      "name": "DualStream-v1.0.19.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.19.dmg"
     },
     {
-      "name": "DualStream-v1.0.18.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.18.zip"
+      "name": "DualStream-v1.0.19.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.19.zip"
     }
   ]
 }
