@@ -578,12 +578,14 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         // The C scanner writes up to 16 spans: give it the whole tuple's storage, not a pointer to `.0`.
         return withUnsafeMutableBytes(of: &spans) { raw in
             let spansBase = raw.baseAddress!.assumingMemoryBound(to: DSNALUnitSpan.self)
-            let found = ds_scan_annexb_units(ptr, count, spansBase, 16)
+            // The scanner returns the TOTAL number of NAL units but fills at most 16 spans: a PS4
+            // H.264 frame often has more slices than that, so only the filled spans may be read.
+            let found = min(ds_scan_annexb_units(ptr, count, spansBase, 16), 16)
             guard found > 0 else { return false }
 
             for i in 0..<found {
                 let span = spansBase[i]
-                guard span.length > 0 else { continue }
+                guard span.length > 0, Int(span.offset) + Int(span.length) <= count else { continue }
                 let nalPtr = ptr + Int(span.offset)
                 let nalHeader = nalPtr[0]
 

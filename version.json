@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.16",
-  "name": "DualStream v1.0.16 — Association PS4 avec un autre compte PSN",
-  "body": "### DualStream v1.0.16 — Association PS4 avec un autre compte PSN\n\n- **Nouvelle option « Autre compte PSN » dans la fenêtre d'association.** Une console n'accepte l'association que pour le compte PSN du profil qui affiche le code PIN. Si la PS4 ou la PS5 appartient à un autre compte, saisissez l'Account ID de ce profil (User ID numérique ou Account ID Base64) : l'association se fait avec ce compte, sans toucher à votre compte connecté.\n- **Messages d'erreur clairs** au lieu de « Refusé par la console » :\n  - 80108b02 : la console ne reconnaît pas ce compte PSN (profil différent) ;\n  - 80108b09 : code PIN faux ou expiré ;\n  - 80108b10 : console déjà utilisée en Lecture à distance ;\n  - 80108b11 : version du système incompatible.",
+  "tag_name": "v1.0.17",
+  "name": "DualStream v1.0.17 — Plantage PS4 corrigé",
+  "body": "### DualStream v1.0.17 — Plantage PS4 corrigé\n\n- **DualStream ne plante plus au lancement d'une session PS4.** La PS4 découpe chaque image en beaucoup de petits morceaux, souvent plus de 16. La détection des images clés lisait alors au-delà de sa mémoire, et l'app se fermait dès la première image. Elle ne lit plus que les morceaux réellement reçus.\n- Testé sur une PS4 en réseau local : 1080p H.264 à 60 i/s, décodage matériel (~2,5 ms par image), son et aucune perte.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.16.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.16.dmg"
+      "name": "DualStream-v1.0.17.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.17.dmg"
     },
     {
-      "name": "DualStream-v1.0.16.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.16.zip"
+      "name": "DualStream-v1.0.17.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.17.zip"
     }
   ]
 }
