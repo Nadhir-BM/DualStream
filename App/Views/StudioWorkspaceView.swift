@@ -356,7 +356,7 @@ public struct StudioWorkspaceView: View {
             Divider()
 
             HStack(spacing: 8) {
-                if card.isPaired && card.hasReachableHost {
+                if appState.canPlay(card) {
                     Button {
                         appState.play(card)
                         openWindow(id: "stream")
@@ -378,9 +378,11 @@ public struct StudioWorkspaceView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(appState.isConnecting)
-                    .help(card.state == .standby ? "Réveille la console puis lance la partie" : "Lancer la partie")
+                    .help(appState.usesInternetRoute(card)
+                          ? "Jouer à distance via Internet (compte PSN)"
+                          : (card.state == .standby ? "Réveille la console puis lance la partie" : "Lancer la partie"))
 
-                    if card.state == .unknown {
+                    if card.state == .unknown && !appState.usesInternetRoute(card) {
                         Button {
                             appState.wakeConsole(card)
                         } label: {
@@ -428,13 +430,20 @@ public struct StudioWorkspaceView: View {
         )
         .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
         .contextMenu {
-            if card.isPaired && card.hasReachableHost {
+            if appState.canPlay(card) {
                 Button("Jouer") {
                     appState.play(card)
                     openWindow(id: "stream")
                 }
-                Button("Réveiller la console") {
-                    appState.wakeConsole(card)
+                if !appState.usesInternetRoute(card) {
+                    Button("Réveiller la console") {
+                        appState.wakeConsole(card)
+                    }
+                }
+            }
+            if card.isCloudLinked && !card.isAvailableOnLAN {
+                Button("Ajouter une IP distante…") {
+                    showManualSheet = true
                 }
             }
             if let mac = card.pairedConsole?.serverMAC {

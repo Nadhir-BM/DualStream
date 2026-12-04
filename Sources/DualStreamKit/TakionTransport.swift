@@ -275,6 +275,8 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     /// Human-readable reason of the last `.disconnected` event (shown to the user).
     public private(set) var lastDisconnectReason: String = "Flux UDP Takion interrompu"
+    /// Already-connected UDP socket (hole punched over the Internet) to use instead of a new one.
+    private let adoptedSocket: Int32?
 
     // Hot-path callbacks
     public var onEvent: ((DSTakionEvent) -> Void)?
@@ -287,8 +289,10 @@ public final class DSTakionTransport: @unchecked Sendable {
         port: UInt16,
         expectCrypto: Bool,
         dontFragment: Bool = false,
-        logger: DSTelemetryLogger? = nil
+        logger: DSTelemetryLogger? = nil,
+        adoptedSocket: Int32? = nil
     ) {
+        self.adoptedSocket = adoptedSocket
         self.protocolVersion = protocolVersion
         self.hostAddress = hostAddress
         self.port = port
@@ -318,6 +322,31 @@ public final class DSTakionTransport: @unchecked Sendable {
         _ = fcntl(wakePipeReadFD, F_SETFL, O_NONBLOCK)
         _ = fcntl(wakePipeWriteFD, F_SETFL, O_NONBLOCK)
 
+        if let adopted = adoptedSocket {
+            socketFD = adopted
+            ds_tune_realtime_udp_socket(adopted, dontFragment)
+            // Drop hole-punch packets still queued on the socket (chiaki-ng
+            // takion_read_extra_sock_messages).
+            var scratch = [UInt8](repeating: 0, count: 1500)
+            while true {
+                var pfd = pollfd(fd: adopted, events: Int16(POLLIN), revents: 0)
+                guard Darwin.poll(&pfd, 1, 0) > 0 else { break }
+                if Darwin.recv(adopted, &scratch, scratch.count, 0) < 0 { break }
+            }
+        } else {
+            try openConnectedSocket()
+        }
+
+        let thread = Thread { [weak self] in
+            self?.runReceiveLoop()
+        }
+        thread.name = "com.nadhir.dualstream.takion.rx"
+        thread.qualityOfService = .userInteractive
+        self.receiveThread = thread
+        thread.start()
+    }
+
+    private func openConnectedSocket() throws {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         hints.ai_socktype = SOCK_DGRAM
@@ -347,14 +376,6 @@ public final class DSTakionTransport: @unchecked Sendable {
             close()
             throw DualStreamError.networkFailure("UDP connect failed (errno \(errCode))")
         }
-
-        let thread = Thread { [weak self] in
-            self?.runReceiveLoop()
-        }
-        thread.name = "com.nadhir.dualstream.takion.rx"
-        thread.qualityOfService = .userInteractive
-        self.receiveThread = thread
-        thread.start()
     }
 
     public func close() {

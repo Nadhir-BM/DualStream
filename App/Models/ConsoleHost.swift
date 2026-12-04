@@ -90,7 +90,7 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
             return isAvailableOnLAN ? "Mode repos (LAN)" : "Mode repos • Compte PSN"
         case .unknown:
             if isCloudLinked {
-                return "Associée au compte PSN (Hors ligne)"
+                return "Compte PSN • Jeu à distance"
             }
             if isManual {
                 return "Hôte manuel"
