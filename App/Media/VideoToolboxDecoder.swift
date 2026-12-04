@@ -70,6 +70,9 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     /// Frames received but not sent to the decoder (waiting for a keyframe): they still took display slots.
     private var skippedSlots = 0
     private var lastAwaitIDRRequest: CFAbsoluteTime = 0
+    /// When the decoder started waiting for a keyframe, and the last frame tried anyway.
+    private var awaitingSince: CFAbsoluteTime = 0
+    private var lastProbeTime: CFAbsoluteTime = 0
     private var resetGeneration: UInt64 = 0
 
     public init(codec: DSVideoCodec) {
@@ -108,6 +111,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         resetGeneration &+= 1
         inFlightFrames = 0
         awaitingKeyframe = false
+        awaitingSince = 0
         skippedSlots = 0
         os_unfair_lock_unlock(inFlightLock)
 
@@ -291,6 +295,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         let generation = resetGeneration
         if isIDR {
             awaitingKeyframe = false
+            awaitingSince = 0
         } else if pending > 30 {
             // Hopelessly behind (decoder stalled): skipping a frame breaks the reference chain anyway,
             // so resynchronise cleanly on the next keyframe. Never drop frames for a small backlog:
@@ -298,13 +303,20 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             awaitingKeyframe = true
         }
         if awaitingKeyframe {
-            skippedSlots += 1 + Int(max(0, framesLost))
             let now = CFAbsoluteTimeGetCurrent()
-            let shouldAsk = now - lastAwaitIDRRequest >= 1.0
-            if shouldAsk { lastAwaitIDRRequest = now }
-            os_unfair_lock_unlock(inFlightLock)
-            if shouldAsk { onRequestIDR?() }
-            return true
+            if awaitingSince == 0 { awaitingSince = now }
+            // The console often answers with an intra refresh instead of a true IDR: after a short
+            // wait, try a frame now and then so the picture resumes instead of staying frozen.
+            if now - awaitingSince >= 0.25, now - lastProbeTime >= 0.1 {
+                lastProbeTime = now
+            } else {
+                skippedSlots += 1 + Int(max(0, framesLost))
+                let shouldAsk = now - lastAwaitIDRRequest >= 0.3
+                if shouldAsk { lastAwaitIDRRequest = now }
+                os_unfair_lock_unlock(inFlightLock)
+                if shouldAsk { onRequestIDR?() }
+                return true
+            }
         }
         inFlightFrames = pending + 1
         // Display slots this frame stands for: itself, frames lost before it, frames we skipped.
@@ -386,12 +398,21 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             let firstFailure = !awaitingKeyframe && currentGen == self.resetGeneration
             if firstFailure {
                 awaitingKeyframe = true
-                lastAwaitIDRRequest = CFAbsoluteTimeGetCurrent()
+                awaitingSince = CFAbsoluteTimeGetCurrent()
+                lastAwaitIDRRequest = awaitingSince
             }
             os_unfair_lock_unlock(inFlightLock)
             if firstFailure { onRequestIDR?() }
             return
         }
+
+        // A frame decoded cleanly: the reference chain is usable again.
+        os_unfair_lock_lock(inFlightLock)
+        if awaitingKeyframe && currentGen == self.resetGeneration {
+            awaitingKeyframe = false
+            awaitingSince = 0
+        }
+        os_unfair_lock_unlock(inFlightLock)
 
         lock.lock()
         emaDecodeMs = emaDecodeMs == 0 ? decodeMs : (emaDecodeMs * 0.85 + decodeMs * 0.15)

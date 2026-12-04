@@ -126,14 +126,25 @@ public final class SettingsStore: ObservableObject {
         /// Show the PlayStation home screen as soon as the stream starts (like pressing PS).
         public var openHomeOnConnect: Bool = true
 
+        /// Minimum input-to-image delay: 60 FPS, no frame generation, smallest jitter buffer.
+        public var lowLatencyMode: Bool = true
+
         public var frameEnhancement: FrameEnhancementSettings {
-            FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness, strongPacing: strongFramePacing)
+            var settings = FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness, strongPacing: strongFramePacing)
+            if lowLatencyMode {
+                settings.frameGeneration = .off
+                settings.strongPacing = false
+                settings.lowLatency = true
+            }
+            return settings
         }
 
         public var psnCredentials: DSPSNCredentials? = nil
         public var manualPSNAccountIDBase64: String = ""
 
         public var keyMap: [UInt16: String] = SettingsStore.defaultKeyMap
+        /// Controller remapping: physical button action → PlayStation action. Missing entries keep their own action.
+        public var controllerMap: [String: String] = [:]
 
         public init() {}
 
@@ -173,6 +184,8 @@ public final class SettingsStore: ObservableObject {
             self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
             self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
+            self.controllerMap = (try? c.decodeIfPresent([String: String].self, forKey: .controllerMap)) ?? [:]
+            self.lowLatencyMode = (try? c.decodeIfPresent(Bool.self, forKey: .lowLatencyMode)) ?? true
         }
     }
 
@@ -321,7 +334,7 @@ public final class SettingsStore: ObservableObject {
         var profile = preferences.useAutomaticQuality
             ? Self.automaticProfile(isPS5: isPS5, wiredNetwork: wiredNetwork)
             : videoProfile(isPS5: isPS5)
-        profile.frameRate = preferences.streamFrameRate
+        profile.frameRate = preferences.lowLatencyMode ? .fps60 : preferences.streamFrameRate
         return profile
     }
 

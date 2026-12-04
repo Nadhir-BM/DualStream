@@ -87,6 +87,8 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     public var sharpness: Float = 0.8
     /// Jitter buffer: true = ~99.5 % of frames perfectly on time (a little more latency), false = lower latency.
     public var strongPacing: Bool = true
+    /// Low-latency mode: the jitter buffer stays small (a rare repeated frame instead of extra delay).
+    public var lowLatency: Bool = false
 
     public init(upscaler: VideoUpscaler = .off, frameGeneration: FrameGenerationMode = .off, targetDisplayFPS: Int = 0, sharpness: Float = 0.8, strongPacing: Bool = true) {
         self.upscaler = upscaler
@@ -606,6 +608,8 @@ struct FramePacer<Payload> {
     var vsyncReference: CFTimeInterval = 0
     /// Share of frame groups that must be ready in time (the rest costs one repeated frame each).
     var coverage: Double = 0.99
+    /// Upper bound of the playout delay (low-latency mode keeps it near one frame).
+    var maxDelay: CFTimeInterval = 0.12
     private(set) var lateGroups = 0
     private var lastSlot: CFTimeInterval?
     /// Recent margins (time to spare before the refresh a group is shown at).
@@ -667,7 +671,7 @@ struct FramePacer<Payload> {
         if groupsSinceReset <= 12 {
             // Start-up: converge quickly, but never chase a single stall (Wi-Fi / AWDL hop).
             if margin < 0.0005, margin > -2 * nominalInterval {
-                delay = min(0.12, delay + (0.001 - margin))
+                delay = min(maxDelay, delay + (0.001 - margin))
             }
         } else {
             // Sliding window of the last ~120 groups, re-evaluated every 30 groups.
@@ -681,7 +685,7 @@ struct FramePacer<Payload> {
                 let low = sorted[min(sorted.count - 1, Int(Double(sorted.count) * (1 - coverage)))]
                 var change: CFTimeInterval = 0
                 if low < 0.0005 {
-                    change = min(0.12, delay + (0.001 - low)) - delay
+                    change = min(maxDelay, delay + (0.001 - low)) - delay
                 } else if low > refreshPeriod + 0.002 {
                     // Whole refreshes to spare: show everything that many refreshes earlier, at once.
                     let spare = ((low - 0.002) / refreshPeriod).rounded(.down) * refreshPeriod
@@ -797,7 +801,8 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     public func configure(_ newSettings: FrameEnhancementSettings) {
         os_unfair_lock_lock(lock)
         settings = newSettings
-        pacer.coverage = newSettings.strongPacing ? 0.995 : 0.97
+        pacer.coverage = newSettings.lowLatency ? 0.92 : (newSettings.strongPacing ? 0.995 : 0.97)
+        pacer.maxDelay = newSettings.lowLatency ? 0.02 : 0.12
         os_unfair_lock_unlock(lock)
         updateDisplayLinkRate()
     }

@@ -12,6 +12,7 @@ public final class KeyboardMouseMapper {
     private var mouseTouchID: Int8 = -1
     private var keyDownMonitor: Any?
     private var keyUpMonitor: Any?
+    private var resignObserver: NSObjectProtocol?
 
     public var onStateChanged: (() -> Void)?
     public var onEscapePressed: (() -> Void)?
@@ -44,6 +45,24 @@ public final class KeyboardMouseMapper {
             return event
         }
 
+        // Switching app (⌘-Tab, notification…) swallows the key-up: release everything so no
+        // button stays stuck on the console.
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.pressedKeyCodes.isEmpty || self.mouseTouchID >= 0 else { return }
+                self.pressedKeyCodes.removeAll()
+                if self.mouseTouchID >= 0 {
+                    self.state.endTouch(id: self.mouseTouchID)
+                    self.mouseTouchID = -1
+                }
+                self.state.buttons.remove(.touchpad)
+                self.rebuildState()
+                self.onStateChanged?()
+            }
+        }
+
         keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
             guard let self else { return event }
             if self.pressedKeyCodes.remove(event.keyCode) != nil {
@@ -58,6 +77,8 @@ public final class KeyboardMouseMapper {
     public func stopMonitoring() {
         if let m = keyDownMonitor { NSEvent.removeMonitor(m) }
         if let m = keyUpMonitor { NSEvent.removeMonitor(m) }
+        if let o = resignObserver { NotificationCenter.default.removeObserver(o) }
+        resignObserver = nil
         keyDownMonitor = nil
         keyUpMonitor = nil
         pressedKeyCodes.removeAll()

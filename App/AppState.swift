@@ -122,10 +122,9 @@ public final class AppState: ObservableObject {
 
         // Input callbacks already arrive on the main thread: forward them immediately instead of
         // queueing a Task (which waited behind any pending SwiftUI work and added input lag).
-        controllerManager.onStateChanged = { [weak self] in
-            Self.runOnMainNow { self?.pushCombinedGamepadState() }
-        }
-
+        // Controllers feed the router from their own high-priority queue (no main-thread hop);
+        // the keyboard joins it from the main thread.
+        controllerManager.router.setControllerMap(settings.preferences.controllerMap)
         keyboardMapper.onStateChanged = { [weak self] in
             Self.runOnMainNow { self?.pushCombinedGamepadState() }
         }
@@ -151,6 +150,7 @@ public final class AppState: ObservableObject {
                 self.audioEngine.setMuted(prefs.isAudioMuted)
                 self.isAudioMuted = prefs.isAudioMuted
                 self.keyboardMapper.keyMap = prefs.keyMap
+                self.controllerManager.router.setControllerMap(prefs.controllerMap)
                 self.beaconScanner?.setManualEndpoints(prefs.manualEntries.map(\.hostAddress))
                 self.rebuildConsoleCards()
             }
@@ -786,6 +786,7 @@ public final class AppState: ObservableObject {
         }
 
         activeSession = session
+        controllerManager.router.setSession(session)
         if settings.preferences.preventMacSleepDuringStream {
             powerManager.setPreventDisplaySleep(true)
         }
@@ -801,6 +802,7 @@ public final class AppState: ObservableObject {
         telemetryTimer?.invalidate()
         telemetryTimer = nil
 
+        controllerManager.router.setSession(nil)
         if let session = activeSession {
             activeSession = nil
             session.stop(enterConsoleStandby: enterStandby)
@@ -1082,11 +1084,6 @@ public final class AppState: ObservableObject {
     }
 
     private func pushCombinedGamepadState() {
-        guard let session = activeSession else { return }
-        let combined = DSGamepadState.merged(
-            controllerManager.combinedControllerState(),
-            keyboardMapper.currentState()
-        )
-        session.updateGamepadState(combined)
+        controllerManager.router.keyboardChanged(keyboardMapper.currentState())
     }
 }
