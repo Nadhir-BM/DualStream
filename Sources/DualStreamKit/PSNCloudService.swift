@@ -265,8 +265,10 @@ public enum DSPSNCloudService {
         if http.statusCode == 401 || http.statusCode == 403 {
             throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(http.statusCode))")
         }
-        guard (200...299).contains(http.statusCode),
-              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard (200...299).contains(http.statusCode) else {
+            throw DualStreamError.networkFailure("Liste des consoles PSN indisponible (HTTP \(http.statusCode))")
+        }
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let clients = root["clients"] as? [[String: Any]] else {
             return []
         }

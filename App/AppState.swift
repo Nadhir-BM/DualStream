@@ -74,6 +74,7 @@ public final class AppState: ObservableObject {
     private var telemetryTimer: Timer?
     private let pathMonitor = NWPathMonitor()
     private var wakeAndPlayTask: Task<Void, Never>?
+    private var lastNetworkSignature: String?
     private var cancellables = Set<AnyCancellable>()
 
     private var lastControllerState = DSGamepadState()
@@ -157,9 +158,20 @@ public final class AppState: ObservableObject {
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let wired = path.usesInterfaceType(.wiredEthernet)
+            let online = path.status == .satisfied
+            let signature = path.availableInterfaces.map(\.name).joined(separator: ",")
             Task { @MainActor [weak self] in
-                guard let self, self.isWiredNetwork != wired else { return }
-                self.isWiredNetwork = wired
+                guard let self else { return }
+                if self.isWiredNetwork != wired { self.isWiredNetwork = wired }
+                // New network (other place, hotspot…): refresh the PSN console list.
+                if online, signature != self.lastNetworkSignature {
+                    let first = self.lastNetworkSignature == nil
+                    self.lastNetworkSignature = signature
+                    if !first, self.settings.preferences.psnCredentials != nil {
+                        self.cloudSyncRetries = 0
+                        self.refreshPSNCloudConsoles()
+                    }
+                }
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "com.nadhir.dualstream.netpath", qos: .utility))
@@ -197,6 +209,19 @@ public final class AppState: ObservableObject {
 
     // MARK: - PSN Cloud Console Sync
 
+    private var cloudSyncRetries = 0
+
+    /// PSN sometimes answers empty or fails right after launch / a network change: retry a few times.
+    private func scheduleCloudSyncRetry() {
+        guard cloudSyncRetries < 4 else { return }
+        cloudSyncRetries += 1
+        let delay = UInt64(cloudSyncRetries * 5) * 1_000_000_000
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            self?.refreshPSNCloudConsoles()
+        }
+    }
+
     public func refreshPSNCloudConsoles() {
         guard let creds = settings.preferences.psnCredentials else {
             cloudConsoles = []
@@ -222,6 +247,13 @@ public final class AppState: ObservableObject {
 
                 let fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: activeCreds.accessToken)
                 await MainActor.run {
+                    if fetched.isEmpty, !self.cloudConsoles.isEmpty {
+                        // Transient empty answer: keep what we knew and try again shortly.
+                        self.isRefreshingCloudConsoles = false
+                        self.scheduleCloudSyncRetry()
+                        return
+                    }
+                    if fetched.isEmpty { self.scheduleCloudSyncRetry() } else { self.cloudSyncRetries = 0 }
                     self.cloudConsoles = fetched
                     self.isRefreshingCloudConsoles = false
                     self.cloudSyncError = nil
@@ -233,6 +265,7 @@ public final class AppState: ObservableObject {
                     self.isRefreshingCloudConsoles = false
                     self.cloudSyncError = error.localizedDescription
                     self.telemetryLogger.warning("Synchronisation PSN Cloud : \(error.localizedDescription)", subsystem: "PSN")
+                    self.scheduleCloudSyncRetry()
                     self.rebuildConsoleCards()
                 }
             }
@@ -534,7 +567,7 @@ public final class AppState: ObservableObject {
     /// True when the console is linked to the PSN account but not on this network: it is then
     /// reached over the Internet through PSN (hole punching), like the official app.
     public func usesInternetRoute(_ card: ConsoleCardModel) -> Bool {
-        guard card.isCloudLinked, !card.isAvailableOnLAN, cloudDUID(for: card) != nil,
+        guard card.isCloudLinked || card.isPaired, !card.isAvailableOnLAN,
               settings.preferences.psnCredentials != nil else { return false }
         // A manual public address (port forwarding) keeps priority; a local one is useless off-LAN.
         let host = card.hostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -546,9 +579,14 @@ public final class AppState: ObservableObject {
         usesInternetRoute(card) || (card.isPaired && card.hasReachableHost)
     }
 
-    private func cloudDUID(for card: ConsoleCardModel) -> String? {
-        cloudConsoles.first { "psn-\($0.id)" == card.id }?.duid
-            ?? card.macAddress.flatMap { mac in cloudConsoles.first { $0.macAddressBytes == mac }?.duid }
+    private func cloudDUID(for card: ConsoleCardModel, in consoles: [DSCloudConsoleEntry]? = nil) -> String? {
+        let list = consoles ?? cloudConsoles
+        if let hit = list.first(where: { "psn-\($0.id)" == card.id }) { return hit.duid }
+        if let mac = card.macAddress, let hit = list.first(where: { $0.macAddressBytes == mac }) { return hit.duid }
+        if let hit = list.first(where: { $0.name.caseInsensitiveCompare(card.name) == .orderedSame }) { return hit.duid }
+        // A single console of that kind on the account: it is this one.
+        let sameKind = list.filter { $0.isPS5 == card.isPS5 }
+        return sameKind.count == 1 ? sameKind[0].duid : nil
     }
 
     private static func isPrivateIPv4(_ host: String) -> Bool {
@@ -579,7 +617,7 @@ public final class AppState: ObservableObject {
 
     /// Internet play through PSN: refreshes the PSN token if needed, then starts the session.
     private func connectOverInternet(_ card: ConsoleCardModel) {
-        guard let creds = settings.preferences.psnCredentials, let duid = cloudDUID(for: card) else {
+        guard let creds = settings.preferences.psnCredentials else {
             lastError = "Connectez votre compte PSN pour jouer à distance."
             return
         }
@@ -605,6 +643,24 @@ public final class AppState: ObservableObject {
                 }
             }
             guard let self, !Task.isCancelled, self.isConnecting else { return }
+            var duid = self.cloudDUID(for: card)
+            if duid == nil {
+                // PSN list not loaded yet (or the sync failed): fetch it now.
+                let fetched = try? await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
+                guard !Task.isCancelled, self.isConnecting else { return }
+                if let fetched, !fetched.isEmpty {
+                    self.cloudConsoles = fetched
+                    self.cloudSyncError = nil
+                    duid = self.cloudDUID(for: card, in: fetched)
+                    self.rebuildConsoleCards()
+                }
+            }
+            guard let duid else {
+                self.isConnecting = false
+                self.lastError = "\(card.name) n'apparaît pas sur votre compte PSN. Sur la PS5 : Paramètres › Système › Lecture à distance, activez-la, et vérifiez que c'est le même compte PSN."
+                self.statusMessage = "Connexion impossible"
+                return
+            }
             guard let accountID = active.accountIDBytes ?? self.settings.activeAccountIDBytes else {
                 self.isConnecting = false
                 self.lastError = "Identifiant de compte PSN introuvable. Reconnectez votre compte PSN."

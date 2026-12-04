@@ -167,7 +167,7 @@ Laissez la **qualité automatique** activée (onglet Vidéo). Si votre Wi-Fi est
 swift test
 
 # Build Release + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.13
+./Scripts/build_dmg.sh 1.0.14
 ```
 
 Prérequis : macOS 14+, Xcode 15+, Mac Apple Silicon.
