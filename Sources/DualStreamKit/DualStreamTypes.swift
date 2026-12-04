@@ -490,6 +490,8 @@ public struct DSSessionConfiguration: Sendable {
     public var requestIDROnFECFailure: Bool
     public var maxReportedPacketLoss: Double
     public var loginPasscode: String?
+    /// Set to reach the console through PSN (Internet) instead of the local network.
+    public var internetTarget: DSInternetTarget?
 
     public init(
         platform: DSConsolePlatform,
@@ -503,8 +505,10 @@ public struct DSSessionConfiguration: Sendable {
         enableDualSenseFeatures: Bool = true,
         requestIDROnFECFailure: Bool = true,
         maxReportedPacketLoss: Double = 0.02,
-        loginPasscode: String? = nil
+        loginPasscode: String? = nil,
+        internetTarget: DSInternetTarget? = nil
     ) {
+        self.internetTarget = internetTarget
         self.platform = platform
         self.hostAddress = hostAddress
         self.registKey = registKey

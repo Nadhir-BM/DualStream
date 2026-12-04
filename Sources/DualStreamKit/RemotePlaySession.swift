@@ -298,6 +298,12 @@ internal final class DSControlChannel: @unchecked Sendable {
     var onRemoteKeyboardOpened: (() -> Void)?
     var onRemoteKeyboardClosed: (() -> Void)?
     var onChannelClosed: ((String?) -> Void)?
+    /// Over the Internet: the console confirmed the move of the stream to the data socket.
+    var onStreamConnectionSwitchAck: (() -> Void)?
+
+    /// Internet mode: control frames travel as RUDP messages on the punched socket.
+    private let rudp: DSRUDPChannel?
+    private let rudpHostHeader: String
 
     init(
         hostAddress: String,
@@ -308,8 +314,12 @@ internal final class DSControlChannel: @unchecked Sendable {
         cipher: DSHandshakeCipher,
         enableDualSense: Bool,
         enableKeyboard: Bool,
-        logger: DSTelemetryLogger?
+        logger: DSTelemetryLogger?,
+        rudp: DSRUDPChannel? = nil,
+        rudpHostHeader: String = ""
     ) {
+        self.rudp = rudp
+        self.rudpHostHeader = rudpHostHeader
         self.hostAddress = hostAddress
         self.platform = platform
         self.codec = codec
@@ -334,6 +344,11 @@ internal final class DSControlChannel: @unchecked Sendable {
         wakePipeWriteFD = pfds[1]
         _ = fcntl(wakePipeReadFD, F_SETFL, O_NONBLOCK)
         _ = fcntl(wakePipeWriteFD, F_SETFL, O_NONBLOCK)
+
+        if let rudp {
+            try connectOverRUDP(rudp)
+            return
+        }
 
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
@@ -379,67 +394,7 @@ internal final class DSControlChannel: @unchecked Sendable {
         let curFlags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, curFlags & ~O_NONBLOCK)
 
-        // Build encrypted headers using incrementing localCounter
-        var paddedRegKey = Data(count: 16)
-        let copyReg = min(registKey.count, 16)
-        paddedRegKey.replaceSubrange(0..<copyReg, with: registKey.prefix(copyReg))
-
-        let authEnc = try cipher.encrypt(counter: nextLocalCounter(), data: paddedRegKey)
-        let didEnc = try cipher.encrypt(counter: nextLocalCounter(), data: didBytes.prefix(32))
-        var osTypeData = Data("Win10.0.0".utf8)
-        osTypeData.append(0)
-        let osTypeEnc = try cipher.encrypt(counter: nextLocalCounter(), data: osTypeData)
-
-        let haveBitrate = (platform.rawValue >= DSConsolePlatform.ps4Modern.rawValue)
-        var bitrateHeaderLine = ""
-        if haveBitrate {
-            let brEnc = try cipher.encrypt(counter: nextLocalCounter(), data: Data([0, 0, 0, 0]))
-            bitrateHeaderLine = "RP-StartBitrate: \(brEnc.base64EncodedString())\r\n"
-        }
-
-        var streamingTypeHeaderLine = ""
-        if platform.isPS5 {
-            let stVal: UInt32
-            switch codec {
-            case .hevc: stVal = 2
-            case .hevcHDR10: stVal = 3
-            case .avc: stVal = 1
-            }
-            var le = stVal.littleEndian
-            let stRaw = withUnsafeBytes(of: &le) { Data($0) }
-            let stEnc = try cipher.encrypt(counter: nextLocalCounter(), data: stRaw)
-            streamingTypeHeaderLine = "RP-StreamingType: \(stEnc.base64EncodedString())\r\n"
-        }
-
-        let ctrlPath: String
-        if platform.isPS5 {
-            ctrlPath = "/sie/ps5/rp/sess/ctrl"
-        } else if platform == .ps4Legacy8 || platform == .ps4Legacy9 {
-            ctrlPath = "/sce/rp/session/ctrl"
-        } else {
-            ctrlPath = "/sie/ps4/rp/sess/ctrl"
-        }
-
-        let rpVer = platform.rpVersionHeader ?? "1.0"
-        let padProcLine = platform.isPS5 ? "RP-PadProcNo: 3\r\n" : ""
-
-        let httpReq = "GET \(ctrlPath) HTTP/1.1\r\n"
-            + "Host: \(hostAddress):\(Self.port)\r\n"
-            + "User-Agent: remoteplay Windows\r\n"
-            + "Connection: keep-alive\r\n"
-            + "Content-Length: 0\r\n"
-            + "RP-Auth: \(authEnc.base64EncodedString())\r\n"
-            + "RP-Version: \(rpVer)\r\n"
-            + "RP-Did: \(didEnc.base64EncodedString())\r\n"
-            + "RP-ControllerType: 3\r\n"
-            + "RP-ClientType: 11\r\n"
-            + "RP-OSType: \(osTypeEnc.base64EncodedString())\r\n"
-            + "RP-ConPath: 1\r\n"
-            + padProcLine
-            + bitrateHeaderLine
-            + streamingTypeHeaderLine
-            + "\r\n"
-
+        let httpReq = try buildControlRequest(hostHeader: "\(hostAddress):\(Self.port)")
         try sendAll(Data(httpReq.utf8))
 
         // Read HTTP 200 header, keeping any trailing binary ctrl frames that arrived in the same TCP segment
@@ -494,6 +449,179 @@ internal final class DSControlChannel: @unchecked Sendable {
         thread.start()
     }
 
+    private func connectOverRUDP(_ rudp: DSRUDPChannel) throws {
+        var remoteCounterRUDP = try rudp.handshake()
+        let httpReq = try buildControlRequest(hostHeader: rudpHostHeader)
+        // chiaki-ng ctrl.c: over RUDP a PS5 expects one extra local crypt counter step here.
+        if platform.isPS5 { _ = nextLocalCounter() }
+        let (header, rest) = try rudp.sendReceiveHTTP(remoteCounter: &remoteCounterRUDP, request: Array(httpReq.utf8))
+        rudp.sendAck(remoteCounter: remoteCounterRUDP)
+
+        guard let parsedResp = DSWireHTTPMessage.parseResponse(from: header.dropLast(4)),
+              parsedResp.statusCode == 200 else {
+            stop()
+            throw DualStreamError.handshakeFailed("Échec d'ouverture du canal de contrôle via Internet")
+        }
+        logger?.log(.debug, category: "Control", "Canal de contrôle ouvert via Internet (RUDP)")
+        if let serverTypeB64 = parsedResp.value(caseInsensitive: "RP-Server-Type"),
+           let serverTypeEnc = Data(base64Encoded: serverTypeB64), serverTypeEnc.count == 16 {
+            _ = try? cipher.decrypt(counter: nextRemoteCounter(), data: serverTypeEnc)
+        }
+        if parsedResp.value(caseInsensitive: "RP-Prohibit") == "1" {
+            // chiaki-ng only flags "can't display" here and keeps going: the console sends it
+            // while waking up and lifts it once the stream starts.
+            logger?.log(.info, category: "Control", "La console signale un affichage temporairement indisponible")
+        }
+
+        let leftover = Data(rest)
+        let thread = Thread { [weak self] in
+            self?.rudpReceiveLoop(rudp, initialBytes: leftover)
+        }
+        thread.name = "com.nadhir.dualstream.ctrl.rudp"
+        thread.qualityOfService = .userInitiated
+        workerThread = thread
+        thread.start()
+    }
+
+    /// chiaki-ng ctrl.c RUDP branch: ack every console message, extract control frames, re-send
+    /// our unacknowledged messages and send a heartbeat every ~5 s.
+    private func rudpReceiveLoop(_ rudp: DSRUDPChannel, initialBytes: Data) {
+        var streamBuf = Data(initialBytes)
+        drainFrames(from: &streamBuf)
+        var lastHeartbeat = DispatchTime.now().uptimeNanoseconds
+        var errorSince: UInt64 = 0
+        var closeReason: String? = "Le canal de contrôle avec la console a été interrompu"
+
+        loop: while true {
+            lock.lock()
+            let isStop = stopping
+            lock.unlock()
+            if isStop { break }
+
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now - lastHeartbeat >= 4_950_000_000 {
+                lastHeartbeat = now
+                try? sendFramedMessage(type: .heartbeatReply, payload: nil)
+            }
+            rudp.resendDue()
+
+            let messages: [DSRUDPMessage]?
+            do {
+                messages = try rudp.receive(timeoutMs: 200)
+                errorSince = 0
+            } catch {
+                if errorSince == 0 { errorSince = now }
+                if now - errorSince > 10_000_000_000 { break }
+                Thread.sleep(forTimeInterval: 0.05)
+                continue
+            }
+            guard let messages, !messages.isEmpty else { continue }
+            let remoteCounter = messages[0].remoteCounter
+            for message in messages {
+                let data = message.data
+                if data.count < 4 && message.subtype != 0xC0 { continue }
+                switch message.subtype {
+                case 0x12, 0x26, 0x36, 0x02:
+                    if message.subtype != 0x02 {
+                        rudp.acknowledge(UInt16(data[2]) << 8 | UInt16(data[3]))
+                    }
+                    rudp.sendAck(remoteCounter: remoteCounter)
+                    let offset = message.subtype == 0x12 ? 8 : (message.subtype == 0x26 ? 6 : 2)
+                    appendControlFrame(from: data, offset: offset, into: &streamBuf)
+                case 0x24:
+                    rudp.acknowledge(UInt16(data[2]) << 8 | UInt16(data[3]))
+                case 0xC0:
+                    logger?.log(.info, category: "Control", "La console a fermé la connexion (RUDP FINISH)")
+                    closeReason = "La console a fermé la connexion distante"
+                    break loop
+                default:
+                    rudp.sendAck(remoteCounter: remoteCounter)
+                    appendControlFrame(from: data, offset: 4, into: &streamBuf)
+                }
+            }
+            drainFrames(from: &streamBuf)
+        }
+
+        lock.lock()
+        let intentional = stopping
+        lock.unlock()
+        if !intentional {
+            onChannelClosed?(closeReason)
+        }
+    }
+
+    private func appendControlFrame(from data: [UInt8], offset: Int, into buffer: inout Data) {
+        guard data.count >= offset + 8 else { return }
+        let size = Int(UInt32(data[offset]) << 24 | UInt32(data[offset + 1]) << 16 | UInt32(data[offset + 2]) << 8 | UInt32(data[offset + 3]))
+        guard data.count - offset - 8 == size else { return }
+        buffer.append(contentsOf: data[offset...])
+    }
+
+    private func buildControlRequest(hostHeader: String) throws -> String {
+        // Build encrypted headers using incrementing localCounter
+        var paddedRegKey = Data(count: 16)
+        let copyReg = min(registKey.count, 16)
+        paddedRegKey.replaceSubrange(0..<copyReg, with: registKey.prefix(copyReg))
+
+        let authEnc = try cipher.encrypt(counter: nextLocalCounter(), data: paddedRegKey)
+        let didEnc = try cipher.encrypt(counter: nextLocalCounter(), data: didBytes.prefix(32))
+        var osTypeData = Data("Win10.0.0".utf8)
+        osTypeData.append(0)
+        let osTypeEnc = try cipher.encrypt(counter: nextLocalCounter(), data: osTypeData)
+
+        let haveBitrate = (platform.rawValue >= DSConsolePlatform.ps4Modern.rawValue)
+        var bitrateHeaderLine = ""
+        if haveBitrate {
+            let brEnc = try cipher.encrypt(counter: nextLocalCounter(), data: Data([0, 0, 0, 0]))
+            bitrateHeaderLine = "RP-StartBitrate: \(brEnc.base64EncodedString())\r\n"
+        }
+
+        var streamingTypeHeaderLine = ""
+        if platform.isPS5 {
+            let stVal: UInt32
+            switch codec {
+            case .hevc: stVal = 2
+            case .hevcHDR10: stVal = 3
+            case .avc: stVal = 1
+            }
+            var le = stVal.littleEndian
+            let stRaw = withUnsafeBytes(of: &le) { Data($0) }
+            let stEnc = try cipher.encrypt(counter: nextLocalCounter(), data: stRaw)
+            streamingTypeHeaderLine = "RP-StreamingType: \(stEnc.base64EncodedString())\r\n"
+        }
+
+        let ctrlPath: String
+        if platform.isPS5 {
+            ctrlPath = "/sie/ps5/rp/sess/ctrl"
+        } else if platform == .ps4Legacy8 || platform == .ps4Legacy9 {
+            ctrlPath = "/sce/rp/session/ctrl"
+        } else {
+            ctrlPath = "/sie/ps4/rp/sess/ctrl"
+        }
+
+        let rpVer = platform.rpVersionHeader ?? "1.0"
+        let padProcLine = platform.isPS5 ? "RP-PadProcNo: 3\r\n" : ""
+
+        let httpReq = "GET \(ctrlPath) HTTP/1.1\r\n"
+            + "Host: \(hostHeader)\r\n"
+            + "User-Agent: remoteplay Windows\r\n"
+            + "Connection: keep-alive\r\n"
+            + "Content-Length: 0\r\n"
+            + "RP-Auth: \(authEnc.base64EncodedString())\r\n"
+            + "RP-Version: \(rpVer)\r\n"
+            + "RP-Did: \(didEnc.base64EncodedString())\r\n"
+            + "RP-ControllerType: 3\r\n"
+            + "RP-ClientType: 11\r\n"
+            + "RP-OSType: \(osTypeEnc.base64EncodedString())\r\n"
+            + "RP-ConPath: 1\r\n"
+            + padProcLine
+            + bitrateHeaderLine
+            + streamingTypeHeaderLine
+            + "\r\n"
+
+        return httpReq
+    }
+
     func stop() {
         lock.lock()
         let wasStopping = stopping
@@ -520,6 +648,10 @@ internal final class DSControlChannel: @unchecked Sendable {
 
     func sendStandbyCommand() {
         try? sendFramedMessage(type: .standby, payload: nil)
+    }
+
+    func sendSwitchToStreamConnection() {
+        rudp?.sendSwitchToStreamConnection()
     }
 
     func sendHomeCommand() {
@@ -591,10 +723,17 @@ internal final class DSControlChannel: @unchecked Sendable {
         withUnsafeBytes(of: zeroBE) { wire.append(contentsOf: $0) }
 
         if let payload, !payload.isEmpty {
-            let encrypted = try cipher.encrypt(counter: nextLocalCounter(), data: payload)
+            var counter = nextLocalCounter()
+            // chiaki-ng ctrl.c: over RUDP the login PIN reply is encrypted with the previous counter.
+            if rudp != nil && type == .loginPinReply { counter &-= 1 }
+            let encrypted = try cipher.encrypt(counter: counter, data: payload)
             wire.append(encrypted)
         }
 
+        if let rudp {
+            rudp.sendCtrl(Array(wire))
+            return
+        }
         try sendAll(wire)
     }
 
@@ -717,6 +856,9 @@ internal final class DSControlChannel: @unchecked Sendable {
 
         case .keyboardCloseRemote:
             onRemoteKeyboardClosed?()
+
+        case .switchToStream:
+            onStreamConnectionSwitchAck?()
 
         default:
             break
@@ -998,6 +1140,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private var ecdhAgreement: DSECDHKeyAgreement?
 
     private var controlChannel: DSControlChannel?
+    private var internetConnection: DSInternetConnection?
     private var onLoginPasscodeSubmitted: (() -> Void)?
     private var takionTransport: DSTakionTransport?
     private var feedbackSender: DSFeedbackLoopSender?
@@ -1076,10 +1219,12 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let transport = takionTransport
         let fb = feedbackSender
         let timer = heartbeatTimer
+        let internet = internetConnection
         heartbeatTimer = nil
         lock.unlock()
 
         guard !alreadyStopped else { return }
+        internet?.cancel()
 
         timer?.cancel()
         fb?.stop()
@@ -1097,6 +1242,9 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         }
 
         ctrl?.stop()
+        if let internet {
+            DispatchQueue.global(qos: .utility).async { internet.close() }
+        }
     }
 
     public func updateGamepadState(_ state: DSGamepadState) {
@@ -1166,15 +1314,32 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!)
             }
 
+            // Internet: PSN session, control hole punch and PSN registration first.
+            var morningKey = configuration.morningKey
+            if let target = configuration.internetTarget {
+                if negotiatedPlatform == .ps5Unknown { negotiatedPlatform = .ps5 }
+                if negotiatedPlatform == .ps4Unknown { negotiatedPlatform = .ps4Modern }
+                let connection = DSInternetConnection(target: target, platform: negotiatedPlatform, logger: logger)
+                lock.lock()
+                internetConnection = connection
+                let stoppedEarly = isStopped
+                lock.unlock()
+                if stoppedEarly { connection.close(); return }
+                try connection.establish(accountIDBytes: target.accountIDBytes)
+                guard !checkStopped() else { return }
+                morningKey = connection.morningKey
+            }
+
             // Step 1: Request Session Challenge Nonce over TCP 9295 (`/sie/ps5/rp/sess/init`)
-            let challengeNonce = try requestSessionNonceWithAutoRetry()
+            let challengeNonce = try internetConnection.map { try requestSessionNonceInternet($0) }
+                ?? requestSessionNonceWithAutoRetry()
             guard !checkStopped() else { return }
 
             // Step 2: Derive AES-CFB128 Handshake Cipher & secp256k1 Keypair
             let hsCipher = try DSHandshakeCipher(
                 authPlatform: negotiatedPlatform,
                 nonce: challengeNonce,
-                morningKey: configuration.morningKey
+                morningKey: morningKey
             )
             self.handshakeCipher = hsCipher
             self.ecdhAgreement = try DSECDHKeyAgreement()
@@ -1187,14 +1352,26 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             // Step 4: Path-MTU / RTT. Our 9297 probe does not implement the full "senkusha" exchange
             // (version + BIG/BANG), so the console never completed it and it only cost ~2.2 s per
             // connection. chiaki-ng falls back to exactly these LAN values when senkusha fails.
-            let probeResult: (mtuIn: UInt32, mtuOut: UInt32, rttUs: UInt64, dontFragment: Bool) = (1454, 1454, 1000, false)
+            var probeResult: (mtuIn: UInt32, mtuOut: UInt32, rttUs: UInt64, dontFragment: Bool) = (1454, 1454, 1000, false)
+
+            // Internet: punch the data hole and move the stream onto it.
+            var dataSocket: Int32?
+            if let connection = internetConnection {
+                let fd = try openInternetStreamSocket(connection)
+                dataSocket = fd
+                // The uplink (e.g. a phone hotspot) can carry less than the LAN's 1454-byte packets.
+                let limit = UInt32(min(1454, connection.udpPayloadLimit ?? 1280))
+                probeResult = (limit, limit, 30_000, false)
+                logger.log(.info, category: "Internet", "Taille de paquet limitée à \(limit) octets")
+            }
 
             // Step 5: Connect High-Throughput Media Transport (UDP 9296, Takion v12 for PS5 / v9 for PS4)
             try startStreamConnection(
                 mtuIn: probeResult.mtuIn,
                 mtuOut: probeResult.mtuOut,
                 rttUs: probeResult.rttUs,
-                dontFragment: probeResult.dontFragment
+                dontFragment: probeResult.dontFragment,
+                adoptedSocket: dataSocket
             )
         } catch let dsErr as DualStreamError {
             guard !checkStopped() else { return }
@@ -1207,6 +1384,38 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             stop()
             onEvent?(.terminated(reason: .networkFailure, detail: error.localizedDescription))
         }
+    }
+
+    /// `/sess/init` over RUDP, retrying once with the console's RP-Version on mismatch.
+    private func requestSessionNonceInternet(_ connection: DSInternetConnection) throws -> Data {
+        for attempt in 0..<2 {
+            let (nonce, response) = try connection.requestSessionNonce(platform: negotiatedPlatform)
+            if let nonce { return nonce }
+            if attempt == 0, let serverVer = response.value(caseInsensitive: "RP-Version") {
+                let adapted = DSConsolePlatform.fromRPVersion(serverVer, isPS5: negotiatedPlatform.isPS5)
+                if !adapted.isUnknownVariant && adapted != negotiatedPlatform {
+                    negotiatedPlatform = adapted
+                    continue
+                }
+            }
+            let reasonHex = response.value(caseInsensitive: "RP-Application-Reason") ?? ""
+            throw DualStreamError.handshakeFailed(Self.describeApplicationReason(reasonHex, httpCode: response.statusCode))
+        }
+        throw DualStreamError.handshakeFailed("Impossible de négocier la version Remote Play avec la console")
+    }
+
+    /// Punches the data hole, then asks the console (over RUDP) to stream to it.
+    private func openInternetStreamSocket(_ connection: DSInternetConnection) throws -> Int32 {
+        guard let ctrl = controlChannel else { throw DualStreamError.invalidState("Canal de contrôle absent") }
+        logger.log(.info, category: "Internet", "Ouverture du canal vidéo…")
+        let fd = try connection.punchDataHole()
+        let ack = DispatchSemaphore(value: 0)
+        ctrl.onStreamConnectionSwitchAck = { ack.signal() }
+        ctrl.sendSwitchToStreamConnection()
+        guard ack.wait(timeout: .now() + 5) == .success else {
+            throw DualStreamError.timeout("La console n'a pas basculé le flux vers le canal Internet")
+        }
+        return fd
     }
 
     private func checkStopped() -> Bool {
@@ -1345,16 +1554,19 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     private func connectControlChannelAndAwaitSessionKey(cipher: DSHandshakeCipher) async throws -> String {
+        let internet = internetConnection
         let ctrl = DSControlChannel(
-            hostAddress: configuration.hostAddress,
+            hostAddress: internet?.consoleAddress ?? configuration.hostAddress,
             platform: negotiatedPlatform,
             codec: configuration.videoProfile.codec,
-            registKey: configuration.registKey,
+            registKey: internet?.registKey ?? configuration.registKey,
             didBytes: didBytes,
             cipher: cipher,
             enableDualSense: configuration.enableDualSenseFeatures,
             enableKeyboard: configuration.enableKeyboard,
-            logger: logger
+            logger: logger,
+            rudp: internet?.rudp,
+            rudpHostHeader: internet.map { "\($0.consoleAddress):\($0.controlPort)" } ?? ""
         )
         self.controlChannel = ctrl
 
@@ -1446,16 +1658,18 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         mtuIn: UInt32,
         mtuOut: UInt32,
         rttUs: UInt64,
-        dontFragment: Bool
+        dontFragment: Bool,
+        adoptedSocket: Int32? = nil
     ) throws {
         let protoVersion: UInt8 = negotiatedPlatform.isPS5 ? 12 : 9
         let transport = DSTakionTransport(
             protocolVersion: protoVersion,
-            hostAddress: configuration.hostAddress,
+            hostAddress: internetConnection?.consoleAddress ?? configuration.hostAddress,
             port: 9296,
             expectCrypto: true,
             dontFragment: dontFragment,
-            logger: logger
+            logger: logger,
+            adoptedSocket: adoptedSocket
         )
         self.takionTransport = transport
 

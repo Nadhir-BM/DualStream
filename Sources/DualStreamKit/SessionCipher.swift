@@ -292,7 +292,7 @@ public final class DSHandshakeCipher: @unchecked Sendable {
     private var ecbCryptor: CCCryptorRef?
     private let lock = DSUnfairLock()
 
-    private init(platform: DSConsolePlatform, cipherKey: [UInt8], seedVector: [UInt8]) throws {
+    internal init(platform: DSConsolePlatform, cipherKey: [UInt8], seedVector: [UInt8]) throws {
         guard cipherKey.count == 16, seedVector.count == 16 else {
             throw DualStreamError.cryptoFailure("Invalid 128-bit handshake key dimensions")
         }
@@ -906,5 +906,44 @@ public final class DSECDHKeyAgreement: Sendable {
             throw DualStreamError.cryptoFailure("secp256k1 point validation failed")
         }
         return Data(shared)
+    }
+}
+
+// MARK: - PSN (Internet) Registration Cipher
+
+extension DSHandshakeCipher {
+    /// Registration cipher used when pairing over PSN instead of with a PIN
+    /// (chiaki-ng `chiaki_rpcrypt_init_regist_psn` + `chiaki_rpcrypt_aeropause_psn`).
+    /// The key mixes the firmware table with `customData1` encrypted by (data1, data2).
+    /// Returns the cipher and the 16-byte token to embed in the request.
+    static func psnRegistration(
+        platform: DSConsolePlatform,
+        seedVector: Data,
+        key0Offset: Int,
+        key1Offset: Int,
+        customData1: Data,
+        data1: Data,
+        data2: Data
+    ) throws -> (cipher: DSHandshakeCipher, token: Data) {
+        guard seedVector.count >= 16, customData1.count >= 16, data1.count >= 16, data2.count >= 16,
+              (0..<0x20).contains(key0Offset), (0..<0x20).contains(key1Offset) else {
+            throw DualStreamError.cryptoFailure("Paramètres d'enregistrement PSN invalides")
+        }
+        let customCipher = try DSHandshakeCipher(platform: platform, cipherKey: Array(data1.prefix(16)), seedVector: Array(data2.prefix(16)))
+        let encryptedCustom = Array(try customCipher.encrypt(counter: 0, data: customData1.prefix(16)))
+
+        let mask0 = platform.isPS5 ? HandshakeKeyTables.ps5PairingMask0 : HandshakeKeyTables.ps4PairingMask0
+        var key = [UInt8](repeating: 0, count: 16)
+        for i in 0..<16 { key[i] = mask0[i * 0x20 + key0Offset] ^ encryptedCustom[i] }
+        let seed = Array(seedVector.prefix(16))
+        let cipher = try DSHandshakeCipher(platform: platform, cipherKey: key, seedVector: seed)
+
+        let mask1 = platform.isPS5 ? HandshakeKeyTables.ps5SessionMask1 : HandshakeKeyTables.ps4SessionMask1
+        let delta: UInt8 = platform.isPS5 ? 0x2B : UInt8(bitPattern: -0x29)
+        var token = [UInt8](repeating: 0, count: 16)
+        for i in 0..<16 {
+            token[i] = (seed[i] &- UInt8(i) &+ delta) ^ mask1[i * 0x20 + key1Offset]
+        }
+        return (cipher, Data(token))
     }
 }

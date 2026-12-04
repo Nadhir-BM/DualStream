@@ -30,6 +30,9 @@
 		4A9F666C293D437D461BC568 /* DualStreamTypes.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7290161F6657D08017A99056 /* DualStreamTypes.swift */; };
 		4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */; };
 		364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */; };
+		C4FF354DA38721C14F5830C3 /* PSNRemoteConnection.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 652C48258607A85EB75C7010 /* PSNRemoteConnection.swift */; };
+		2180F9844CA9F24EADA63361 /* RUDPChannel.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 9C2A575742FFE170757AE9B2 /* RUDPChannel.swift */; };
+		B49759CE9380EFE669D4668A /* PSNHolepunch.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 48C13F8E6BC851377168DF6B /* PSNHolepunch.swift */; };
 		CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */; };
 		04EE50968B19CA411F695BA0 /* SessionCipher.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 16E62C9804285F5777DE776F /* SessionCipher.swift */; };
 		F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */; };
@@ -90,6 +93,9 @@
 		7290161F6657D08017A99056 /* DualStreamTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamTypes.swift"; path = "Sources/DualStreamKit/DualStreamTypes.swift"; sourceTree = "<group>"; };
 		01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OpusAudioPipeline.swift"; path = "Sources/DualStreamKit/OpusAudioPipeline.swift"; sourceTree = "<group>"; };
 		3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNCloudService.swift"; path = "Sources/DualStreamKit/PSNCloudService.swift"; sourceTree = "<group>"; };
+		652C48258607A85EB75C7010 /* PSNRemoteConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNRemoteConnection.swift"; path = "Sources/DualStreamKit/PSNRemoteConnection.swift"; sourceTree = "<group>"; };
+		9C2A575742FFE170757AE9B2 /* RUDPChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RUDPChannel.swift"; path = "Sources/DualStreamKit/RUDPChannel.swift"; sourceTree = "<group>"; };
+		48C13F8E6BC851377168DF6B /* PSNHolepunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNHolepunch.swift"; path = "Sources/DualStreamKit/PSNHolepunch.swift"; sourceTree = "<group>"; };
 		E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemotePlaySession.swift"; path = "Sources/DualStreamKit/RemotePlaySession.swift"; sourceTree = "<group>"; };
 		16E62C9804285F5777DE776F /* SessionCipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SessionCipher.swift"; path = "Sources/DualStreamKit/SessionCipher.swift"; sourceTree = "<group>"; };
 		37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionProtobufCodec.swift"; path = "Sources/DualStreamKit/TakionProtobufCodec.swift"; sourceTree = "<group>"; };
@@ -170,6 +176,9 @@
 				7290161F6657D08017A99056 /* DualStreamTypes.swift */,
 				01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */,
 				3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */,
+				652C48258607A85EB75C7010 /* PSNRemoteConnection.swift */,
+				9C2A575742FFE170757AE9B2 /* RUDPChannel.swift */,
+				48C13F8E6BC851377168DF6B /* PSNHolepunch.swift */,
 				E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */,
 				16E62C9804285F5777DE776F /* SessionCipher.swift */,
 				37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */,
@@ -310,6 +319,9 @@
 				4A9F666C293D437D461BC568 /* DualStreamTypes.swift in Sources */,
 				4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in Sources */,
 				364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in Sources */,
+				C4FF354DA38721C14F5830C3 /* PSNRemoteConnection.swift in Sources */,
+				2180F9844CA9F24EADA63361 /* RUDPChannel.swift in Sources */,
+				B49759CE9380EFE669D4668A /* PSNHolepunch.swift in Sources */,
 				CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in Sources */,
 				04EE50968B19CA411F695BA0 /* SessionCipher.swift in Sources */,
 				F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in Sources */,

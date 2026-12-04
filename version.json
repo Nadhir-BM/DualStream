@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.12",
-  "name": "DualStream v1.0.12 — Son sans saccades et moins de latence",
-  "body": "### DualStream v1.0.12 — Son sans saccades et moins de latence\n\n- **Le son ne saccade plus.** Le tampon audio s'adapte au réseau : DualStream mesure le retard réel des paquets et garde juste ce qu'il faut d'avance. Il rattrape l'excédent en douceur (vitesse ajustée de ±0,6 %, inaudible) au lieu de couper le son. Sur un enregistrement réel en Wi-Fi avec AirDrop actif : 1 silence au lieu de 271 et 2 coupures au lieu de 99 en 24 s. En réseau stable, le son n'a que ~17 ms de retard.\n- **Nouveau bouton « Couper pendant le jeu » pour AirDrop / Handoff.** Quand AirDrop est actif, le Wi-Fi du Mac s'interrompt ~100 ms deux fois par seconde : c'est la principale cause de latence et de saccades en Wi-Fi. Le bouton (accueil, bandeau orange) coupe AWDL après le mot de passe administrateur, et le réactive automatiquement à la fermeture de DualStream ou avec « Réactiver ».\n- **Une image de latence en moins à l'affichage** (~16 ms à 60 Hz, ~8 ms à 120 Hz) avec FSR, MetalFX et la génération d'images. Si le Mac n'arrive plus à suivre, DualStream repasse tout seul au réglage précédent.\n- **Génération d'images plus régulière en Wi-Fi** (DualStream Motion Flow et Apple). Le lisseur ne s'emballe plus au démarrage sur une coupure Wi-Fi, et il réagit plus vite. Sur un enregistrement réel avec coupures Wi-Fi, les saccades passent de 10 % à 7,6 % en mode équilibré.\n- Le réglage « Tampon audio » devient un **minimum** : DualStream l'agrandit seul quand le réseau le demande.",
+  "tag_name": "v1.0.13",
+  "name": "DualStream v1.0.13 — Jouer à distance via Internet",
+  "body": "### DualStream v1.0.13 — Jouer à distance via Internet\n\n- **Jouer hors de chez soi, sans configurer la box.** Quand la PS5 est liée à votre compte PSN mais n'est pas sur le même réseau (partage de connexion 4G/5G, autre Wi-Fi…), le bouton **Jouer** se connecte via le PSN, comme l'app officielle Remote Play : DualStream perce le NAT des deux côtés et ouvre une connexion directe avec la console. Aucune redirection de ports ni IP à saisir.\n- **Pas de code PIN pour jouer à distance** : la console fournit elle-même les clés au compte PSN connecté. La session PSN est renouvelée automatiquement si elle a expiré.\n- **Réveil à distance** : le PSN sort la console du mode repos (« Rester connecté à Internet » doit être activé sur la PS5).\n- **Taille des paquets adaptée au réseau mobile** : DualStream mesure la taille maximale des paquets sur votre connexion pour éviter les pertes en 4G.\n- La carte de la console affiche « Compte PSN • Jeu à distance ». « Ajouter une IP distante… » reste dans le menu clic droit pour ceux qui utilisent la redirection de ports.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.12.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.12.dmg"
+      "name": "DualStream-v1.0.13.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.13.dmg"
     },
     {
-      "name": "DualStream-v1.0.12.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.12.zip"
+      "name": "DualStream-v1.0.13.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.13.zip"
     }
   ]
 }

@@ -438,7 +438,8 @@ public final class AppState: ObservableObject {
         wakeAndPlayTask?.cancel()
         wakeAndPlayTask = nil
 
-        guard card.state == .standby else {
+        // Over the Internet PSN wakes the console itself when the session starts.
+        guard card.state == .standby, !usesInternetRoute(card) else {
             connect(to: card)
             return
         }
@@ -530,21 +531,98 @@ public final class AppState: ObservableObject {
 
     // MARK: - Remote Play Session Lifecycle
 
+    /// True when the console is linked to the PSN account but not on this network: it is then
+    /// reached over the Internet through PSN (hole punching), like the official app.
+    public func usesInternetRoute(_ card: ConsoleCardModel) -> Bool {
+        guard card.isCloudLinked, !card.isAvailableOnLAN, cloudDUID(for: card) != nil,
+              settings.preferences.psnCredentials != nil else { return false }
+        // A manual public address (port forwarding) keeps priority; a local one is useless off-LAN.
+        let host = card.hostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        return host.isEmpty || Self.isPrivateIPv4(host)
+    }
+
+    /// Whether the "Jouer" button can start a session for this card.
+    public func canPlay(_ card: ConsoleCardModel) -> Bool {
+        usesInternetRoute(card) || (card.isPaired && card.hasReachableHost)
+    }
+
+    private func cloudDUID(for card: ConsoleCardModel) -> String? {
+        cloudConsoles.first { "psn-\($0.id)" == card.id }?.duid
+            ?? card.macAddress.flatMap { mac in cloudConsoles.first { $0.macAddressBytes == mac }?.duid }
+    }
+
+    private static func isPrivateIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return false }
+        return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168)
+            || (parts[0] == 172 && (16...31).contains(parts[1])) || parts[0] == 127
+            || (parts[0] == 169 && parts[1] == 254)
+    }
+
     public func connect(to card: ConsoleCardModel) {
+        if usesInternetRoute(card) {
+            connectOverInternet(card)
+            return
+        }
         guard let paired = card.pairedConsole else {
             lastError = "Cette console n'est pas encore associée. Cliquez sur « Associer » avec le code PIN à 8 chiffres."
             return
         }
         guard card.hasReachableHost else {
-            lastError = "Adresse IP non détectée pour \(card.name) (hors réseau local). Ajoutez son IP manuelle ou connectez-vous au même réseau."
+            lastError = "Adresse IP non détectée pour \(card.name) (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle."
             return
         }
 
         disconnect(enterStandby: false)
+        startSession(card: card, paired: paired, internetTarget: nil)
+    }
 
-        let profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork)
-        if settings.preferences.lastConsoleMAC != paired.serverMAC {
-            settings.preferences.lastConsoleMAC = paired.serverMAC
+    /// Internet play through PSN: refreshes the PSN token if needed, then starts the session.
+    private func connectOverInternet(_ card: ConsoleCardModel) {
+        guard let creds = settings.preferences.psnCredentials, let duid = cloudDUID(for: card) else {
+            lastError = "Connectez votre compte PSN pour jouer à distance."
+            return
+        }
+        disconnect(enterStandby: false)
+        activeConsoleName = card.name
+        lastError = nil
+        isConnecting = true
+        statusMessage = "Connexion à \(card.name) via Internet…"
+
+        let cardID = card.id
+        wakeAndPlayTask = Task { @MainActor [weak self] in
+            var active = creds
+            if active.isExpired {
+                do {
+                    active = try await DSPSNCloudService.refreshCredentials(active)
+                    self?.settings.preferences.psnCredentials = active
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    self.isConnecting = false
+                    self.lastError = "Session PSN expirée : reconnectez votre compte PSN (\(error.localizedDescription))."
+                    self.statusMessage = "Connexion impossible"
+                    return
+                }
+            }
+            guard let self, !Task.isCancelled, self.isConnecting else { return }
+            guard let accountID = active.accountIDBytes ?? self.settings.activeAccountIDBytes else {
+                self.isConnecting = false
+                self.lastError = "Identifiant de compte PSN introuvable. Reconnectez votre compte PSN."
+                return
+            }
+            let fresh = self.consoleCards.first { $0.id == cardID } ?? card
+            self.telemetryLogger.info("Connexion à distance via PSN (hors réseau local)", subsystem: "Session")
+            self.startSession(
+                card: fresh,
+                paired: fresh.pairedConsole,
+                internetTarget: DSInternetTarget(accessToken: active.accessToken, accountIDBytes: accountID, consoleDUIDHex: duid))
+        }
+    }
+
+    private func startSession(card: ConsoleCardModel, paired: DSPairedConsole?, internetTarget: DSInternetTarget?) {
+        let profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork && internetTarget == nil)
+        if let mac = paired?.serverMAC ?? card.macAddress, settings.preferences.lastConsoleMAC != mac {
+            settings.preferences.lastConsoleMAC = mac
         }
         telemetryLogger.info(
             "Qualité \(settings.preferences.useAutomaticQuality ? "automatique" : "manuelle") (\(isWiredNetwork ? "Ethernet" : "Wi-Fi")) : \(profile.resolution.displayName) \(profile.frameRate.displayName) \(profile.bitrateKbps / 1000) Mbps \(profile.codec.displayName)",
@@ -557,9 +635,9 @@ public final class AppState: ObservableObject {
 
         let config = DSSessionConfiguration(
             platform: card.platform,
-            hostAddress: card.hostAddress,
-            registKey: paired.registKey,
-            morningKey: paired.morningKey,
+            hostAddress: internetTarget == nil ? card.hostAddress : "psn",
+            registKey: paired?.registKey ?? Data(count: 16),
+            morningKey: paired?.morningKey ?? Data(count: 16),
             videoProfile: profile,
             autoDowngradeProfile: settings.preferences.autoDowngradeBitrate,
             mediaMuteFlags: muteFlags,
@@ -567,12 +645,13 @@ public final class AppState: ObservableObject {
             enableDualSenseFeatures: settings.preferences.enableDualSenseFeatures,
             requestIDROnFECFailure: settings.preferences.requestIDROnFECFailure,
             maxReportedPacketLoss: 0.015, // FEC absorbs small loss: don't let the console cut bitrate for it
-            loginPasscode: paired.consolePasscode
+            loginPasscode: paired?.consolePasscode,
+            internetTarget: internetTarget
         )
 
         activeConsoleName = card.name
         activeHostAddress = card.hostAddress
-        activeConsoleMAC = paired.serverMAC
+        activeConsoleMAC = paired?.serverMAC ?? card.macAddress
         lastError = nil
         isConnecting = true
         isStreaming = false
@@ -585,7 +664,7 @@ public final class AppState: ObservableObject {
         streamBitrateMbps = 0
         packetLossPercent = 0
         isAWDLRunning = ds_is_awdl_interface_running()
-        statusMessage = "Connexion à \(card.name)…"
+        statusMessage = internetTarget == nil ? "Connexion à \(card.name)…" : "Connexion à \(card.name) via Internet…"
 
         videoRenderer.updateCodec(profile.codec)
         videoRenderer.reset()
