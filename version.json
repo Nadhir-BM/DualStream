@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.13",
-  "name": "DualStream v1.0.13 — Jouer à distance via Internet",
-  "body": "### DualStream v1.0.13 — Jouer à distance via Internet\n\n- **Jouer hors de chez soi, sans configurer la box.** Quand la PS5 est liée à votre compte PSN mais n'est pas sur le même réseau (partage de connexion 4G/5G, autre Wi-Fi…), le bouton **Jouer** se connecte via le PSN, comme l'app officielle Remote Play : DualStream perce le NAT des deux côtés et ouvre une connexion directe avec la console. Aucune redirection de ports ni IP à saisir.\n- **Pas de code PIN pour jouer à distance** : la console fournit elle-même les clés au compte PSN connecté. La session PSN est renouvelée automatiquement si elle a expiré.\n- **Réveil à distance** : le PSN sort la console du mode repos (« Rester connecté à Internet » doit être activé sur la PS5).\n- **Taille des paquets adaptée au réseau mobile** : DualStream mesure la taille maximale des paquets sur votre connexion pour éviter les pertes en 4G.\n- La carte de la console affiche « Compte PSN • Jeu à distance ». « Ajouter une IP distante… » reste dans le menu clic droit pour ceux qui utilisent la redirection de ports.",
+  "tag_name": "v1.0.14",
+  "name": "DualStream v1.0.14 — Jeu à distance corrigé",
+  "body": "### DualStream v1.0.14 — Jeu à distance corrigé\n\n- **Le bouton Jouer apparaît hors de chez vous.** En v1.0.13, si la liste des consoles PSN revenait vide au démarrage, la console restait « Enregistrée • Hors réseau local » avec seulement « Ajouter IP distante ». Désormais, une console associée qui n'est pas sur le réseau local affiche **Jouer** dès que votre compte PSN est connecté, et la connexion passe par le PSN.\n- **Recherche de la console au moment de jouer** : si la liste PSN n'est pas chargée, DualStream la récupère en cliquant sur Jouer. Si la console n'est pas sur votre compte, un message explique quoi vérifier sur la PS5.\n- **Synchronisation PSN plus fiable** : nouvel essai automatique si le PSN répond vide ou en erreur, et nouvelle synchronisation quand le Mac change de réseau (autre Wi-Fi, Ethernet, partage de connexion).\n- Testé depuis un autre réseau Ethernet : connexion via PSN, vidéo 720p à ~60 i/s et son.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.13.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.13.dmg"
+      "name": "DualStream-v1.0.14.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.14.dmg"
     },
     {
-      "name": "DualStream-v1.0.13.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.13.zip"
+      "name": "DualStream-v1.0.14.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.14.zip"
     }
   ]
 }
