@@ -646,7 +646,12 @@ public final class AppState: ObservableObject {
             var duid = self.cloudDUID(for: card)
             if duid == nil {
                 // PSN list not loaded yet (or the sync failed): fetch it now.
-                let fetched = try? await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
+                var fetched: [DSCloudConsoleEntry]?
+                do {
+                    fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
+                } catch {
+                    self.telemetryLogger.warning("Liste des consoles PSN : \(error.localizedDescription)", subsystem: "PSN")
+                }
                 guard !Task.isCancelled, self.isConnecting else { return }
                 if let fetched, !fetched.isEmpty {
                     self.cloudConsoles = fetched

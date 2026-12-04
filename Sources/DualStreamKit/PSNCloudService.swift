@@ -232,10 +232,20 @@ public enum DSPSNCloudService {
 
     /// Lists PlayStation 5 & PlayStation 4 consoles registered to the signed-in PSN account via Sony Cloud Navigation API.
     public static func fetchCloudConsoles(accessToken: String) async throws -> [DSCloudConsoleEntry] {
-        async let ps5Entries = fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS5", isPS5: true)
-        async let ps4Entries = fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS4", isPS5: false)
+        async let ps5Result = Result(catching: { try await fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS5", isPS5: true) })
+        async let ps4Result = Result(catching: { try await fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS4", isPS5: false) })
+        let (ps5, ps4) = await (ps5Result, ps4Result)
 
-        let combined = (try await ps5Entries) + (try await ps4Entries)
+        // PSN answers 400 to one platform query on some accounts (e.g. no PS4): one success is enough.
+        var combined: [DSCloudConsoleEntry] = []
+        var firstError: Error?
+        for result in [ps5, ps4] {
+            switch result {
+            case .success(let entries): combined += entries
+            case .failure(let error): firstError = firstError ?? error
+            }
+        }
+        if case .failure = ps5, case .failure = ps4, let firstError { throw firstError }
         var seen = Set<String>()
         var deduped: [DSCloudConsoleEntry] = []
         for entry in combined {
@@ -306,5 +316,11 @@ public enum DSPSNCloudService {
             ))
         }
         return entries
+    }
+}
+
+extension Result where Failure == Error {
+    init(catching body: () async throws -> Success) async {
+        do { self = .success(try await body()) } catch { self = .failure(error) }
     }
 }
