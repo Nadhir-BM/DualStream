@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/icon.png" width="128" alt="Icône DualStream">
+<img src="icon.png" width="128" alt="Icône DualStream">
 
 # DualStream
 
