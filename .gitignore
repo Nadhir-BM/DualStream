@@ -6,3 +6,6 @@ DerivedData/
 *.xcuserdata
 *.xcuserstate
 .build-venv/
+
+# Site web (local uniquement, jamais envoyé sur GitHub)
+docs/
