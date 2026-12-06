@@ -2,51 +2,105 @@
 //  generate_app_icon.swift
 //  DualStream
 //
-//  Génère l'icône moderne macOS (Liquid Glass + DualSense Remote Play) de DualStream
+//  Génère l'icône moderne macOS 3D Néo-Verre style PlayStation Portal (#1 Cyber Cobalt)
 //  et assemble directement le fichier multi-résolution AppIcon.icns.
 //
 
 import AppKit
 import Foundation
 
-func makeControllerPath() -> NSBezierPath {
-    // Coordonnées centrées autour de (512, 500) dans l'espace 1024x1024 (origine en bas à gauche)
+func makePrismBladePath(center: NSPoint, radius: CGFloat) -> NSBezierPath {
+    let cx = center.x
+    let cy = center.y
     let path = NSBezierPath()
-    // Haut centre du pont (légèrement incurvé)
-    path.move(to: NSPoint(x: 345, y: 632))
-    path.curve(to: NSPoint(x: 679, y: 632),
-               controlPoint1: NSPoint(x: 420, y: 646),
-               controlPoint2: NSPoint(x: 604, y: 646))
-    // Épaule droite -> poignée droite arrondie
-    path.curve(to: NSPoint(x: 780, y: 515),
-               controlPoint1: NSPoint(x: 742, y: 630),
-               controlPoint2: NSPoint(x: 778, y: 585))
-    path.curve(to: NSPoint(x: 752, y: 318),
-               controlPoint1: NSPoint(x: 786, y: 425),
-               controlPoint2: NSPoint(x: 785, y: 340))
-    path.curve(to: NSPoint(x: 662, y: 344),
-               controlPoint1: NSPoint(x: 726, y: 298),
-               controlPoint2: NSPoint(x: 688, y: 312))
-    // Creux inférieur droit -> pont central inférieur
-    path.curve(to: NSPoint(x: 600, y: 416),
-               controlPoint1: NSPoint(x: 640, y: 374),
-               controlPoint2: NSPoint(x: 626, y: 416))
-    path.line(to: NSPoint(x: 424, y: 416))
-    // Creux inférieur gauche -> poignée gauche arrondie
-    path.curve(to: NSPoint(x: 362, y: 344),
-               controlPoint1: NSPoint(x: 398, y: 416),
-               controlPoint2: NSPoint(x: 384, y: 374))
-    path.curve(to: NSPoint(x: 272, y: 318),
-               controlPoint1: NSPoint(x: 336, y: 312),
-               controlPoint2: NSPoint(x: 298, y: 298))
-    path.curve(to: NSPoint(x: 244, y: 515),
-               controlPoint1: NSPoint(x: 239, y: 340),
-               controlPoint2: NSPoint(x: 238, y: 425))
-    path.curve(to: NSPoint(x: 345, y: 632),
-               controlPoint1: NSPoint(x: 246, y: 585),
-               controlPoint2: NSPoint(x: 282, y: 630))
+    path.move(to: NSPoint(x: cx - radius * 0.52, y: cy + radius * 0.72))
+    path.curve(
+        to: NSPoint(x: cx + radius * 0.92, y: cy + radius * 0.08),
+        controlPoint1: NSPoint(x: cx - radius * 0.10, y: cy + radius * 0.66),
+        controlPoint2: NSPoint(x: cx + radius * 0.56, y: cy + radius * 0.34)
+    )
+    path.curve(
+        to: NSPoint(x: cx + radius * 0.92, y: cy - radius * 0.08),
+        controlPoint1: NSPoint(x: cx + radius * 1.02, y: cy + radius * 0.03),
+        controlPoint2: NSPoint(x: cx + radius * 1.02, y: cy - radius * 0.03)
+    )
+    path.curve(
+        to: NSPoint(x: cx - radius * 0.52, y: cy - radius * 0.72),
+        controlPoint1: NSPoint(x: cx + radius * 0.56, y: cy - radius * 0.34),
+        controlPoint2: NSPoint(x: cx - radius * 0.10, y: cy - radius * 0.66)
+    )
+    path.curve(
+        to: NSPoint(x: cx - radius * 0.68, y: cy - radius * 0.58),
+        controlPoint1: NSPoint(x: cx - radius * 0.64, y: cy - radius * 0.78),
+        controlPoint2: NSPoint(x: cx - radius * 0.68, y: cy - radius * 0.70)
+    )
+    path.curve(
+        to: NSPoint(x: cx - radius * 0.68, y: cy + radius * 0.58),
+        controlPoint1: NSPoint(x: cx - radius * 0.56, y: cy - radius * 0.18),
+        controlPoint2: NSPoint(x: cx - radius * 0.56, y: cy + radius * 0.18)
+    )
+    path.curve(
+        to: NSPoint(x: cx - radius * 0.52, y: cy + radius * 0.72),
+        controlPoint1: NSPoint(x: cx - radius * 0.68, y: cy + radius * 0.70),
+        controlPoint2: NSPoint(x: cx - radius * 0.64, y: cy + radius * 0.78)
+    )
     path.close()
     return path
+}
+
+func cgStrokePath(from bezier: NSBezierPath) -> CGPath {
+    let mutable = CGMutablePath()
+    var pts = [NSPoint](repeating: .zero, count: 3)
+    for i in 0..<bezier.elementCount {
+        switch bezier.element(at: i, associatedPoints: &pts) {
+        case .moveTo: mutable.move(to: pts[0])
+        case .lineTo: mutable.addLine(to: pts[0])
+        case .curveTo, .cubicCurveTo: mutable.addCurve(to: pts[2], control1: pts[0], control2: pts[1])
+        case .quadraticCurveTo: mutable.addQuadCurve(to: pts[1], control: pts[0])
+        case .closePath: mutable.closeSubpath()
+        @unknown default: break
+        }
+    }
+    return mutable
+}
+
+func makePortalWingPath(mirrored: Bool, scale: CGFloat = 0.96, offsetY: CGFloat = 0.0) -> NSBezierPath {
+    func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+        let rawX = mirrored ? (1024.0 - x) : x
+        let cx: CGFloat = 512.0
+        let cy: CGFloat = 512.0
+        return NSPoint(x: cx + (rawX - cx) * scale, y: cy + (y - cy) * scale + offsetY)
+    }
+
+    let path = NSBezierPath()
+    path.move(to: p(346, 636))
+    path.curve(to: p(222, 634), controlPoint1: p(300, 650), controlPoint2: p(248, 648))
+    path.curve(to: p(168, 520), controlPoint1: p(186, 616), controlPoint2: p(162, 574))
+    path.curve(to: p(192, 336), controlPoint1: p(170, 456), controlPoint2: p(172, 376))
+    path.curve(to: p(262, 352), controlPoint1: p(206, 312), controlPoint2: p(244, 316))
+    path.curve(to: p(338, 424), controlPoint1: p(286, 392), controlPoint2: p(312, 424))
+    path.line(to: p(346, 636))
+    path.close()
+    return path
+}
+
+func makeCombinedPortalSilhouette(scale: CGFloat = 0.96, offsetY: CGFloat = 0.0) -> NSBezierPath {
+    func sc(_ rect: CGRect) -> CGRect {
+        let cx: CGFloat = 512.0
+        let cy: CGFloat = 512.0
+        return CGRect(
+            x: cx + (rect.origin.x - cx) * scale,
+            y: cy + (rect.origin.y - cy) * scale + offsetY,
+            width: rect.width * scale,
+            height: rect.height * scale
+        )
+    }
+
+    let combined = NSBezierPath()
+    combined.append(makePortalWingPath(mirrored: false, scale: scale, offsetY: offsetY))
+    combined.append(makePortalWingPath(mirrored: true, scale: scale, offsetY: offsetY))
+    combined.append(NSBezierPath(roundedRect: sc(CGRect(x: 326, y: 422, width: 372, height: 226)), xRadius: 22 * scale, yRadius: 22 * scale))
+    return combined
 }
 
 func drawDualStreamIcon(size: CGFloat) -> NSBitmapImageRep {
@@ -74,184 +128,236 @@ func drawDualStreamIcon(size: CGFloat) -> NSBitmapImageRep {
     let s = size / 1024.0
     cg.scaleBy(x: s, y: s)
 
-    // 1. Squircle macOS HIG (824x824 centrée dans 1024x1024)
     let iconRect = CGRect(x: 100, y: 100, width: 824, height: 824)
     let squircle = NSBezierPath(roundedRect: iconRect, xRadius: 186, yRadius: 186)
 
     cg.saveGState()
-    cg.setShadow(
-        offset: CGSize(width: 0, height: -18),
-        blur: 32,
-        color: NSColor(calibratedRed: 0.01, green: 0.03, blue: 0.12, alpha: 0.56).cgColor
-    )
-    NSColor(calibratedRed: 0.04, green: 0.07, blue: 0.18, alpha: 1.0).setFill()
+    cg.setShadow(offset: CGSize(width: 0, height: -18), blur: 32, color: NSColor(calibratedRed: 0.01, green: 0.03, blue: 0.12, alpha: 0.54).cgColor)
+    NSColor.black.setFill()
     squircle.fill()
     cg.restoreGState()
 
-    // Clip principal dans la forme de l'icône
     cg.saveGState()
     squircle.addClip()
 
-    // 2. Dégradé de fond profond
-    let bgGrad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.05, green: 0.13, blue: 0.34, alpha: 1.0),
-        NSColor(calibratedRed: 0.04, green: 0.07, blue: 0.21, alpha: 1.0),
-        NSColor(calibratedRed: 0.08, green: 0.04, blue: 0.18, alpha: 1.0)
-    ], atLocations: [0.0, 0.52, 1.0], colorSpace: .deviceRGB)!
-    bgGrad.draw(in: iconRect, angle: -52)
+    NSGradient(colors: [
+        NSColor(calibratedRed: 0.04, green: 0.16, blue: 0.42, alpha: 1.0),
+        NSColor(calibratedRed: 0.03, green: 0.07, blue: 0.22, alpha: 1.0),
+        NSColor(calibratedRed: 0.09, green: 0.04, blue: 0.22, alpha: 1.0)
+    ], atLocations: [0.0, 0.55, 1.0], colorSpace: .deviceRGB)!.draw(in: iconRect, angle: -50)
 
-    // Halos lumineux PlayStation Blue & Indigo
-    let aura1 = NSGradient(colors: [
-        NSColor(calibratedRed: 0.10, green: 0.56, blue: 1.0, alpha: 0.45),
-        NSColor(calibratedRed: 0.10, green: 0.56, blue: 1.0, alpha: 0.0)
-    ])!
-    aura1.draw(fromCenter: NSPoint(x: 340, y: 740), radius: 0, toCenter: NSPoint(x: 340, y: 740), radius: 460, options: [])
+    NSGradient(colors: [
+        NSColor(calibratedRed: 0.10, green: 0.64, blue: 1.0, alpha: 0.52),
+        NSColor.clear
+    ])!.draw(fromCenter: NSPoint(x: 340, y: 760), radius: 0, toCenter: NSPoint(x: 340, y: 760), radius: 470, options: [])
 
-    let aura2 = NSGradient(colors: [
-        NSColor(calibratedRed: 0.48, green: 0.24, blue: 0.98, alpha: 0.36),
-        NSColor(calibratedRed: 0.48, green: 0.24, blue: 0.98, alpha: 0.0)
-    ])!
-    aura2.draw(fromCenter: NSPoint(x: 710, y: 260), radius: 0, toCenter: NSPoint(x: 710, y: 260), radius: 420, options: [])
-
-    // 3. Ondes de signal concentriques subtiles en arrière-plan
-    for i in 0..<3 {
-        let r = CGFloat(285 + i * 74)
-        let ring = NSBezierPath(ovalIn: CGRect(x: 512 - r, y: 500 - r, width: r * 2, height: r * 2))
-        ring.lineWidth = 3.0
-        NSColor.white.withAlphaComponent(0.065 - CGFloat(i) * 0.016).setStroke()
-        ring.stroke()
+    let scale: CGFloat = 0.96
+    func sx(_ x: CGFloat) -> CGFloat { 512.0 + (x - 512.0) * scale }
+    func sy(_ y: CGFloat) -> CGFloat { 512.0 + (y - 512.0) * scale }
+    func srect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+        CGRect(x: sx(x), y: sy(y), width: w * scale, height: h * scale)
     }
 
-    // 4. Silhouette DualSense Liquid Glass
-    let controller = makeControllerPath()
-
+    let orbitalColor = NSColor(calibratedRed: 0.16, green: 0.84, blue: 1.0, alpha: 1.0)
     cg.saveGState()
-    cg.setShadow(
-        offset: CGSize(width: 0, height: -20),
-        blur: 34,
-        color: NSColor(calibratedRed: 0.01, green: 0.02, blue: 0.10, alpha: 0.60).cgColor
-    )
-    let ctrlGrad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.96, green: 0.98, blue: 1.0, alpha: 0.95),
-        NSColor(calibratedRed: 0.80, green: 0.87, blue: 0.98, alpha: 0.92),
-        NSColor(calibratedRed: 0.65, green: 0.74, blue: 0.92, alpha: 0.90)
-    ], atLocations: [0.0, 0.55, 1.0], colorSpace: .deviceRGB)!
-    ctrlGrad.draw(in: controller, angle: -90)
+    cg.translateBy(x: 512, y: 506)
+    cg.rotate(by: -0.26)
+    let ring = NSBezierPath(ovalIn: CGRect(x: -355 * scale, y: -125 * scale, width: 710 * scale, height: 250 * scale))
+    cg.setShadow(offset: .zero, blur: 20, color: orbitalColor.withAlphaComponent(0.70).cgColor)
+    ring.lineWidth = 3.2 * scale
+    orbitalColor.withAlphaComponent(0.45).setStroke()
+    ring.stroke()
     cg.restoreGState()
 
-    // Bande centrale sombre inférieure (façon DualSense)
+    for mirrored in [false, true] {
+        let bx: CGFloat = mirrored ? (1024 - 294) : 210
+        let shoulder = NSBezierPath(roundedRect: srect(bx, 622, 84, 34), xRadius: 14 * scale, yRadius: 14 * scale)
+        NSColor(calibratedRed: 0.14, green: 0.18, blue: 0.28, alpha: 0.95).setFill()
+        shoulder.fill()
+        shoulder.lineWidth = 1.6 * scale
+        NSColor.white.withAlphaComponent(0.30).setStroke()
+        shoulder.stroke()
+    }
+
+    let baseSilhouette = makeCombinedPortalSilhouette(scale: scale)
     cg.saveGState()
-    controller.addClip()
-    let lowerTrim = NSBezierPath(roundedRect: CGRect(x: 374, y: 310, width: 276, height: 176), xRadius: 48, yRadius: 48)
-    let trimGrad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.07, green: 0.10, blue: 0.20, alpha: 1.0),
-        NSColor(calibratedRed: 0.04, green: 0.05, blue: 0.11, alpha: 1.0)
-    ])!
-    trimGrad.draw(in: lowerTrim, angle: -90)
+    cg.setShadow(offset: CGSize(width: 0, height: -26 * scale), blur: 40 * scale, color: NSColor(calibratedRed: 0.0, green: 0.01, blue: 0.06, alpha: 0.72).cgColor)
+    NSColor.black.setFill()
+    baseSilhouette.fill()
     cg.restoreGState()
 
-    // Reflet de bord de la manette
-    controller.lineWidth = 3.0
-    NSColor.white.withAlphaComponent(0.65).setStroke()
-    controller.stroke()
-
-    // 5. Pavé tactile central sombre + Barre lumineuse DualSense néon
-    let padRect = CGRect(x: 412, y: 498, width: 200, height: 126)
-    let padPath = NSBezierPath(roundedRect: padRect, xRadius: 24, yRadius: 24)
-
-    // Lueur néon cyan/indigo de la barre LED autour du pavé tactile
-    let ledPath = NSBezierPath()
-    ledPath.move(to: NSPoint(x: 402, y: 612))
-    ledPath.line(to: NSPoint(x: 416, y: 506))
-    ledPath.curve(to: NSPoint(x: 434, y: 493), controlPoint1: NSPoint(x: 418, y: 497), controlPoint2: NSPoint(x: 425, y: 493))
-    ledPath.line(to: NSPoint(x: 590, y: 493))
-    ledPath.curve(to: NSPoint(x: 608, y: 506), controlPoint1: NSPoint(x: 599, y: 493), controlPoint2: NSPoint(x: 606, y: 497))
-    ledPath.line(to: NSPoint(x: 622, y: 612))
-
-    cg.saveGState()
-    cg.setShadow(offset: .zero, blur: 20, color: NSColor(calibratedRed: 0.15, green: 0.65, blue: 1.0, alpha: 0.95).cgColor)
-    let ledGrad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.18, green: 0.82, blue: 1.0, alpha: 1.0),
-        NSColor(calibratedRed: 0.30, green: 0.56, blue: 1.0, alpha: 1.0),
-        NSColor(calibratedRed: 0.56, green: 0.38, blue: 1.0, alpha: 1.0)
-    ])!
-    let strokedLed = ledPath.cgPath.copy(strokingWithWidth: 10.0, lineCap: .round, lineJoin: .round, miterLimit: 4)
-    cg.addPath(strokedLed)
-    cg.clip()
-    ledGrad.draw(in: CGRect(x: 385, y: 480, width: 254, height: 160), angle: 0)
-    cg.restoreGState()
-
-    // Corps sombre brillant du pavé tactile
-    let padGrad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.08, green: 0.12, blue: 0.24, alpha: 1.0),
+    let extruded = makeCombinedPortalSilhouette(scale: scale, offsetY: -11.0 * scale)
+    NSGradient(colors: [
+        NSColor(calibratedRed: 0.14, green: 0.22, blue: 0.42, alpha: 0.95),
         NSColor(calibratedRed: 0.04, green: 0.06, blue: 0.14, alpha: 1.0)
+    ])!.draw(in: extruded, angle: -90)
+
+    let gripGrad = NSGradient(colors: [
+        NSColor(calibratedRed: 0.99, green: 0.995, blue: 1.0, alpha: 1.0),
+        NSColor(calibratedRed: 0.88, green: 0.92, blue: 0.99, alpha: 0.99),
+        NSColor(calibratedRed: 0.67, green: 0.76, blue: 0.92, alpha: 0.98)
+    ], atLocations: [0.0, 0.54, 1.0], colorSpace: .deviceRGB)!
+    let collarGrad = NSGradient(colors: [
+        NSColor(calibratedRed: 0.09, green: 0.13, blue: 0.24, alpha: 1.0),
+        NSColor(calibratedRed: 0.03, green: 0.05, blue: 0.10, alpha: 1.0)
     ])!
-    padGrad.draw(in: padPath, angle: -90)
-    padPath.lineWidth = 2.0
-    NSColor(calibratedRed: 0.35, green: 0.72, blue: 1.0, alpha: 0.50).setStroke()
-    padPath.stroke()
 
-    // Triangle Play lumineux au centre du pavé tactile
-    let playPath = NSBezierPath()
-    playPath.move(to: NSPoint(x: 490, y: 530))
-    playPath.line(to: NSPoint(x: 490, y: 602))
-    playPath.line(to: NSPoint(x: 552, y: 566))
-    playPath.close()
+    for mirrored in [false, true] {
+        let wing = makePortalWingPath(mirrored: mirrored, scale: scale)
+        gripGrad.draw(in: wing, angle: -90)
 
+        cg.saveGState()
+        wing.addClip()
+        let specX: CGFloat = mirrored ? 790 : 234
+        NSGradient(colors: [NSColor.white.withAlphaComponent(0.48), NSColor.clear])!
+            .draw(fromCenter: NSPoint(x: sx(specX), y: sy(605)), radius: 0, toCenter: NSPoint(x: sx(specX), y: sy(605)), radius: 135 * scale, options: [])
+
+        let collarX: CGFloat = mirrored ? 660 : 254
+        collarGrad.draw(in: NSBezierPath(roundedRect: srect(collarX, 340, 110, 178), xRadius: 36 * scale, yRadius: 36 * scale), angle: -90)
+
+        let shadowEdgeX: CGFloat = mirrored ? 688 : 310
+        NSGradient(colors: [
+            NSColor.black.withAlphaComponent(mirrored ? 0.38 : 0.0),
+            NSColor.black.withAlphaComponent(mirrored ? 0.0 : 0.38)
+        ])!.draw(in: srect(shadowEdgeX, 415, 26, 228), angle: 0)
+        cg.restoreGState()
+
+        wing.lineWidth = 2.6 * scale
+        NSColor.white.withAlphaComponent(0.85).setStroke()
+        wing.stroke()
+    }
+
+    let ledPrimary = NSColor(calibratedRed: 0.10, green: 0.88, blue: 1.0, alpha: 1.0)
+    let ledSecondary = NSColor(calibratedRed: 0.38, green: 0.44, blue: 1.0, alpha: 1.0)
+    for mirrored in [false, true] {
+        let led = NSBezierPath()
+        let xEdge: CGFloat = mirrored ? (1024 - 320) : 320
+        let xShoulder: CGFloat = mirrored ? (1024 - 280) : 280
+        led.move(to: NSPoint(x: sx(xEdge), y: sy(434)))
+        led.line(to: NSPoint(x: sx(xEdge), y: sy(616)))
+        led.curve(
+            to: NSPoint(x: sx(xShoulder), y: sy(635)),
+            controlPoint1: NSPoint(x: sx(xEdge), y: sy(630)),
+            controlPoint2: NSPoint(x: sx(mirrored ? (1024 - 304) : 304), y: sy(636))
+        )
+        let rawCG = cgStrokePath(from: led)
+        let areaRect = srect(mirrored ? 668 : 268, 418, 92, 234)
+
+        cg.saveGState()
+        cg.setShadow(offset: .zero, blur: 26 * scale, color: ledPrimary.withAlphaComponent(0.75).cgColor)
+        cg.addPath(rawCG.copy(strokingWithWidth: 16.0 * scale, lineCap: .round, lineJoin: .round, miterLimit: 4))
+        cg.clip()
+        NSGradient(colors: [ledSecondary.withAlphaComponent(0.45), ledPrimary.withAlphaComponent(0.55), ledSecondary.withAlphaComponent(0.45)])!
+            .draw(in: areaRect, angle: -90)
+        cg.restoreGState()
+
+        cg.saveGState()
+        cg.addPath(rawCG.copy(strokingWithWidth: 8.5 * scale, lineCap: .round, lineJoin: .round, miterLimit: 4))
+        cg.clip()
+        NSGradient(colors: [ledSecondary, ledPrimary, ledSecondary])!.draw(in: areaRect, angle: -90)
+        cg.restoreGState()
+
+        cg.saveGState()
+        cg.addPath(rawCG.copy(strokingWithWidth: 2.8 * scale, lineCap: .round, lineJoin: .round, miterLimit: 4))
+        cg.clip()
+        NSColor.white.withAlphaComponent(0.92).setFill()
+        NSBezierPath(rect: areaRect).fill()
+        cg.restoreGState()
+    }
+
+    let bezelPath = NSBezierPath(roundedRect: srect(325, 421, 374, 228), xRadius: 22 * scale, yRadius: 22 * scale)
     cg.saveGState()
-    cg.setShadow(offset: .zero, blur: 14, color: NSColor(calibratedRed: 0.30, green: 0.78, blue: 1.0, alpha: 0.85).cgColor)
-    NSColor.white.setFill()
-    playPath.fill()
+    cg.setShadow(offset: CGSize(width: 0, height: -10 * scale), blur: 20 * scale, color: NSColor.black.withAlphaComponent(0.65).cgColor)
+    NSGradient(colors: [
+        NSColor(calibratedRed: 0.14, green: 0.17, blue: 0.25, alpha: 1.0),
+        NSColor(calibratedRed: 0.04, green: 0.05, blue: 0.09, alpha: 1.0)
+    ])!.draw(in: bezelPath, angle: -90)
+    cg.restoreGState()
+    bezelPath.lineWidth = 2.6 * scale
+    NSColor.white.withAlphaComponent(0.42).setStroke()
+    bezelPath.stroke()
+
+    let lcdRect = srect(336, 432, 352, 206)
+    let lcdPath = NSBezierPath(roundedRect: lcdRect, xRadius: 15 * scale, yRadius: 15 * scale)
+    cg.saveGState()
+    lcdPath.addClip()
+    NSGradient(colors: [
+        NSColor(calibratedRed: 0.05, green: 0.44, blue: 0.96, alpha: 1.0),
+        NSColor(calibratedRed: 0.14, green: 0.20, blue: 0.62, alpha: 1.0),
+        NSColor(calibratedRed: 0.04, green: 0.08, blue: 0.26, alpha: 1.0)
+    ], atLocations: [0.0, 0.50, 1.0], colorSpace: .deviceRGB)!.draw(in: lcdRect, angle: -38)
+
+    NSGradient(colors: [ledPrimary.withAlphaComponent(0.55), ledSecondary.withAlphaComponent(0.18), NSColor.clear])!
+        .draw(fromCenter: NSPoint(x: sx(512), y: sy(535)), radius: 0, toCenter: NSPoint(x: sx(512), y: sy(535)), radius: 175 * scale, options: [])
+
+    let glassSheen = NSBezierPath()
+    glassSheen.move(to: NSPoint(x: sx(336), y: sy(638)))
+    glassSheen.line(to: NSPoint(x: sx(576), y: sy(638)))
+    glassSheen.line(to: NSPoint(x: sx(450), y: sy(432)))
+    glassSheen.line(to: NSPoint(x: sx(336), y: sy(432)))
+    glassSheen.close()
+    NSGradient(colors: [NSColor.white.withAlphaComponent(0.20), NSColor.white.withAlphaComponent(0.0)])!.draw(in: glassSheen, angle: -32)
     cg.restoreGState()
 
-    // 6. Croix directionnelle à gauche & 4 boutons PlayStation à droite
-    let dpadColor = NSColor(calibratedRed: 0.16, green: 0.21, blue: 0.34, alpha: 0.92)
-    dpadColor.setFill()
-    NSBezierPath(roundedRect: CGRect(x: 332 - 8.5, y: 554 - 24, width: 17, height: 48), xRadius: 5, yRadius: 5).fill()
-    NSBezierPath(roundedRect: CGRect(x: 332 - 24, y: 554 - 8.5, width: 48, height: 17), xRadius: 5, yRadius: 5).fill()
+    cg.saveGState()
+    cg.setShadow(offset: .zero, blur: 18 * scale, color: ledPrimary.withAlphaComponent(0.95).cgColor)
+    ledPrimary.withAlphaComponent(0.48).setFill()
+    makePrismBladePath(center: NSPoint(x: sx(504), y: sy(535)), radius: 48 * scale).fill()
 
-    // 4 points d'action à droite (vert/cyan, rose, bleu, lavande)
-    let actionDots: [(CGFloat, CGFloat, NSColor)] = [
-        (692, 576, NSColor(calibratedRed: 0.18, green: 0.82, blue: 0.68, alpha: 0.95)), // Triangle
-        (714, 554, NSColor(calibratedRed: 0.95, green: 0.36, blue: 0.56, alpha: 0.95)), // Rond
-        (692, 532, NSColor(calibratedRed: 0.28, green: 0.62, blue: 1.00, alpha: 0.95)), // Croix
-        (670, 554, NSColor(calibratedRed: 0.72, green: 0.52, blue: 1.00, alpha: 0.95))  // Carré
+    let mainPrism = makePrismBladePath(center: NSPoint(x: sx(522), y: sy(535)), radius: 46 * scale)
+    NSGradient(colors: [NSColor.white, NSColor(calibratedRed: 0.85, green: 0.94, blue: 1.0, alpha: 0.96)])!.draw(in: mainPrism, angle: -90)
+    mainPrism.lineWidth = 1.8 * scale
+    NSColor.white.withAlphaComponent(0.85).setStroke()
+    mainPrism.stroke()
+    cg.restoreGState()
+
+    NSColor(calibratedRed: 0.16, green: 0.21, blue: 0.34, alpha: 0.94).setFill()
+    NSBezierPath(roundedRect: srect(246 - 7.5, 566 - 21, 15, 42), xRadius: 4.5 * scale, yRadius: 4.5 * scale).fill()
+    NSBezierPath(roundedRect: srect(246 - 21, 566 - 7.5, 42, 15), xRadius: 4.5 * scale, yRadius: 4.5 * scale).fill()
+
+    let dots: [(CGFloat, CGFloat, NSColor)] = [
+        (778, 586, NSColor(calibratedRed: 0.18, green: 0.88, blue: 0.72, alpha: 1.0)),
+        (798, 566, NSColor(calibratedRed: 0.98, green: 0.36, blue: 0.60, alpha: 1.0)),
+        (778, 546, NSColor(calibratedRed: 0.26, green: 0.66, blue: 1.00, alpha: 1.0)),
+        (758, 566, NSColor(calibratedRed: 0.74, green: 0.52, blue: 1.00, alpha: 1.0))
     ]
-    for (dx, dy, col) in actionDots {
-        let dot = NSBezierPath(ovalIn: CGRect(x: dx - 8.5, y: dy - 8.5, width: 17, height: 17))
+    for (dx, dy, col) in dots {
+        let cap = NSBezierPath(ovalIn: srect(dx - 8.2, dy - 8.2, 16.4, 16.4))
+        NSColor(calibratedRed: 0.10, green: 0.14, blue: 0.24, alpha: 0.92).setFill()
+        cap.fill()
+        cap.lineWidth = 1.2 * scale
+        NSColor.white.withAlphaComponent(0.32).setStroke()
+        cap.stroke()
+
         col.setFill()
-        dot.fill()
+        NSBezierPath(ovalIn: srect(dx - 4.6, dy - 4.6, 9.2, 9.2)).fill()
     }
 
-    // 7. Deux joysticks symétriques
-    for stickX in [CGFloat(422), CGFloat(602)] {
-        let outer = NSBezierPath(ovalIn: CGRect(x: stickX - 34, y: 446 - 34, width: 68, height: 68))
-        NSColor(calibratedRed: 0.12, green: 0.16, blue: 0.28, alpha: 1.0).setFill()
-        outer.fill()
-        outer.lineWidth = 2.5
-        NSColor.white.withAlphaComponent(0.18).setStroke()
-        outer.stroke()
+    for stickX in [CGFloat(278), CGFloat(746)] {
+        let well = NSBezierPath(ovalIn: srect(stickX - 28, 466 - 28, 56, 56))
+        NSColor(calibratedRed: 0.06, green: 0.08, blue: 0.15, alpha: 1.0).setFill()
+        well.fill()
+        well.lineWidth = 2.0 * scale
+        NSColor.white.withAlphaComponent(0.28).setStroke()
+        well.stroke()
 
-        let cap = NSBezierPath(ovalIn: CGRect(x: stickX - 22, y: 446 - 22, width: 44, height: 44))
-        let capGrad = NSGradient(colors: [
-            NSColor(calibratedRed: 0.22, green: 0.27, blue: 0.42, alpha: 1.0),
-            NSColor(calibratedRed: 0.10, green: 0.13, blue: 0.22, alpha: 1.0)
-        ])!
-        capGrad.draw(in: cap, angle: -90)
+        let dome = NSBezierPath(ovalIn: srect(stickX - 18.5, 466 - 18.5, 37, 37))
+        NSGradient(colors: [
+            NSColor(calibratedRed: 0.28, green: 0.34, blue: 0.48, alpha: 1.0),
+            NSColor(calibratedRed: 0.08, green: 0.10, blue: 0.17, alpha: 1.0)
+        ])!.draw(in: dome, angle: -90)
+        dome.lineWidth = 1.4 * scale
+        NSColor.white.withAlphaComponent(0.24).setStroke()
+        dome.stroke()
     }
 
-    // 8. Reflet de verre supérieur & bordure du squircle
-    let sheenRect = CGRect(x: 100, y: 690, width: 824, height: 240)
-    let sheenGrad = NSGradient(colors: [
-        NSColor.white.withAlphaComponent(0.16),
-        NSColor.white.withAlphaComponent(0.0)
-    ])!
-    sheenGrad.draw(in: sheenRect, angle: -90)
+    NSGradient(colors: [NSColor.white.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0.0)])!
+        .draw(in: CGRect(x: 100, y: 690, width: 824, height: 240), angle: -90)
 
     cg.restoreGState()
     cg.saveGState()
     squircle.lineWidth = 3.5
-    NSColor.white.withAlphaComponent(0.24).setStroke()
+    NSColor.white.withAlphaComponent(0.28).setStroke()
     squircle.stroke()
     cg.restoreGState()
 
@@ -291,16 +397,8 @@ let outIcnsPath = args.count > 1 ? args[1] : "App/Resources/AppIcon.icns"
 let previewPngPath = args.count > 2 ? args[2] : "/tmp/dualstream_transparent_icon.png"
 
 let specs: [(fourCC: String, size: CGFloat)] = [
-    ("icp4", 16),
-    ("ic11", 32),
-    ("icp5", 32),
-    ("ic12", 64),
-    ("ic07", 128),
-    ("ic13", 256),
-    ("ic08", 256),
-    ("ic14", 512),
-    ("ic09", 512),
-    ("ic10", 1024)
+    ("icp4", 16), ("ic11", 32), ("icp5", 32), ("ic12", 64), ("ic07", 128),
+    ("ic13", 256), ("ic08", 256), ("ic14", 512), ("ic09", 512), ("ic10", 1024)
 ]
 
 var blocks: [(String, Data)] = []
@@ -327,4 +425,4 @@ if let masterPng = cache[1024] {
     try masterPng.write(to: URL(fileURLWithPath: previewPngPath))
 }
 
-print("Icône moderne DualStream générée : \(outIcnsPath) (aperçu: \(previewPngPath))")
+print("Icône 3D PS Portal générée : \(outIcnsPath) (aperçu: \(previewPngPath))")

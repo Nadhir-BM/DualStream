@@ -78,7 +78,7 @@ internal final class DSPathMTUProber: @unchecked Sendable {
         let transport = DSTakionTransport(
             protocolVersion: 7,
             hostAddress: hostAddress,
-            port: probePort,
+            port: DSRemotePortMap.port(probePort, host: hostAddress),
             expectCrypto: false,
             dontFragment: true,
             logger: logger
@@ -355,7 +355,7 @@ internal final class DSControlChannel: @unchecked Sendable {
         hints.ai_socktype = SOCK_STREAM
         hints.ai_protocol = IPPROTO_TCP
         var resPtr: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(hostAddress, String(Self.port), &hints, &resPtr) == 0,
+        guard getaddrinfo(hostAddress, String(DSRemotePortMap.port(Self.port, host: hostAddress)), &hints, &resPtr) == 0,
               let info = resPtr else {
             stop()
             throw DualStreamError.networkFailure("Hôte de contrôle introuvable : \(hostAddress)")
@@ -1490,7 +1490,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             do {
                 respData = try DSConsolePairingClient.sendTCPRequestAndReadAll(
                     hostAddress: configuration.hostAddress,
-                    port: 9295,
+                    port: DSRemotePortMap.port(9295, host: configuration.hostAddress),
                     request: Data(reqText.utf8),
                     timeoutMs: 5000
                 )
@@ -1675,7 +1675,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let transport = DSTakionTransport(
             protocolVersion: protoVersion,
             hostAddress: internetConnection?.consoleAddress ?? configuration.hostAddress,
-            port: 9296,
+            port: internetConnection == nil ? DSRemotePortMap.port(9296, host: configuration.hostAddress) : 9296,
             expectCrypto: true,
             dontFragment: dontFragment,
             logger: logger,

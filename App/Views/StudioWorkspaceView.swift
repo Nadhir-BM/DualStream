@@ -8,6 +8,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     case audioInput = "Audio & Manette"
     case controls = "Touches"
     case psnAccount = "Compte PSN"
+    case appearance = "Icône & Style"
     case updates = "Mises à jour"
     case diagnostics = "Diagnostic"
 
@@ -20,6 +21,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
         case .audioInput: return "waveform.and.mic"
         case .controls: return "keyboard"
         case .psnAccount: return "person.crop.circle.badge.checkmark"
+        case .appearance: return "app.badge.fill"
         case .updates: return "arrow.down.circle.fill"
         case .diagnostics: return "waveform.path.ecg.rectangle"
         }
@@ -128,6 +130,8 @@ public struct StudioWorkspaceView: View {
             ControlsMappingView()
         case .psnAccount:
             psnAccountView
+        case .appearance:
+            appearanceSettingsView
         case .updates:
             updatesView
         case .diagnostics:
@@ -252,6 +256,8 @@ public struct StudioWorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                 }
+
+                remoteAccessBanner
 
                 if appState.consoleCards.isEmpty {
                     emptyConsolesPlaceholder
@@ -450,6 +456,11 @@ public struct StudioWorkspaceView: View {
                     showManualSheet = true
                 }
             }
+            if !card.isPS5 && card.isPaired && card.isAvailableOnLAN {
+                Button("Ouvrir l'accès à distance (box)…") {
+                    appState.setUpPS4RemoteAccess(card)
+                }
+            }
             if let mac = card.pairedConsole?.serverMAC {
                 Divider()
                 Button("Oublier cette console", role: .destructive) {
@@ -461,6 +472,51 @@ public struct StudioWorkspaceView: View {
                     appState.removeManualEndpoint(id: manualID)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var remoteAccessBanner: some View {
+        if let message = appState.remoteSetupMessage {
+            HStack(spacing: 10) {
+                if appState.isSettingUpRemoteAccess {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "globe").foregroundStyle(.blue)
+                }
+                Text(message)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                Spacer()
+                if !appState.isSettingUpRemoteAccess {
+                    if let card = appState.ps4NeedingRemoteSetup {
+                        Button("Réessayer") { appState.setUpPS4RemoteAccess(card) }
+                            .controlSize(.small)
+                    }
+                    Button {
+                        appState.remoteSetupMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        } else if let card = appState.ps4NeedingRemoteSetup {
+            HStack(spacing: 10) {
+                Image(systemName: "globe").foregroundStyle(.blue)
+                Text("Pour jouer à \(card.name) hors de chez vous, la box doit ouvrir l'accès à la PS4. Cliquez sur « Ouvrir l'accès » (sur Freebox, il faudra valider une fois sur l'écran de la Freebox Server).")
+                    .font(.callout)
+                Spacer()
+                Button("Ouvrir l'accès") { appState.setUpPS4RemoteAccess(card) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -1001,6 +1057,94 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Mises à jour")
+    }
+
+    // MARK: - 5b. App Icon & Appearance
+
+    private var appearanceSettingsView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Icône de l'application")
+                        .font(.title2.weight(.bold))
+                    Text("Choisissez l'édition PlayStation Portal 3D affichée dans le Dock macOS et le sélecteur d'applications.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 260), spacing: 16)], spacing: 16) {
+                    ForEach(AppIconStyle.allCases) { style in
+                        let isSelected = appState.settings.preferences.selectedAppIcon == style.rawValue
+                        Button {
+                            appState.settings.preferences.selectedAppIcon = style.rawValue
+                            appState.applySelectedAppIcon(style.rawValue)
+                        } label: {
+                            VStack(spacing: 12) {
+                                ZStack(alignment: .topTrailing) {
+                                    if let url = Bundle.main.url(forResource: style.resourceName, withExtension: "png"),
+                                       let nsImg = NSImage(contentsOf: url) {
+                                        Image(nsImage: nsImg)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .aspectRatio(contentMode: .fit)
+                                            .frame(width: 112, height: 112)
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 24)
+                                            .fill(Color.accentColor.opacity(0.18))
+                                            .frame(width: 112, height: 112)
+                                            .overlay {
+                                                Image(systemName: "gamecontroller.fill")
+                                                    .font(.largeTitle)
+                                            }
+                                    }
+
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.title3)
+                                            .foregroundStyle(.white, Color.accentColor)
+                                            .offset(x: 6, y: -4)
+                                    }
+                                }
+
+                                VStack(spacing: 3) {
+                                    Text(style.title)
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                        .multilineTextAlignment(.center)
+                                    Text(style.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.center)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(16)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16)
+                                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16)
+                                    .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button("Réinitialiser (#1 Cyber Cobalt)") {
+                        appState.settings.preferences.selectedAppIcon = AppIconStyle.cyberCobalt.rawValue
+                        appState.applySelectedAppIcon(AppIconStyle.cyberCobalt.rawValue)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(appState.settings.preferences.selectedAppIcon == AppIconStyle.cyberCobalt.rawValue)
+                }
+            }
+            .padding(24)
+        }
+        .navigationTitle("Icône & Style")
     }
 
     // MARK: - 6. Telemetry & Diagnostics

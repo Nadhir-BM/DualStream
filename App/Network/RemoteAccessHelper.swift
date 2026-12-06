@@ -13,6 +13,8 @@ enum RemoteAccessHelper {
         var forwardedPorts: [String] = []
         var routerName: String?
         var failure: String?
+        /// Ports published as 49295/49296/49297/49987 (box limited to high external ports).
+        var portsShifted = false
     }
 
     /// Ports PS4 Remote Play needs: control (TCP 9295), stream (UDP 9296/9297, 9295) and wake (UDP 987).

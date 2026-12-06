@@ -2,6 +2,43 @@ import Foundation
 import SwiftUI
 import DualStreamKit
 
+public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
+    case cyberCobalt = 1
+    case stealthObsidian = 2
+    case visionGlass = 3
+    case titaniumPro = 4
+    case hyperWave = 5
+    case studioCeramic = 6
+
+    public var id: Int { rawValue }
+
+    public var title: String {
+        switch self {
+        case .cyberCobalt: return "PS Portal Cyber Cobalt"
+        case .stealthObsidian: return "PS Portal Stealth Obsidian"
+        case .visionGlass: return "PS Portal Vision Glass"
+        case .titaniumPro: return "PS Portal Titanium Pro"
+        case .hyperWave: return "PS Portal HyperWave 120Hz"
+        case .studioCeramic: return "PS Portal Studio Ceramic"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .cyberCobalt: return "Néo-Verre 3D, anneau orbital & OLED"
+        case .stealthObsidian: return "Titane carbone 3D & néon saphir"
+        case .visionGlass: return "Coques givrées & aurora Sequoia"
+        case .titaniumPro: return "Titane brossé & touches rétro"
+        case .hyperWave: return "Ondes laser & double prisme 120 Hz"
+        case .studioCeramic: return "Céramique argent & orbe saphir"
+        }
+    }
+
+    public var resourceName: String {
+        "AppIcon-\(rawValue)"
+    }
+}
+
 public enum VideoDisplayMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case fit = "fit"
     case fill = "fill"
@@ -131,8 +168,12 @@ public final class SettingsStore: ObservableObject {
         /// Cut AirDrop / AWDL automatically when a stream starts on Wi-Fi (its ~100 ms radio
         /// pauses twice a second are the main cause of stutter).
         public var autoSuppressAWDL: Bool = true
+        /// Freebox OS app token (granted once on the Freebox screen) used to open the PS4 ports.
+        public var freeboxAppToken: String? = nil
         /// Light bar colour forced on the controller (nil = the colour the game asks for).
         public var customLightBarColor: LightBarColor? = nil
+        /// Selected PlayStation Portal 3D app icon (1...6).
+        public var selectedAppIcon: Int = 1
 
         public var frameEnhancement: FrameEnhancementSettings {
             var settings = FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness, strongPacing: strongFramePacing)
@@ -193,7 +234,9 @@ public final class SettingsStore: ObservableObject {
             self.controllerMap = (try? c.decodeIfPresent([String: String].self, forKey: .controllerMap)) ?? [:]
             self.lowLatencyMode = (try? c.decodeIfPresent(Bool.self, forKey: .lowLatencyMode)) ?? true
             self.autoSuppressAWDL = (try? c.decodeIfPresent(Bool.self, forKey: .autoSuppressAWDL)) ?? true
+            self.freeboxAppToken = try? c.decodeIfPresent(String.self, forKey: .freeboxAppToken)
             self.customLightBarColor = try? c.decodeIfPresent(LightBarColor.self, forKey: .customLightBarColor)
+            self.selectedAppIcon = (try? c.decodeIfPresent(Int.self, forKey: .selectedAppIcon)) ?? 1
         }
     }
 

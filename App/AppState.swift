@@ -126,6 +126,7 @@ public final class AppState: ObservableObject {
         // the keyboard joins it from the main thread.
         controllerManager.router.setControllerMap(settings.preferences.controllerMap)
         controllerManager.lightBarOverride = settings.preferences.customLightBarColor
+        DSRemotePortMap.setShiftedHosts(Set(settings.preferences.manualEntries.filter { $0.portsShifted == true }.map(\.hostAddress)))
         keyboardMapper.onStateChanged = { [weak self] in
             Self.runOnMainNow { self?.pushCombinedGamepadState() }
         }
@@ -153,7 +154,9 @@ public final class AppState: ObservableObject {
                 self.keyboardMapper.keyMap = prefs.keyMap
                 self.controllerManager.router.setControllerMap(prefs.controllerMap)
                 self.controllerManager.lightBarOverride = prefs.customLightBarColor
+                DSRemotePortMap.setShiftedHosts(Set(prefs.manualEntries.filter { $0.portsShifted == true }.map(\.hostAddress)))
                 self.beaconScanner?.setManualEndpoints(prefs.manualEntries.map(\.hostAddress))
+                self.applySelectedAppIcon(prefs.selectedAppIcon)
                 self.rebuildConsoleCards()
             }
             .store(in: &cancellables)
@@ -178,10 +181,22 @@ public final class AppState: ObservableObject {
         }
         pathMonitor.start(queue: DispatchQueue(label: "com.nadhir.dualstream.netpath", qos: .utility))
 
+        applySelectedAppIcon(settings.preferences.selectedAppIcon)
         rebuildConsoleCards()
         startDiscovery()
         if settings.preferences.psnCredentials != nil {
             refreshPSNCloudConsoles()
+        }
+    }
+
+    public func applySelectedAppIcon(_ iconID: Int) {
+        let clamped = (1...6).contains(iconID) ? iconID : 1
+        guard let url = Bundle.main.url(forResource: "AppIcon-\(clamped)", withExtension: "png"),
+              let img = NSImage(contentsOf: url) else {
+            return
+        }
+        if NSApplication.shared.applicationIconImage != img {
+            NSApplication.shared.applicationIconImage = img
         }
     }
 
@@ -214,6 +229,11 @@ public final class AppState: ObservableObject {
     private var cloudSyncRetries = 0
     /// PS4s whose remote access (UPnP + public address) was set up during this launch.
     private var remoteAccessPrepared = Set<Data>()
+    /// A PS4 on this network whose ports the box would not open automatically.
+    @Published public var ps4NeedingRemoteSetup: ConsoleCardModel?
+    /// Progress / result of the "open remote access" flow (shown in a banner).
+    @Published public var remoteSetupMessage: String?
+    @Published public var isSettingUpRemoteAccess = false
 
     /// PSN sometimes answers empty or fails right after launch / a network change: retry a few times.
     private func scheduleCloudSyncRetry() {
@@ -471,10 +491,107 @@ public final class AppState: ObservableObject {
             guard let paired = card.pairedConsole, !remoteAccessPrepared.contains(paired.serverMAC),
                   Self.isPrivateIPv4(card.hostAddress) else { continue }
             remoteAccessPrepared.insert(paired.serverMAC)
+            // Box already approved (Freebox): refresh the forwarding silently, no click needed.
+            if freeboxToken != nil {
+                setUpPS4RemoteAccess(card, quiet: true)
+                continue
+            }
             let host = card.hostAddress, name = paired.serverNickname, mac = paired.serverMAC
             Task.detached(priority: .utility) { [weak self] in
                 let result = await RemoteAccessHelper.setUp(consoleAddress: host, label: name)
-                await MainActor.run { self?.applyRemoteAccessResult(result, name: name, mac: mac) }
+                let reachable = await Self.probeRemote(result.publicAddress)
+                await MainActor.run {
+                    self?.applyRemoteAccessResult(result, name: name, mac: mac)
+                    if !reachable, result.forwardedPorts.isEmpty { self?.ps4NeedingRemoteSetup = card }
+                }
+            }
+        }
+    }
+
+    /// True when the PS4 control port answers at the box's public address (works from inside
+    /// the network on boxes that loop back, like the Freebox).
+    nonisolated static func probeRemote(_ publicAddress: String?, shifted: Bool = false) async -> Bool {
+        guard let ip = publicAddress, !RemoteAccessHelper.isPrivateOrCGNAT(ip) else { return false }
+        return await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .utility).async {
+                let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+                guard fd >= 0 else { cont.resume(returning: false); return }
+                defer { close(fd) }
+                var addr = sockaddr_in()
+                addr.sin_family = sa_family_t(AF_INET)
+                addr.sin_port = in_port_t(shifted ? DSRemotePortMap.shifted(9295) : 9295).bigEndian
+                inet_pton(AF_INET, ip, &addr.sin_addr)
+                _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+                _ = withUnsafePointer(to: &addr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+                }
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                guard poll(&pfd, 1, 3000) > 0 else { cont.resume(returning: false); return }
+                var err: Int32 = 0
+                var len = socklen_t(MemoryLayout<Int32>.size)
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
+                cont.resume(returning: err == 0)
+            }
+        }
+    }
+
+    /// Freebox app token: in the preferences, or in a side file (kept across app versions).
+    private var freeboxToken: String? {
+        if let token = settings.preferences.freeboxAppToken, !token.isEmpty { return token }
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("DualStream/freebox.token")
+        return (try? String(contentsOf: url, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// "Ouvrir l'accès à distance": UPnP first, then the Freebox OS API (approval on the box screen).
+    public func setUpPS4RemoteAccess(_ card: ConsoleCardModel, quiet: Bool = false) {
+        guard let paired = card.pairedConsole, card.isAvailableOnLAN, !isSettingUpRemoteAccess else { return }
+        isSettingUpRemoteAccess = true
+        if !quiet { remoteSetupMessage = "Ouverture de l'accès à distance pour \(paired.serverNickname)…" }
+        let host = card.hostAddress, name = paired.serverNickname, mac = paired.serverMAC
+        let storedToken = freeboxToken
+        Task { [weak self] in
+            var result = await RemoteAccessHelper.setUp(consoleAddress: host, label: name)
+            var failure: String?
+            if result.forwardedPorts.isEmpty, await FreeboxClient.apiBase() != nil {
+                do {
+                    let session = try await FreeboxClient.openSession(
+                        appToken: storedToken,
+                        onProgress: { message in Task { @MainActor in self?.remoteSetupMessage = message } },
+                        onNewToken: { token in Task { @MainActor in self?.settings.preferences.freeboxAppToken = token } })
+                    let forwarded = try await FreeboxClient.forwardPS4Ports(lanIP: host, mac: mac, label: name, session: session)
+                    result.forwardedPorts = forwarded.ports
+                    result.portsShifted = forwarded.shifted
+                    result.routerName = "la Freebox"
+                } catch {
+                    failure = error.localizedDescription
+                }
+            } else if result.forwardedPorts.isEmpty {
+                failure = "La box n'accepte pas l'ouverture automatique des ports (\(result.failure ?? "UPnP refusé")). Dans l'interface de la box, redirigez TCP 9295 et UDP 9295, 9296, 9297 et 987 vers \(host)."
+            }
+            let reachable = await Self.probeRemote(result.publicAddress, shifted: result.portsShifted)
+            guard let self else { return }
+            self.applyRemoteAccessResult(result, name: name, mac: mac)
+            self.isSettingUpRemoteAccess = false
+            if quiet {
+                if let failure {
+                    self.ps4NeedingRemoteSetup = card
+                    self.telemetryLogger.info("Accès à distance \(name) : \(failure)", subsystem: "Réseau")
+                } else {
+                    self.ps4NeedingRemoteSetup = nil
+                }
+                return
+            }
+            if let failure {
+                self.remoteSetupMessage = failure
+            } else if reachable {
+                self.ps4NeedingRemoteSetup = nil
+                self.remoteSetupMessage = "\(name) est accessible à distance : depuis un autre réseau, cliquez simplement sur Jouer."
+            } else if !result.forwardedPorts.isEmpty {
+                self.ps4NeedingRemoteSetup = nil
+                self.remoteSetupMessage = "Accès à distance prêt pour \(name) (ports ouverts sur \(result.routerName ?? "la box")). Hors de chez vous, cliquez sur Jouer. Gardez la PS4 en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau »."
+            } else {
+                self.remoteSetupMessage = "Impossible de vérifier l'accès à distance."
             }
         }
     }
@@ -494,6 +611,11 @@ public final class AppState: ObservableObject {
         entries.removeAll { $0.registeredMAC == mac && $0.hostAddress != ip && !Self.isPrivateIPv4($0.hostAddress) }
         if entries != settings.preferences.manualEntries { settings.preferences.manualEntries = entries }
         settings.addManualEndpoint(address: ip, name: name, mac: mac)
+        if result.portsShifted,
+           let idx = settings.preferences.manualEntries.firstIndex(where: { $0.hostAddress == ip }),
+           settings.preferences.manualEntries[idx].portsShifted != true {
+            settings.preferences.manualEntries[idx].portsShifted = true
+        }
         telemetryLogger.info("Accès à distance \(name) : adresse publique enregistrée pour jouer hors de chez vous.", subsystem: "Réseau")
     }
 
@@ -652,7 +774,7 @@ public final class AppState: ObservableObject {
         }
         guard card.hasReachableHost else {
             if !card.isPS5 {
-                lastError = "Sony ne permet plus de joindre une PS4 via le PSN. Connectez une fois ce Mac au réseau de la PS4 : DualStream ouvrira l'accès à distance sur la box (UPnP) et retiendra son adresse. Sinon, ajoutez l'IP publique de la box (clic droit → « Ajouter une IP distante… ») avec TCP 9295 et UDP 9295-9297 + 987 redirigés vers la PS4."
+                lastError = "Sony ne permet plus de joindre une PS4 via le PSN. Depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » (bandeau bleu ou clic droit sur la PS4) : DualStream ouvre les ports sur la box et retient son adresse."
                 return
             }
             lastError = "Adresse IP non détectée pour \(card.name) (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle."

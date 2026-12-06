@@ -192,7 +192,7 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         }
 
         let protoVer = isPS5 ? ps5DiscoveryVersion : ps4DiscoveryVersion
-        let targetPort = isPS5 ? ps5Port : ps4Port
+        let targetPort = DSRemotePortMap.port(isPS5 ? ps5Port : ps4Port, host: hostAddress)
         let message = "WAKEUP * HTTP/1.1\n"
             + "client-type:vr\n"
             + "auth-type:R\n"
@@ -298,7 +298,7 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
 
         for host in targets {
             sendUDP(fd: fd, host: host, port: Self.ps5Port, bytes: ps5Probe)
-            sendUDP(fd: fd, host: host, port: Self.ps4Port, bytes: ps4Probe)
+            sendUDP(fd: fd, host: host, port: DSRemotePortMap.port(Self.ps4Port, host: host), bytes: ps4Probe)
         }
     }
 

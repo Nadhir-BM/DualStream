@@ -6,6 +6,8 @@ public struct ManualConsoleEntry: Identifiable, Codable, Hashable, Sendable {
     public var hostAddress: String
     public var registeredMAC: Data?
     public var displayName: String?
+    /// Remote Play ports published shifted (49295…) because the box cannot forward 9295 & co.
+    public var portsShifted: Bool?
 
     public init(
         id: UUID = UUID(),

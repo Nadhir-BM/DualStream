@@ -9,21 +9,22 @@
 		C4EB253452925BF4302871F3 /* AppState.swift in DualStream */ = {isa = PBXBuildFile; fileRef = CA6D67E9A2F09AFBF1DADBE7 /* AppState.swift */; };
 		EC669367231B1475A7F1F871 /* DualStreamApp.swift in DualStream */ = {isa = PBXBuildFile; fileRef = FD87B4F35BF568878A2AF74E /* DualStreamApp.swift */; };
 		9DF03610737C84624338F26A /* GameControllerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */; };
-		093B4D9E52BB1F383FECD74C /* InputMapping.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 114E5CB65E4A9ADCA451816D /* InputMapping.swift */; };
+		0C54F9A8DC2185116208CA63 /* InputMapping.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 09AC26070AB1F7DFDFB811CF /* InputMapping.swift */; };
 		1F8495F1EF76AB6A7ECA0BC3 /* KeyboardMouseMapper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */; };
 		C90757560B97AFB474750C3D /* AudioOutputEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */; };
-		B93B835C531A371FAB4F9397 /* RemoteAccessHelper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 96ADD3679C9644968DFEC792 /* RemoteAccessHelper.swift */; };
-		A1D5E0000000000000000B01 /* AWDLSuppressor.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A1D5E0000000000000000F01 /* AWDLSuppressor.swift */; };
+		CAF0D93A2E9F24E7A39A5379 /* FrameEnhancer.swift in DualStream */ = {isa = PBXBuildFile; fileRef = E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */; };
 		B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */; };
 		211A0B7E849171A7C63BC654 /* VideoRendererView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */; };
-		A41F258218D2846F9265DB3B /* FrameEnhancer.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */; };
 		BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */; };
 		44CC335B5D278014BA8AA30A /* ConsoleHost.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */; };
+		726B022A62C87BCD7C00F272 /* AWDLSuppressor.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 379AA4684ACC1CA7621B62C9 /* AWDLSuppressor.swift */; };
+		7A509A5DC3A3EC28E1469E0D /* FreeboxClient.swift in DualStream */ = {isa = PBXBuildFile; fileRef = BCC49380DD2DD10C4608619D /* FreeboxClient.swift */; };
+		96DA62EB271B0E4341BBCAD6 /* RemoteAccessHelper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */; };
 		4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 7B79D5AC399575770C8B81A9 /* SettingsStore.swift */; };
 		82704B33CE3016061EC8C880 /* MacPowerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */; };
 		71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */; };
 		91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */; };
-		3A96EE400C8B455ABCE74051 /* ControlsMappingView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 378773B37D9C0E941311DA8C /* ControlsMappingView.swift */; };
+		5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */; };
 		1B259889230C60301C3AECBA /* ManualEndpointModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */; };
 		DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */; };
 		1B65767E1D620EDCE2E928DA /* StreamStageView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */; };
@@ -33,17 +34,24 @@
 		4A9F666C293D437D461BC568 /* DualStreamTypes.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7290161F6657D08017A99056 /* DualStreamTypes.swift */; };
 		4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */; };
 		364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */; };
-		C4FF354DA38721C14F5830C3 /* PSNRemoteConnection.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 652C48258607A85EB75C7010 /* PSNRemoteConnection.swift */; };
-		2180F9844CA9F24EADA63361 /* RUDPChannel.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 9C2A575742FFE170757AE9B2 /* RUDPChannel.swift */; };
-		B49759CE9380EFE669D4668A /* PSNHolepunch.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 48C13F8E6BC851377168DF6B /* PSNHolepunch.swift */; };
+		F60C08ADA448633D24C1B2A8 /* PSNHolepunch.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = CE11BEFB08060753690A1486 /* PSNHolepunch.swift */; };
+		6EBF8247FFE80A6443290B15 /* PSNRemoteConnection.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 53DD11253BA721237B4A0DC5 /* PSNRemoteConnection.swift */; };
+		27117DD1AF713B98F1E61EC4 /* RUDPChannel.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 92FE1E9F5AA55AD106D078B1 /* RUDPChannel.swift */; };
 		CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */; };
+		9996FBEFDFD6D361DF7384B2 /* RemotePortMap.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 2A66AEF12E8284D596F1E573 /* RemotePortMap.swift */; };
 		04EE50968B19CA411F695BA0 /* SessionCipher.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 16E62C9804285F5777DE776F /* SessionCipher.swift */; };
 		F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */; };
 		9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7195FE8462C9AF755678C4A3 /* TakionTransport.swift */; };
 		D61572E6356F7475163F741A /* TelemetryLogger.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 98B018191D1FF681CBFA838F /* TelemetryLogger.swift */; };
-		B297294C54EDD1BD7AC30A90 /* UnfairLock.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = D0B0335314852DECC3F8DEFC /* UnfairLock.swift */; };
+		1A8024EC6A1611D27C93864B /* UnfairLock.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */; };
 		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
 		693BE50207B941477AD45573 /* DualStreamKitTests.swift in DualStreamKitTests */ = {isa = PBXBuildFile; fileRef = 63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */; };
+		7DC872504CB6A8BBB2659CCC /* AppIcon-1.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 18C3233B52FAE149CA1B7828 /* AppIcon-1.png */; };
+		0EB251CC05602B190B793532 /* AppIcon-2.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 65435E9E5D87C51C35359EFC /* AppIcon-2.png */; };
+		7B966A27E092E2AB5C554D9E /* AppIcon-3.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */; };
+		89B517763362600CAE685B44 /* AppIcon-4.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */; };
+		F3B6E14F88C0846966FE9391 /* AppIcon-5.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 1BD5D373A1B17F8A5005A264 /* AppIcon-5.png */; };
+		1BF3854549CF363BFBEAAABF /* AppIcon-6.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 55C5CF812E26CDDE4B4CD49A /* AppIcon-6.png */; };
 		84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in DualStream_res */ = {isa = PBXBuildFile; fileRef = AF7463A94F0C1411B2A00070 /* AppIcon.icns */; };
 		3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
 		F4DB4E41F231241090C4BD60 /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
@@ -72,23 +80,30 @@
 		FD87B4F35BF568878A2AF74E /* DualStreamApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamApp.swift"; path = "App/DualStreamApp.swift"; sourceTree = "<group>"; };
 		36291340F8E26B93BEB58318 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "App/Info.plist"; sourceTree = "<group>"; };
 		B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameControllerManager.swift"; path = "App/Input/GameControllerManager.swift"; sourceTree = "<group>"; };
+		09AC26070AB1F7DFDFB811CF /* InputMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InputMapping.swift"; path = "App/Input/InputMapping.swift"; sourceTree = "<group>"; };
 		53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeyboardMouseMapper.swift"; path = "App/Input/KeyboardMouseMapper.swift"; sourceTree = "<group>"; };
-		114E5CB65E4A9ADCA451816D /* InputMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InputMapping.swift"; path = "App/Input/InputMapping.swift"; sourceTree = "<group>"; };
 		D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AudioOutputEngine.swift"; path = "App/Media/AudioOutputEngine.swift"; sourceTree = "<group>"; };
-		A1D5E0000000000000000F01 /* AWDLSuppressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AWDLSuppressor.swift"; path = "App/Network/AWDLSuppressor.swift"; sourceTree = "<group>"; };
-		96ADD3679C9644968DFEC792 /* RemoteAccessHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemoteAccessHelper.swift"; path = "App/Network/RemoteAccessHelper.swift"; sourceTree = "<group>"; };
+		E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FrameEnhancer.swift"; path = "App/Media/FrameEnhancer.swift"; sourceTree = "<group>"; };
 		06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MicrophoneCaptureEngine.swift"; path = "App/Media/MicrophoneCaptureEngine.swift"; sourceTree = "<group>"; };
 		22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoRendererView.swift"; path = "App/Media/VideoRendererView.swift"; sourceTree = "<group>"; };
-		2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FrameEnhancer.swift"; path = "App/Media/FrameEnhancer.swift"; sourceTree = "<group>"; };
 		0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoToolboxDecoder.swift"; path = "App/Media/VideoToolboxDecoder.swift"; sourceTree = "<group>"; };
 		2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsoleHost.swift"; path = "App/Models/ConsoleHost.swift"; sourceTree = "<group>"; };
+		379AA4684ACC1CA7621B62C9 /* AWDLSuppressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AWDLSuppressor.swift"; path = "App/Network/AWDLSuppressor.swift"; sourceTree = "<group>"; };
+		BCC49380DD2DD10C4608619D /* FreeboxClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FreeboxClient.swift"; path = "App/Network/FreeboxClient.swift"; sourceTree = "<group>"; };
+		43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemoteAccessHelper.swift"; path = "App/Network/RemoteAccessHelper.swift"; sourceTree = "<group>"; };
+		18C3233B52FAE149CA1B7828 /* AppIcon-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-1.png"; path = "App/Resources/AppIcon-1.png"; sourceTree = "<group>"; };
+		65435E9E5D87C51C35359EFC /* AppIcon-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-2.png"; path = "App/Resources/AppIcon-2.png"; sourceTree = "<group>"; };
+		DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-3.png"; path = "App/Resources/AppIcon-3.png"; sourceTree = "<group>"; };
+		FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-4.png"; path = "App/Resources/AppIcon-4.png"; sourceTree = "<group>"; };
+		1BD5D373A1B17F8A5005A264 /* AppIcon-5.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-5.png"; path = "App/Resources/AppIcon-5.png"; sourceTree = "<group>"; };
+		55C5CF812E26CDDE4B4CD49A /* AppIcon-6.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-6.png"; path = "App/Resources/AppIcon-6.png"; sourceTree = "<group>"; };
 		AF7463A94F0C1411B2A00070 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "AppIcon.icns"; path = "App/Resources/AppIcon.icns"; sourceTree = "<group>"; };
 		7B79D5AC399575770C8B81A9 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsStore.swift"; path = "App/SettingsStore.swift"; sourceTree = "<group>"; };
 		6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MacPowerManager.swift"; path = "App/System/MacPowerManager.swift"; sourceTree = "<group>"; };
 		8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateManager.swift"; path = "App/System/UpdateManager.swift"; sourceTree = "<group>"; };
 		5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsolePairingModal.swift"; path = "App/Views/ConsolePairingModal.swift"; sourceTree = "<group>"; };
+		1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ControlsMappingView.swift"; path = "App/Views/ControlsMappingView.swift"; sourceTree = "<group>"; };
 		D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualEndpointModal.swift"; path = "App/Views/ManualEndpointModal.swift"; sourceTree = "<group>"; };
-		378773B37D9C0E941311DA8C /* ControlsMappingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ControlsMappingView.swift"; path = "App/Views/ControlsMappingView.swift"; sourceTree = "<group>"; };
 		4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNAuthModal.swift"; path = "App/Views/PSNAuthModal.swift"; sourceTree = "<group>"; };
 		3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamStageView.swift"; path = "App/Views/StreamStageView.swift"; sourceTree = "<group>"; };
 		1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StudioWorkspaceView.swift"; path = "App/Views/StudioWorkspaceView.swift"; sourceTree = "<group>"; };
@@ -99,15 +114,16 @@
 		7290161F6657D08017A99056 /* DualStreamTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamTypes.swift"; path = "Sources/DualStreamKit/DualStreamTypes.swift"; sourceTree = "<group>"; };
 		01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OpusAudioPipeline.swift"; path = "Sources/DualStreamKit/OpusAudioPipeline.swift"; sourceTree = "<group>"; };
 		3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNCloudService.swift"; path = "Sources/DualStreamKit/PSNCloudService.swift"; sourceTree = "<group>"; };
-		652C48258607A85EB75C7010 /* PSNRemoteConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNRemoteConnection.swift"; path = "Sources/DualStreamKit/PSNRemoteConnection.swift"; sourceTree = "<group>"; };
-		9C2A575742FFE170757AE9B2 /* RUDPChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RUDPChannel.swift"; path = "Sources/DualStreamKit/RUDPChannel.swift"; sourceTree = "<group>"; };
-		48C13F8E6BC851377168DF6B /* PSNHolepunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNHolepunch.swift"; path = "Sources/DualStreamKit/PSNHolepunch.swift"; sourceTree = "<group>"; };
+		CE11BEFB08060753690A1486 /* PSNHolepunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNHolepunch.swift"; path = "Sources/DualStreamKit/PSNHolepunch.swift"; sourceTree = "<group>"; };
+		53DD11253BA721237B4A0DC5 /* PSNRemoteConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNRemoteConnection.swift"; path = "Sources/DualStreamKit/PSNRemoteConnection.swift"; sourceTree = "<group>"; };
+		92FE1E9F5AA55AD106D078B1 /* RUDPChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RUDPChannel.swift"; path = "Sources/DualStreamKit/RUDPChannel.swift"; sourceTree = "<group>"; };
 		E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemotePlaySession.swift"; path = "Sources/DualStreamKit/RemotePlaySession.swift"; sourceTree = "<group>"; };
+		2A66AEF12E8284D596F1E573 /* RemotePortMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemotePortMap.swift"; path = "Sources/DualStreamKit/RemotePortMap.swift"; sourceTree = "<group>"; };
 		16E62C9804285F5777DE776F /* SessionCipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SessionCipher.swift"; path = "Sources/DualStreamKit/SessionCipher.swift"; sourceTree = "<group>"; };
 		37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionProtobufCodec.swift"; path = "Sources/DualStreamKit/TakionProtobufCodec.swift"; sourceTree = "<group>"; };
 		7195FE8462C9AF755678C4A3 /* TakionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionTransport.swift"; path = "Sources/DualStreamKit/TakionTransport.swift"; sourceTree = "<group>"; };
 		98B018191D1FF681CBFA838F /* TelemetryLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryLogger.swift"; path = "Sources/DualStreamKit/TelemetryLogger.swift"; sourceTree = "<group>"; };
-		D0B0335314852DECC3F8DEFC /* UnfairLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnfairLock.swift"; path = "Sources/DualStreamKit/UnfairLock.swift"; sourceTree = "<group>"; };
+		5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnfairLock.swift"; path = "Sources/DualStreamKit/UnfairLock.swift"; sourceTree = "<group>"; };
 		6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoFrameAssembler.swift"; path = "Sources/DualStreamKit/VideoFrameAssembler.swift"; sourceTree = "<group>"; };
 		63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamKitTests.swift"; path = "Tests/DualStreamKitTests/DualStreamKitTests.swift"; sourceTree = "<group>"; };
 		BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libDualStreamKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -152,26 +168,33 @@
 				CA6D67E9A2F09AFBF1DADBE7 /* AppState.swift */,
 				FD87B4F35BF568878A2AF74E /* DualStreamApp.swift */,
 				B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */,
+				09AC26070AB1F7DFDFB811CF /* InputMapping.swift */,
 				53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */,
-				114E5CB65E4A9ADCA451816D /* InputMapping.swift */,
 				D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */,
-				A1D5E0000000000000000F01 /* AWDLSuppressor.swift */,
-				96ADD3679C9644968DFEC792 /* RemoteAccessHelper.swift */,
+				E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */,
 				06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */,
 				22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */,
-				2498835F29E4BAA0898A80B1 /* FrameEnhancer.swift */,
 				0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */,
 				2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */,
+				379AA4684ACC1CA7621B62C9 /* AWDLSuppressor.swift */,
+				BCC49380DD2DD10C4608619D /* FreeboxClient.swift */,
+				43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */,
 				7B79D5AC399575770C8B81A9 /* SettingsStore.swift */,
 				6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */,
 				8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */,
 				5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */,
+				1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */,
 				D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */,
-				378773B37D9C0E941311DA8C /* ControlsMappingView.swift */,
 				4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */,
 				3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */,
 				1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */,
 				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
+				18C3233B52FAE149CA1B7828 /* AppIcon-1.png */,
+				65435E9E5D87C51C35359EFC /* AppIcon-2.png */,
+				DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */,
+				FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */,
+				1BD5D373A1B17F8A5005A264 /* AppIcon-5.png */,
+				55C5CF812E26CDDE4B4CD49A /* AppIcon-6.png */,
 				36291340F8E26B93BEB58318 /* Info.plist */,
 				91DE6DDE08AF6E2E38C47F9A /* DualStream.entitlements */,
 			);
@@ -185,15 +208,16 @@
 				7290161F6657D08017A99056 /* DualStreamTypes.swift */,
 				01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */,
 				3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */,
-				652C48258607A85EB75C7010 /* PSNRemoteConnection.swift */,
-				9C2A575742FFE170757AE9B2 /* RUDPChannel.swift */,
-				48C13F8E6BC851377168DF6B /* PSNHolepunch.swift */,
+				CE11BEFB08060753690A1486 /* PSNHolepunch.swift */,
+				53DD11253BA721237B4A0DC5 /* PSNRemoteConnection.swift */,
+				92FE1E9F5AA55AD106D078B1 /* RUDPChannel.swift */,
 				E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */,
+				2A66AEF12E8284D596F1E573 /* RemotePortMap.swift */,
 				16E62C9804285F5777DE776F /* SessionCipher.swift */,
 				37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */,
 				7195FE8462C9AF755678C4A3 /* TakionTransport.swift */,
 				98B018191D1FF681CBFA838F /* TelemetryLogger.swift */,
-				D0B0335314852DECC3F8DEFC /* UnfairLock.swift */,
+				5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */,
 				6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */,
 			);
 			name = DualStreamKit;
@@ -313,6 +337,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in Resources */,
+				7DC872504CB6A8BBB2659CCC /* AppIcon-1.png in Resources */,
+				0EB251CC05602B190B793532 /* AppIcon-2.png in Resources */,
+				7B966A27E092E2AB5C554D9E /* AppIcon-3.png in Resources */,
+				89B517763362600CAE685B44 /* AppIcon-4.png in Resources */,
+				F3B6E14F88C0846966FE9391 /* AppIcon-5.png in Resources */,
+				1BF3854549CF363BFBEAAABF /* AppIcon-6.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -328,15 +358,16 @@
 				4A9F666C293D437D461BC568 /* DualStreamTypes.swift in Sources */,
 				4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in Sources */,
 				364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in Sources */,
-				C4FF354DA38721C14F5830C3 /* PSNRemoteConnection.swift in Sources */,
-				2180F9844CA9F24EADA63361 /* RUDPChannel.swift in Sources */,
-				B49759CE9380EFE669D4668A /* PSNHolepunch.swift in Sources */,
+				F60C08ADA448633D24C1B2A8 /* PSNHolepunch.swift in Sources */,
+				6EBF8247FFE80A6443290B15 /* PSNRemoteConnection.swift in Sources */,
+				27117DD1AF713B98F1E61EC4 /* RUDPChannel.swift in Sources */,
 				CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in Sources */,
+				9996FBEFDFD6D361DF7384B2 /* RemotePortMap.swift in Sources */,
 				04EE50968B19CA411F695BA0 /* SessionCipher.swift in Sources */,
 				F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in Sources */,
 				9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in Sources */,
 				D61572E6356F7475163F741A /* TelemetryLogger.swift in Sources */,
-				B297294C54EDD1BD7AC30A90 /* UnfairLock.swift in Sources */,
+				1A8024EC6A1611D27C93864B /* UnfairLock.swift in Sources */,
 				4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -348,22 +379,23 @@
 				C4EB253452925BF4302871F3 /* AppState.swift in Sources */,
 				EC669367231B1475A7F1F871 /* DualStreamApp.swift in Sources */,
 				9DF03610737C84624338F26A /* GameControllerManager.swift in Sources */,
+				0C54F9A8DC2185116208CA63 /* InputMapping.swift in Sources */,
 				1F8495F1EF76AB6A7ECA0BC3 /* KeyboardMouseMapper.swift in Sources */,
-				093B4D9E52BB1F383FECD74C /* InputMapping.swift in Sources */,
 				C90757560B97AFB474750C3D /* AudioOutputEngine.swift in Sources */,
-				A1D5E0000000000000000B01 /* AWDLSuppressor.swift in Sources */,
-				B93B835C531A371FAB4F9397 /* RemoteAccessHelper.swift in Sources */,
+				CAF0D93A2E9F24E7A39A5379 /* FrameEnhancer.swift in Sources */,
 				B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in Sources */,
 				211A0B7E849171A7C63BC654 /* VideoRendererView.swift in Sources */,
-				A41F258218D2846F9265DB3B /* FrameEnhancer.swift in Sources */,
 				BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in Sources */,
 				44CC335B5D278014BA8AA30A /* ConsoleHost.swift in Sources */,
+				726B022A62C87BCD7C00F272 /* AWDLSuppressor.swift in Sources */,
+				7A509A5DC3A3EC28E1469E0D /* FreeboxClient.swift in Sources */,
+				96DA62EB271B0E4341BBCAD6 /* RemoteAccessHelper.swift in Sources */,
 				4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in Sources */,
 				82704B33CE3016061EC8C880 /* MacPowerManager.swift in Sources */,
 				71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in Sources */,
 				91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in Sources */,
+				5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in Sources */,
 				1B259889230C60301C3AECBA /* ManualEndpointModal.swift in Sources */,
-				3A96EE400C8B455ABCE74051 /* ControlsMappingView.swift in Sources */,
 				DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in Sources */,
 				1B65767E1D620EDCE2E928DA /* StreamStageView.swift in Sources */,
 				60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in Sources */,
