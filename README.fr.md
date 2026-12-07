@@ -190,7 +190,7 @@ Téléchargez la dernière version depuis la [page des versions](https://github.
 swift test
 
 # Build Release + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.20
+./Scripts/build_dmg.sh 1.0.0
 ```
 
 Prérequis : macOS 14+, Xcode 15+, Mac Apple Silicon.

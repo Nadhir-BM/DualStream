@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.20",
-  "name": "DualStream v1.0.20 — Logo PS Portal 3D, sélecteur d'icônes & site Apple-style",
-  "body": "Nouveautés de DualStream v1.0.20 :\n\n• Nouveau logo officiel PlayStation Portal 3D Neo-Glass (Cyber Cobalt) haute définition.\n• Sélecteur d'icône intégré dans Paramètres → Icône & Style (6 modèles 3D interchangeables en direct dans le Dock).\n• Découverte & accès distant PS4/PS5 améliorés (PSN + UPnP Freebox + stabilité AWDL).\n• Nouveau site Open Source avec tutoriel animé en 5 étapes et aperçu interactif des icônes.",
+  "tag_name": "v1.0.0",
+  "name": "DualStream v1.0.0",
+  "body": "Première version publique de DualStream : le Remote Play PS5 et PS4 100 % natif pour Mac.\n\n**Jouer**\n• Un seul bouton : DualStream réveille la console, attend qu'elle soit prête et lance la partie.\n• Connexion au compte PlayStation intégrée : vos consoles s'affichent automatiquement.\n• Jeu à distance par Internet, en plus du réseau local.\n\n**Image et son**\n• Décodage matériel Apple : HEVC, HEVC HDR10 et H.264.\n• Génération d'images DualStream Motion Flow ou Apple Frame Generation : 30 → 60 FPS, ou 60 → 120 FPS sur écran 120 Hz.\n• Agrandissement AMD FSR 1 ou Apple MetalFX jusqu'à la résolution de votre écran.\n• Correction d'erreurs Reed-Solomon, qualité automatique selon Ethernet ou Wi-Fi, AirDrop coupé pendant le jeu.\n• Son Opus natif avec tampon adaptatif.\n\n**Manettes**\n• DualSense complète : vibrations, gâchettes adaptatives, barre lumineuse, pavé tactile.\n• DualShock 4, Xbox, Switch Pro et MFi, en câble ou Bluetooth, ou clavier et souris.\n• Chaque touche personnalisable.\n\n**Installation** : ouvrez le .dmg, glissez DualStream dans Applications, puis clic droit → Ouvrir au premier lancement.\n\nLogiciel libre sous licence AGPL-3.0.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.20.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.20.dmg"
+      "name": "DualStream-v1.0.0.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.0.dmg"
     },
     {
-      "name": "DualStream-v1.0.20.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.20.zip"
+      "name": "DualStream-v1.0.0.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.0.zip"
     }
   ]
 }

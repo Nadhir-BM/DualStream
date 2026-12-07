@@ -192,7 +192,7 @@ Download the latest version from the [releases page](https://github.com/Nadhir-B
 swift test
 
 # Release build + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.20
+./Scripts/build_dmg.sh 1.0.0
 ```
 
 Requirements: macOS 14+, Xcode 15+, Apple Silicon Mac.
