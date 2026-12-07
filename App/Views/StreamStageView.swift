@@ -52,6 +52,18 @@ public struct StreamStageView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
+            if appState.isStreaming && appState.settings.preferences.showVideoDiagnostics {
+                VStack {
+                    Spacer()
+                    HStack {
+                        videoDiagnosticsPanel
+                        Spacer()
+                    }
+                }
+                .padding(18)
+                .allowsHitTesting(false)
+            }
+
             if appState.isRemoteKeyboardOpen {
                 VStack {
                     Spacer()
@@ -123,8 +135,9 @@ public struct StreamStageView: View {
                     } else {
                         statChip("\(streamFPS) FPS", color: .green)
                     }
-                    if appState.usesEnhancedPresentation && appState.settings.preferences.upscaler != .off {
-                        statChip(appState.settings.preferences.upscaler == .fsr1 ? "FSR" : "MetalFX", color: .orange)
+                    let quality = appState.settings.preferences.resolvedQuality
+                    if appState.usesEnhancedPresentation && quality.upscaler != .off {
+                        statChip(quality.upscaler == .fsr1 ? "FSR" : "MetalFX", color: .orange)
                     }
                     if appState.videoStats.width > 0 {
                         statChip("\(appState.videoStats.width)×\(appState.videoStats.height)", color: .white.opacity(0.85))
@@ -196,6 +209,37 @@ public struct StreamStageView: View {
                 .strokeBorder(.white.opacity(0.16), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+    }
+
+    /// Detailed measurements (enabled in Réglages › Vidéo › Qualité vidéo).
+    private var videoDiagnosticsPanel: some View {
+        let v = appState.videoStats
+        let d = appState.presenterDiagnostics
+        let metal = appState.usesEnhancedPresentation
+        let q = appState.settings.preferences.resolvedQuality
+        var lines: [String] = []
+        lines.append(L("FPS reçus %.0f • décodés %.0f • affichés %@", v.fps, v.decodedFPS, metal ? String(format: "%.0f", d.presentedFPS) : "—"))
+        lines.append(L("Décodage %@ %@ • %.2f ms (moy.)", v.codecName, v.isHardwareAccelerated ? L("matériel") : L("logiciel"), v.decodeTimeMs))
+        lines.append(L("Flux reçu %ld×%ld • %@", v.width, v.height, v.colorDescription.isEmpty ? "—" : v.colorDescription))
+        if metal {
+            let upscaler = q.upscaler == .off ? L("aucun") : (q.upscaler == .fsr1 || !d.metalFXAvailable ? "FSR 1" : "MetalFX")
+            lines.append(L("Rendu %ld×%ld (%@) → écran %ld×%ld", d.renderWidth, d.renderHeight, d.upscalerActive ? upscaler : L("sans agrandissement"), d.outputWidth, d.outputHeight))
+            lines.append(L("Artefacts %@ • temporel %@ • GPU %.2f ms", q.artifactReduction.label, q.temporalDenoise ? L("oui") : L("non"), d.gpuMs))
+            lines.append(L("Latence pipeline %.1f ms (dont tampon %.1f ms)", d.latencyMs, d.jitterBufferMs))
+        } else {
+            lines.append(L("Affichage AVSampleBufferDisplayLayer (HDR10) : traitements Metal inactifs"))
+        }
+        lines.append(L("Débit %.1f Mbps • perte %.1f%% • images perdues %ld • réparées FEC %ld", appState.streamBitrateMbps, appState.packetLossPercent, Int(appState.framesLostTotal), Int(appState.fecRecoveredFrames)))
+        lines.append(L("Mémoire %.0f Mo", appState.memoryFootprintMB))
+        return VStack(alignment: .leading, spacing: 3) {
+            ForEach(lines, id: \.self) { line in
+                Text(line)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        }
+        .padding(10)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func statChip(_ text: String, color: Color) -> some View {

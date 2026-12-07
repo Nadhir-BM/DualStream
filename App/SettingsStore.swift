@@ -1,5 +1,8 @@
 import Foundation
 import SwiftUI
+import AppKit
+import Metal
+import MetalFX
 import DualStreamKit
 
 public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
@@ -84,6 +87,88 @@ public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, S
             return L("1080p 60 FPS, 12 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé.")
         }
     }
+}
+
+// MARK: - Video quality profiles
+
+/// What this Mac's GPU can do for the video pipeline (detected once at launch).
+public struct MacVideoCapabilities: Sendable {
+    /// e.g. "Apple M3", "Apple M1 Pro".
+    public let chipName: String
+    /// Apple GPU family: 7 = M1, 8 = M2, 9 = M3 / M4 and later (0 = unknown).
+    public let gpuFamily: Int
+    public let isProClass: Bool
+    public let metalFXSpatial: Bool
+
+    public static let current = MacVideoCapabilities.detect()
+
+    private static func detect() -> MacVideoCapabilities {
+        var size = 0
+        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
+        var buffer = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("machdep.cpu.brand_string", &buffer, &size, nil, 0)
+        let name = String(cString: buffer).trimmingCharacters(in: .whitespaces)
+        var family = 0
+        var metalFX = false
+        if let device = MTLCreateSystemDefaultDevice() {
+            if device.supportsFamily(.apple9) { family = 9 }
+            else if device.supportsFamily(.apple8) { family = 8 }
+            else if device.supportsFamily(.apple7) { family = 7 }
+            metalFX = MTLFXSpatialScalerDescriptor.supportsDevice(device)
+        }
+        let pro = name.contains("Pro") || name.contains("Max") || name.contains("Ultra")
+        return MacVideoCapabilities(chipName: name.isEmpty ? "Mac" : name, gpuFamily: family, isProClass: pro, metalFXSpatial: metalFX)
+    }
+
+    public var summary: String {
+        let fx = metalFXSpatial ? L("MetalFX spatial disponible") : L("MetalFX indisponible (FSR 1 utilisé)")
+        return gpuFamily > 0 ? "\(chipName) • GPU Apple \(gpuFamily) • \(fx)" : "\(chipName) • \(fx)"
+    }
+}
+
+/// One-click combinations of the image-quality options.
+public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Sendable {
+    case automatic
+    case maximumQuality
+    case balanced
+    case performance
+    case minimumLatency
+    case custom
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .automatic: return L("Automatique (selon ce Mac)")
+        case .maximumQuality: return L("Qualité maximale")
+        case .balanced: return L("Équilibré")
+        case .performance: return L("Performance (Wi-Fi chargé)")
+        case .minimumLatency: return L("Latence minimale")
+        case .custom: return L("Personnalisé")
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .automatic: return L("Choisit les traitements que le GPU de ce Mac tient sans retard.")
+        case .maximumQuality: return L("FSR 1 vers l'écran, réduction d'artefacts légère et débit plus élevé en qualité automatique (26 Mbps Wi-Fi, 40 Mbps Ethernet).")
+        case .balanced: return L("FSR 1 vers l'écran et réduction d'artefacts légère.")
+        case .performance: return L("FSR 1 ×2 : la console envoie un flux environ deux fois plus petit que la sortie (720p pour une sortie 1440p, 1080p au-delà) ; à débit égal, chaque pixel reçoit plus de données, donc moins de blocs.")
+        case .minimumLatency: return L("Aucun traitement : mise à l'échelle bicubique seule.")
+        case .custom: return L("Vos propres réglages ci-dessous.")
+        }
+    }
+}
+
+/// Image-quality options as actually applied (from a profile or the custom settings).
+public struct ResolvedVideoQuality: Equatable, Sendable {
+    public var upscaler: VideoUpscaler
+    public var fsrLevel: FSRQualityLevel
+    public var sharpness: Float
+    public var artifactReduction: ArtifactReductionLevel
+    public var temporalDenoise: Bool
+    /// Higher automatic bitrate (quality priority).
+    public var highBitrate: Bool
 }
 
 /// Dedicated update-proof vault for paired consoles, manual endpoints, and PSN credentials.
@@ -175,8 +260,59 @@ public final class SettingsStore: ObservableObject {
         /// Selected PlayStation Portal 3D app icon (1...6).
         public var selectedAppIcon: Int = 1
 
+        /// Image-quality profile (new installs: automatic; existing installs keep their own settings).
+        public var videoQualityProfile: VideoQualityProfile = .automatic
+        public var fsrLevel: FSRQualityLevel = .automatic
+        public var artifactReduction: ArtifactReductionLevel = .off
+        public var temporalDenoise: Bool = false
+        /// Local render resolution (never the stream's: the console encodes 1080p at most).
+        public var outputResolution: OutputResolution = .native
+        public var customOutputHeight: Int = 1440
+        /// Automatic quality asks the PS5 for HDR10 when the screen can show HDR (EDR).
+        public var autoHDR: Bool = false
+        /// Detailed video diagnostics overlay during the stream.
+        public var showVideoDiagnostics: Bool = false
+
+        /// Options actually applied: from the profile, or the custom fields.
+        public var resolvedQuality: ResolvedVideoQuality {
+            let caps = MacVideoCapabilities.current
+            switch videoQualityProfile {
+            case .custom:
+                return ResolvedVideoQuality(upscaler: upscaler, fsrLevel: fsrLevel, sharpness: upscalerSharpness,
+                                            artifactReduction: artifactReduction, temporalDenoise: temporalDenoise, highBitrate: false)
+            case .maximumQuality:
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
+                                            artifactReduction: .low, temporalDenoise: false, highBitrate: true)
+            case .balanced:
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
+                                            artifactReduction: .low, temporalDenoise: false, highBitrate: false)
+            case .performance:
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .performance, sharpness: 0.6,
+                                            artifactReduction: .low, temporalDenoise: false, highBitrate: false)
+            case .minimumLatency:
+                return ResolvedVideoQuality(upscaler: .off, fsrLevel: .automatic, sharpness: 0,
+                                            artifactReduction: .off, temporalDenoise: false, highBitrate: false)
+            case .automatic:
+                // Measured on an M3 (1080p → 1440p): conversion + light artifact reduction + FSR 1 ≈ 3.9 ms GPU.
+                // Older / unknown GPUs (M1 family or earlier) keep FSR but skip the artifact pass (~1 ms).
+                let capable = caps.gpuFamily >= 8 || caps.isProClass
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
+                                            artifactReduction: capable ? .low : .off, temporalDenoise: false, highBitrate: false)
+            }
+        }
+
+        /// Height cap of the local render (0 = window pixel size).
+        public var outputHeightCap: Int {
+            outputResolution == .custom ? max(360, min(4320, customOutputHeight)) : (outputResolution.fixedHeight ?? 0)
+        }
+
         public var frameEnhancement: FrameEnhancementSettings {
-            var settings = FrameEnhancementSettings(upscaler: upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: upscalerSharpness, strongPacing: strongFramePacing)
+            let q = resolvedQuality
+            var settings = FrameEnhancementSettings(upscaler: q.upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: q.sharpness, strongPacing: strongFramePacing)
+            settings.fsrLevel = q.fsrLevel
+            settings.artifactReduction = q.artifactReduction
+            settings.temporalDenoise = q.temporalDenoise
+            settings.outputHeight = outputHeightCap
             if lowLatencyMode {
                 // Frame generation stays available (useful on 120 Hz screens); only the jitter
                 // buffer is kept small.
@@ -237,6 +373,15 @@ public final class SettingsStore: ObservableObject {
             self.freeboxAppToken = try? c.decodeIfPresent(String.self, forKey: .freeboxAppToken)
             self.customLightBarColor = try? c.decodeIfPresent(LightBarColor.self, forKey: .customLightBarColor)
             self.selectedAppIcon = (try? c.decodeIfPresent(Int.self, forKey: .selectedAppIcon)) ?? 1
+            // Missing key = settings saved by an older version: keep the user's own choices.
+            self.videoQualityProfile = (try? c.decodeIfPresent(VideoQualityProfile.self, forKey: .videoQualityProfile)) ?? .custom
+            self.fsrLevel = (try? c.decodeIfPresent(FSRQualityLevel.self, forKey: .fsrLevel)) ?? .automatic
+            self.artifactReduction = (try? c.decodeIfPresent(ArtifactReductionLevel.self, forKey: .artifactReduction)) ?? .off
+            self.temporalDenoise = (try? c.decodeIfPresent(Bool.self, forKey: .temporalDenoise)) ?? false
+            self.outputResolution = (try? c.decodeIfPresent(OutputResolution.self, forKey: .outputResolution)) ?? .native
+            self.customOutputHeight = (try? c.decodeIfPresent(Int.self, forKey: .customOutputHeight)) ?? 1440
+            self.autoHDR = (try? c.decodeIfPresent(Bool.self, forKey: .autoHDR)) ?? false
+            self.showVideoDiagnostics = (try? c.decodeIfPresent(Bool.self, forKey: .showVideoDiagnostics)) ?? false
         }
     }
 
@@ -382,31 +527,77 @@ public final class SettingsStore: ObservableObject {
 
     /// Profile to use for a connection: automatic (network-based) or the user's manual settings.
     public func effectiveVideoProfile(isPS5: Bool, wiredNetwork: Bool) -> DSVideoEncodingProfile {
-        var profile = preferences.useAutomaticQuality
-            ? Self.automaticProfile(isPS5: isPS5, wiredNetwork: wiredNetwork)
-            : videoProfile(isPS5: isPS5)
+        var profile: DSVideoEncodingProfile
+        if preferences.useAutomaticQuality {
+            let q = preferences.resolvedQuality
+            profile = Self.automaticProfile(isPS5: isPS5, wiredNetwork: wiredNetwork, highBitrate: q.highBitrate)
+            // A FSR level fixes the ratio between the local output and the stream: ask the console for
+            // the matching stream resolution (fewer pixels at the same bitrate = fewer compression artifacts).
+            if q.upscaler == .fsr1, let factor = q.fsrLevel.factor {
+                profile.resolution = Self.streamResolution(forOutputHeight: outputHeightForStream(), factor: factor)
+            }
+            if isPS5, preferences.autoHDR, Self.screenSupportsHDR {
+                profile.codec = .hevcHDR10
+            }
+        } else {
+            profile = videoProfile(isPS5: isPS5)
+        }
         profile.frameRate = preferences.lowLatencyMode ? .fps60 : preferences.streamFrameRate
         return profile
+    }
+
+    /// Height of the 16:9 picture on the main screen (or the chosen output resolution), in pixels.
+    public func outputHeightForStream() -> Int {
+        if preferences.outputHeightCap > 0 { return preferences.outputHeightCap }
+        guard let screen = NSScreen.main else { return 1080 }
+        let scale = screen.backingScaleFactor
+        let w = screen.frame.width * scale, h = screen.frame.height * scale
+        return Int(min(h, w * 9 / 16).rounded())
+    }
+
+    /// Smallest protocol resolution whose upscale by `factor` still covers the output (1080p at most:
+    /// the Remote Play protocol offers 360p / 540p / 720p / 1080p only).
+    nonisolated public static func streamResolution(forOutputHeight outputHeight: Int, factor: Double) -> DSResolutionPreset {
+        let wanted = Double(outputHeight) / factor
+        for preset in DSResolutionPreset.allCases where Double(preset.dimensions.height) >= wanted * 0.97 {
+            return preset
+        }
+        return .p1080
+    }
+
+    /// True when a connected screen can display HDR (Extended Dynamic Range above SDR white).
+    public static var screenSupportsHDR: Bool {
+        NSScreen.screens.contains { $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0 }
+    }
+
+    /// Switches to the custom profile, starting from the options currently applied, then applies `change`.
+    public func customizeQuality(_ change: (inout StoredPreferences) -> Void) {
+        var p = preferences
+        if p.videoQualityProfile != .custom {
+            let q = p.resolvedQuality
+            p.upscaler = q.upscaler
+            p.fsrLevel = q.fsrLevel
+            p.upscalerSharpness = q.sharpness
+            p.artifactReduction = q.artifactReduction
+            p.temporalDenoise = q.temporalDenoise
+            p.videoQualityProfile = .custom
+        }
+        change(&p)
+        preferences = p
     }
 
     /// Automatic quality:
     /// - Ethernet: high bitrate, HEVC on PS5 (best image).
     /// - Wi-Fi: a bitrate that leaves headroom for FEC so packets are not lost when the radio gets busy.
-    nonisolated public static func automaticProfile(isPS5: Bool, wiredNetwork: Bool) -> DSVideoEncodingProfile {
+    /// `highBitrate` (quality priority): ~16 Mbps HEVC 1080p60 is the main source of visible blocks, so the
+    /// "Qualité maximale" profile asks for more when the network allows it.
+    nonisolated public static func automaticProfile(isPS5: Bool, wiredNetwork: Bool, highBitrate: Bool = false) -> DSVideoEncodingProfile {
         if isPS5 {
-            return DSVideoEncodingProfile(
-                resolution: .p1080,
-                frameRate: .fps60,
-                bitrateKbps: wiredNetwork ? 30_000 : 18_000,
-                codec: .hevc
-            )
+            let kbps: UInt32 = highBitrate ? (wiredNetwork ? 40_000 : 26_000) : (wiredNetwork ? 30_000 : 18_000)
+            return DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: kbps, codec: .hevc)
         }
-        return DSVideoEncodingProfile(
-            resolution: .p1080,
-            frameRate: .fps60,
-            bitrateKbps: wiredNetwork ? 18_000 : 12_000,
-            codec: .avc
-        )
+        let kbps: UInt32 = highBitrate ? (wiredNetwork ? 22_000 : 15_000) : (wiredNetwork ? 18_000 : 12_000)
+        return DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: kbps, codec: .avc)
     }
 
     public func upsertPairedConsole(_ console: DSPairedConsole) {

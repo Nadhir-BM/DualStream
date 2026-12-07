@@ -557,6 +557,8 @@ public struct StudioWorkspaceView: View {
                 }
             }
 
+            videoQualitySection
+
             smoothnessSection
 
             if !appState.settings.preferences.useAutomaticQuality {
@@ -659,7 +661,112 @@ public struct StudioWorkspaceView: View {
         .navigationTitle(L("Vidéo"))
     }
 
-    // MARK: - Smoothness & sharpness (frame generation / upscaling)
+    // MARK: - Video quality (profiles, output resolution, upscaling, artifact reduction)
+
+    /// Binding to an image option: editing it switches the profile to "Personnalisé", starting from the
+    /// values the current profile applies.
+    private func qualityBinding<T>(_ get: @escaping (ResolvedVideoQuality) -> T, _ set: @escaping (inout SettingsStore.StoredPreferences, T) -> Void) -> Binding<T> {
+        Binding(
+            get: { get(appState.settings.preferences.resolvedQuality) },
+            set: { value in appState.settings.customizeQuality { set(&$0, value) } }
+        )
+    }
+
+    @ViewBuilder
+    private var videoQualitySection: some View {
+        let prefs = appState.settings.preferences
+        let q = prefs.resolvedQuality
+        let caps = MacVideoCapabilities.current
+        let outputH = appState.settings.outputHeightForStream()
+        let streamPreview = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
+        let streamH = Int(streamPreview.height)
+
+        Section {
+            Picker("Profil", selection: $appState.settings.preferences.videoQualityProfile) {
+                ForEach(VideoQualityProfile.allCases) { profile in
+                    Text(profile.label).tag(profile)
+                }
+            }
+            Text(prefs.videoQualityProfile.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LabeledContent("Mac détecté", value: caps.summary)
+
+            Picker("Résolution de sortie (rendu local)", selection: $appState.settings.preferences.outputResolution) {
+                ForEach(OutputResolution.allCases) { res in
+                    Text(res.label).tag(res)
+                }
+            }
+            if prefs.outputResolution == .custom {
+                Stepper(value: $appState.settings.preferences.customOutputHeight, in: 360...4320, step: 60) {
+                    LabeledContent("Hauteur personnalisée", value: L("%ld pixels", prefs.customOutputHeight))
+                }
+            }
+
+            Picker("Mise à l'échelle", selection: qualityBinding({ $0.upscaler }, { $0.upscaler = $1 })) {
+                ForEach(VideoUpscaler.allCases) { up in
+                    Text(up.label).tag(up)
+                        .selectionDisabled(up == .metalFXSpatial && !caps.metalFXSpatial)
+                }
+            }
+            Text(q.upscaler.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if q.upscaler == .fsr1 {
+                Picker("Niveau FSR", selection: qualityBinding({ $0.fsrLevel }, { $0.fsrLevel = $1 })) {
+                    ForEach(FSRQualityLevel.allCases) { level in
+                        Text(level.label).tag(level)
+                    }
+                }
+            }
+            if q.upscaler != .off {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(q.upscaler == .fsr1 ? L("Netteté (FSR RCAS, anti-bruit actif)") : L("Netteté"))
+                        Spacer()
+                        Text("\(Int(q.sharpness * 100)) %")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: qualityBinding({ Double($0.sharpness) }, { $0.upscalerSharpness = Float($1) }), in: 0...1, step: 0.05)
+                        .disabled(q.upscaler == .metalFXSpatial)
+                }
+            }
+
+            Picker("Réduction des artefacts de compression", selection: qualityBinding({ $0.artifactReduction }, { $0.artifactReduction = $1 })) {
+                ForEach(ArtifactReductionLevel.allCases) { level in
+                    Text(level.label).tag(level)
+                }
+            }
+            Toggle("Débruitage temporel (anti-scintillement)", isOn: qualityBinding({ $0.temporalDenoise }, { $0.temporalDenoise = $1 }))
+            Toggle("HDR automatique (PS5, écran HDR détecté)", isOn: $appState.settings.preferences.autoHDR)
+                .disabled(!prefs.useAutomaticQuality)
+            Toggle("Diagnostic vidéo détaillé pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
+
+            LabeledContent("Flux demandé à la PS5", value: prefs.useAutomaticQuality
+                ? "\(streamH)p • \(streamPreview.bitrateKbps / 1000) Mbps • \(streamPreview.codec.shortBadge)"
+                : L("réglage manuel (ci-dessous)"))
+            LabeledContent("Rendu local", value: q.upscaler == .off
+                ? L("bicubique vers l'écran (%ldp)", outputH)
+                : L("%ldp → %ldp (×%@)", streamH, Self.renderHeight(stream: streamH, output: outputH, quality: q), Self.ratioText(stream: streamH, output: Self.renderHeight(stream: streamH, output: outputH, quality: q))))
+        } header: {
+            Text("Qualité vidéo")
+        } footer: {
+            Text("Le protocole Remote Play limite le flux de la console à 1080p (360p, 540p, 720p ou 1080p) : 1440p et 4K sont des résolutions de rendu sur le Mac, obtenues par agrandissement, jamais des résolutions de flux. FSR 2/3 et MetalFX temporel exigent la profondeur et les vecteurs de mouvement du jeu, absents d'un flux vidéo : seuls FSR 1 et MetalFX spatial sont utilisables. Aucun filtre ne recrée le détail détruit par l'encodeur de la console : le débit reste le premier levier de qualité. Ces traitements sont ignorés en HDR10.")
+        }
+    }
+
+    private static func renderHeight(stream: Int, output: Int, quality: ResolvedVideoQuality) -> Int {
+        guard let f = quality.fsrLevel.factor, quality.upscaler == .fsr1 else { return output }
+        return min(output, Int((Double(stream) * f).rounded()))
+    }
+
+    private static func ratioText(stream: Int, output: Int) -> String {
+        String(format: "%.2f", Double(output) / Double(max(stream, 1)))
+    }
+
+    // MARK: - Smoothness (frame generation / pacing)
 
     private var screenMaxFPS: Int {
         NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
@@ -713,28 +820,6 @@ public struct StudioWorkspaceView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Picker("Netteté & agrandissement", selection: $appState.settings.preferences.upscaler) {
-                ForEach(VideoUpscaler.allCases) { up in
-                    Text(up.label).tag(up)
-                }
-            }
-            Text(prefs.upscaler.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if prefs.upscaler == .fsr1 {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Netteté FSR (RCAS)")
-                        Spacer()
-                        Text("\(Int(prefs.upscalerSharpness * 100)) %")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: $appState.settings.preferences.upscalerSharpness, in: 0...1, step: 0.05)
-                }
-            }
-
             Toggle("Anti-saccades renforcé", isOn: $appState.settings.preferences.strongFramePacing)
             Text(prefs.strongFramePacing
                  ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus).")
@@ -746,7 +831,7 @@ public struct StudioWorkspaceView: View {
                 ? L("%ld FPS reçus → %ld FPS affichés (×%ld)", streamFPS, streamFPS * multiplier, multiplier)
                 : L("%ld FPS reçus → %ld FPS affichés", streamFPS, min(streamFPS, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : maxHz)))
         } header: {
-            Text("Fluidité & Netteté")
+            Text("Fluidité")
         } footer: {
             Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.", maxHz))
         }

@@ -47,6 +47,10 @@ public final class AppState: ObservableObject {
     @Published public var usesEnhancedPresentation: Bool = false
     /// FPS actually displayed on screen when frame generation is active.
     @Published public var displayedFPS: Int = 0
+    /// Metal path measurements (GPU time, latency, render / output size), refreshed twice a second.
+    @Published public var presenterDiagnostics = PresenterDiagnostics()
+    /// Physical memory footprint of the app, in MB.
+    @Published public var memoryFootprintMB: Double = 0
     private var enhancedPresenter: MetalVideoPresenter?
     /// True when the Mac reaches the network over a cable (used by automatic quality).
     @Published public var isWiredNetwork: Bool = false
@@ -158,6 +162,12 @@ public final class AppState: ObservableObject {
                 self.beaconScanner?.setManualEndpoints(prefs.manualEntries.map(\.hostAddress))
                 self.applySelectedAppIcon(prefs.selectedAppIcon)
                 self.rebuildConsoleCards()
+                // Image options apply live: no reconnection needed (stream resolution / bitrate excepted).
+                if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
+                    presenter.displayMode = prefs.displayMode
+                    presenter.configure(prefs.frameEnhancement)
+                    presenter.setNeedsRedraw()
+                }
             }
             .store(in: &cancellables)
 
@@ -1016,6 +1026,13 @@ public final class AppState: ObservableObject {
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     let shown = Int(presenter.presentedFPS.rounded())
                     if self.displayedFPS != shown { self.displayedFPS = shown }
+                    if self.settings.preferences.showVideoDiagnostics {
+                        self.presenterDiagnostics = presenter.diagnostics
+                    }
+                }
+                if self.settings.preferences.showVideoDiagnostics {
+                    let mb = Self.physicalFootprintMB()
+                    if abs(self.memoryFootprintMB - mb) >= 1 { self.memoryFootprintMB = mb }
                 }
             }
         }
@@ -1049,7 +1066,19 @@ public final class AppState: ObservableObject {
         usesEnhancedPresentation = true
         displayedFPS = 0
         let multiplier = enhancement.frameMultiplier(streamFPS: presenter.streamFPS, screenMaxFPS: presenter.screenMaxFPS)
-        telemetryLogger.info("Rendu amélioré : \(enhancement.upscaler.label), \(enhancement.frameGeneration.label), ×\(multiplier)", subsystem: "Video")
+        telemetryLogger.info("Rendu amélioré : \(enhancement.upscaler.label) (\(enhancement.fsrLevel.rawValue)), artefacts \(enhancement.artifactReduction.rawValue), temporel \(enhancement.temporalDenoise), \(enhancement.frameGeneration.label), ×\(multiplier)", subsystem: "Video")
+    }
+
+    /// phys_footprint of this process (what Activity Monitor shows as "Memory"), in MB.
+    nonisolated static func physicalFootprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 
     public var enhancedPresenterForView: MetalVideoPresenter? {

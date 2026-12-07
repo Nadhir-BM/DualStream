@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import QuartzCore
 import CoreMedia
 import CoreVideo
 import VideoToolbox
@@ -18,6 +19,11 @@ public struct VideoStreamStats: Sendable {
     public var decodeTimeMs: Double = 0
     public var isHardwareAccelerated: Bool = false
     public var codecName: String = "HEVC"
+    /// Frames the decoder actually produced per second (received FPS minus decode failures / skips).
+    public var decodedFPS: Double = 0
+    /// Bit depth of the coded stream (from the SPS) and colour description of the decoded frames.
+    public var bitDepth: Int = 8
+    public var colorDescription: String = ""
 }
 
 /// Parses Annex-B H.264/HEVC byte streams with a zero-allocation C/memchr scanner,
@@ -50,6 +56,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private var stats = VideoStreamStats()
     private var fpsWindowStart = CFAbsoluteTimeGetCurrent()
     private var fpsWindowFrames: Int = 0
+    private var decodedWindowFrames: Int = 0
+    private var lastColorDescription: YCbCrDescription?
     private var lastIDRRequestTime: CFAbsoluteTime = 0
     private var emaDecodeMs: Double = 0
 
@@ -121,6 +129,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         stats = VideoStreamStats()
         stats.codecName = Self.shortCodecLabel(currentCodec)
         fpsWindowFrames = 0
+        decodedWindowFrames = 0
+        lastColorDescription = nil
         fpsWindowStart = CFAbsoluteTimeGetCurrent()
         emaDecodeMs = 0
         lock.unlock()
@@ -174,6 +184,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         framesLost: Int32,
         frameRecovered: Bool
     ) -> Bool {
+        let receivedAt = CACurrentMediaTime()
         lock.lock()
         let activeCodec = codec
         stats.framesReceived += 1
@@ -261,6 +272,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 let dims = CMVideoFormatDescriptionGetDimensions(desc)
                 stats.width = Int(dims.width)
                 stats.height = Int(dims.height)
+                stats.bitDepth = Self.bitDepth(of: desc)
             }
         }
 
@@ -269,6 +281,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         var statsSnapshot: VideoStreamStats?
         if elapsed >= 1.0 {
             stats.fps = Double(fpsWindowFrames) / elapsed
+            stats.decodedFPS = Double(decodedWindowFrames) / elapsed
+            decodedWindowFrames = 0
             stats.decodeTimeMs = emaDecodeMs
             stats.isHardwareAccelerated = vtSessionIsHardware
             fpsWindowFrames = 0
@@ -344,7 +358,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 formatGeneration: fmtGen,
                 codec: activeCodec,
                 resetGeneration: generation,
-                slots: slots
+                slots: slots,
+                receivedAt: receivedAt
             )
         }
         return true
@@ -356,7 +371,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         formatGeneration: UInt64,
         codec: DSVideoCodec,
         resetGeneration: UInt64,
-        slots: Int
+        slots: Int,
+        receivedAt: CFTimeInterval
     ) {
         defer { decrementInFlight(generation: resetGeneration) }
 
@@ -414,12 +430,18 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         }
         os_unfair_lock_unlock(inFlightLock)
 
+        let color = YCbCrDescription.of(pixelBuffer)
         lock.lock()
         emaDecodeMs = emaDecodeMs == 0 ? decodeMs : (emaDecodeMs * 0.85 + decodeMs * 0.15)
+        decodedWindowFrames += 1
+        if lastColorDescription != color {
+            lastColorDescription = color
+            stats.colorDescription = color.summary
+        }
         lock.unlock()
 
         if codec != .hevcHDR10, let presenter = metalPresenter {
-            presenter.submit(pixelBuffer, slots: slots)
+            presenter.submit(pixelBuffer, slots: slots, receivedAt: receivedAt)
             return
         }
 
@@ -480,7 +502,9 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
 
         teardownVTSession()
 
-        let pixelFormat: OSType = (codec == .hevcHDR10)
+        // 10-bit output whenever the stream is coded in 10 bits (HDR10, or an SDR Main10 stream):
+        // asking for 8 bits would make VideoToolbox truncate it (banding in gradients).
+        let pixelFormat: OSType = (codec == .hevcHDR10 || Self.bitDepth(of: formatDescription) > 8)
             ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 
@@ -749,6 +773,14 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             guard let base = buf.baseAddress else { return false }
             return memcmp(base, ptr, count) == 0
         }
+    }
+
+    /// Bit depth announced by the parameter sets (8 when the format description does not say).
+    private static func bitDepth(of desc: CMVideoFormatDescription) -> Int {
+        if let n = CMFormatDescriptionGetExtension(desc, extensionKey: kCMFormatDescriptionExtension_BitsPerComponent) as? NSNumber {
+            return n.intValue
+        }
+        return 8
     }
 
     private static func shortCodecLabel(_ codec: DSVideoCodec) -> String {

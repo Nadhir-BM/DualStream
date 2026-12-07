@@ -27,9 +27,9 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var summary: String {
         switch self {
-        case .off: return L("Image d'origine, mise à l'échelle simple.")
-        case .metalFXSpatial: return L("Agrandissement intelligent d'Apple vers la résolution de votre écran.")
-        case .fsr1: return L("Agrandissement AMD FSR 1 (EASU) + netteté adaptative (RCAS). Fonctionne sur tous les Mac.")
+        case .off: return L("Image d'origine, mise à l'échelle bicubique (plus nette que bilinéaire).")
+        case .metalFXSpatial: return L("Agrandissement spatial MetalFX d'Apple vers la résolution de sortie (netteté intégrée, non réglable).")
+        case .fsr1: return L("Agrandissement AMD FSR 1 (EASU) + netteté adaptative (RCAS avec anti-bruit, qui n'amplifie pas les blocs de compression). Fonctionne sur tous les Mac.")
         }
     }
 }
@@ -79,6 +79,98 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
     }
 }
 
+/// FSR 1 quality level. In a game the factor is "output resolution / render resolution"; here the
+/// render resolution is the stream the console encodes, so the level also drives which stream
+/// resolution DualStream asks for (in automatic quality) and how far EASU enlarges it.
+public enum FSRQualityLevel: String, Codable, CaseIterable, Identifiable, Sendable {
+    case automatic
+    case ultraQuality
+    case quality
+    case balanced
+    case performance
+    case ultraPerformance
+
+    public var id: String { rawValue }
+
+    /// Official AMD FSR 1 scale factors (per axis). nil = enlarge straight to the output resolution.
+    public var factor: Double? {
+        switch self {
+        case .automatic: return nil
+        case .ultraQuality: return 1.3
+        case .quality: return 1.5
+        case .balanced: return 1.7
+        case .performance: return 2.0
+        case .ultraPerformance: return 3.0
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .automatic: return L("Automatique (vers la résolution de sortie)")
+        case .ultraQuality: return L("Ultra Qualité (×1,3)")
+        case .quality: return L("Qualité (×1,5)")
+        case .balanced: return L("Équilibré (×1,7)")
+        case .performance: return L("Performance (×2,0)")
+        case .ultraPerformance: return L("Ultra Performance (×3,0)")
+        }
+    }
+}
+
+/// Client-side reduction of compression artifacts (ringing / mosquito noise / residual blocking).
+public enum ArtifactReductionLevel: String, Codable, CaseIterable, Identifiable, Sendable {
+    case off, low, medium, high
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .off: return L("Désactivée")
+        case .low: return L("Faible")
+        case .medium: return L("Moyenne")
+        case .high: return L("Forte")
+        }
+    }
+
+    /// (range sigma of the edge-preserving filter, blend with the original).
+    var parameters: SIMD2<Float> {
+        switch self {
+        case .off: return SIMD2(0, 0)
+        case .low: return SIMD2(0.022, 0.75)
+        case .medium: return SIMD2(0.032, 0.9)
+        case .high: return SIMD2(0.045, 1.0)
+        }
+    }
+}
+
+/// Local output (render) resolution. Never a stream resolution: the console only encodes 360p–1080p.
+public enum OutputResolution: String, Codable, CaseIterable, Identifiable, Sendable {
+    case native, p720, p1080, p1440, p2160, custom
+
+    public var id: String { rawValue }
+
+    /// Height in pixels (nil = the window's own pixel size; custom = the stored custom height).
+    public var fixedHeight: Int? {
+        switch self {
+        case .native, .custom: return nil
+        case .p720: return 720
+        case .p1080: return 1080
+        case .p1440: return 1440
+        case .p2160: return 2160
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .native: return L("Native de l'écran")
+        case .p720: return "720p (1280×720)"
+        case .p1080: return "1080p (1920×1080)"
+        case .p1440: return "1440p (2560×1440)"
+        case .p2160: return "4K (3840×2160)"
+        case .custom: return L("Personnalisée")
+        }
+    }
+}
+
 public struct FrameEnhancementSettings: Equatable, Sendable {
     public var upscaler: VideoUpscaler = .off
     public var frameGeneration: FrameGenerationMode = .off
@@ -89,6 +181,12 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     public var strongPacing: Bool = true
     /// Low-latency mode: the jitter buffer stays small (a rare repeated frame instead of extra delay).
     public var lowLatency: Bool = false
+    public var fsrLevel: FSRQualityLevel = .automatic
+    public var artifactReduction: ArtifactReductionLevel = .off
+    /// Temporal stabilisation of noise / shimmering (no extra frame of latency: uses the previous frame only).
+    public var temporalDenoise: Bool = false
+    /// Cap of the local render height (0 = window pixel size).
+    public var outputHeight: Int = 0
 
     public init(upscaler: VideoUpscaler = .off, frameGeneration: FrameGenerationMode = .off, targetDisplayFPS: Int = 0, sharpness: Float = 0.8, strongPacing: Bool = true) {
         self.upscaler = upscaler
@@ -109,41 +207,143 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
         let techCap = streamFPS >= 50 ? 2 : frameGeneration.maxMultiplier
         return max(1, min(wanted, techCap))
     }
+
+    /// Size the upscaler renders at, for a `source` stream shown in a `viewport` (both in pixels).
+    /// Bounded by the output-resolution cap and, when a FSR level is chosen, by source × factor.
+    public func upscaleTarget(source: (Int, Int), viewport: (Int, Int)) -> (Int, Int) {
+        var w = Double(viewport.0), h = Double(viewport.1)
+        if outputHeight > 0, h > Double(outputHeight) {
+            w *= Double(outputHeight) / h
+            h = Double(outputHeight)
+        }
+        if upscaler == .fsr1, let f = fsrLevel.factor {
+            let maxW = Double(source.0) * f, maxH = Double(source.1) * f
+            let k = min(1, maxW / max(w, 1), maxH / max(h, 1))
+            w *= k; h *= k
+        }
+        return (Int(w.rounded()), Int(h.rounded()))
+    }
 }
 
-// MARK: - Metal image pipeline (conversion, FSR 1, MetalFX spatial, final draw)
+// MARK: - Colour description of a decoded frame
+
+/// How the decoded YCbCr samples must be turned into RGB (read from the bitstream's VUI via the
+/// pixel-buffer attachments; BT.709 limited range when the stream does not say).
+public struct YCbCrDescription: Equatable, Sendable {
+    public enum Matrix: String, Sendable { case bt601 = "BT.601", bt709 = "BT.709", bt2020 = "BT.2020" }
+    public var matrix: Matrix = .bt709
+    public var fullRange = false
+    public var bitDepth = 8
+    /// Chroma sample position: true = left (MPEG-2 / H.264 / HEVC default), false = centre.
+    public var chromaLeftSited = true
+
+    public var summary: String {
+        "\(matrix.rawValue) • \(fullRange ? L("plage complète") : L("plage limitée")) • \(bitDepth) bits"
+    }
+
+    public static func of(_ pixelBuffer: CVPixelBuffer) -> YCbCrDescription {
+        var d = YCbCrDescription()
+        let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        switch fmt {
+        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: d.fullRange = true
+        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange: d.bitDepth = 10
+        case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange: d.bitDepth = 10; d.fullRange = true
+        default: break
+        }
+        if let m = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey, nil) as? String {
+            if m == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String) || m == (kCVImageBufferYCbCrMatrix_SMPTE_240M_1995 as String) {
+                d.matrix = .bt601
+            } else if m == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String) {
+                d.matrix = .bt2020
+            }
+        }
+        if let loc = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferChromaLocationTopFieldKey, nil) as? String {
+            d.chromaLeftSited = loc != (kCVImageBufferChromaLocation_Center as String)
+        }
+        return d
+    }
+
+    /// Kernel constants: code scale + offsets/ranges, chroma siting shift, matrix coefficients.
+    fileprivate var shaderParams: YUVShaderParams {
+        let (kr, kb): (Float, Float)
+        switch matrix {
+        case .bt601: (kr, kb) = (0.299, 0.114)
+        case .bt709: (kr, kb) = (0.2126, 0.0722)
+        case .bt2020: (kr, kb) = (0.2627, 0.0593)
+        }
+        let kg = 1 - kr - kb
+        let tenBit = bitDepth > 8
+        // Texture values are normalised: 8-bit plane → code/255, 10-bit in a 16-bit container → code·64/65535.
+        let codeScale: Float = tenBit ? 65535.0 / 64.0 : 255.0
+        let maxCode: Float = tenBit ? 1023 : 255
+        let yOff: Float = fullRange ? 0 : (tenBit ? 64 : 16)
+        let yRange: Float = fullRange ? maxCode : (tenBit ? 876 : 219)
+        let cOff: Float = tenBit ? 512 : 128
+        let cRange: Float = fullRange ? maxCode : (tenBit ? 896 : 224)
+        return YUVShaderParams(
+            code: SIMD4(codeScale, yOff, yRange, 0),
+            chroma: SIMD4(cOff, cRange, chromaLeftSited ? 0 : 0.25, 0.25),
+            matrix: SIMD4(2 * (1 - kr), 2 * kb * (1 - kb) / kg, 2 * kr * (1 - kr) / kg, 2 * (1 - kb))
+        )
+    }
+}
+
+fileprivate struct YUVShaderParams {
+    var code: SIMD4<Float>
+    var chroma: SIMD4<Float>
+    var matrix: SIMD4<Float>
+}
+
+/// Final-draw resampling filter.
+public enum DrawFilter: UInt32, Sendable { case nearest = 0, bilinear = 1, catmullRom = 2 }
+
+// MARK: - Metal image pipeline (conversion, artifact reduction, FSR 1, MetalFX spatial, final draw)
 
 /// Shared GPU helpers. All methods encode into a caller-provided command buffer.
 public final class MetalImagePipeline: @unchecked Sendable {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
+    public let drawablePixelFormat: MTLPixelFormat
     private let textureCache: CVMetalTextureCache
     private let yuvPipeline: MTLComputePipelineState
     private let bgraPipeline: MTLComputePipelineState
     private let easuPipeline: MTLComputePipelineState
     private let rcasPipeline: MTLComputePipelineState
+    private let deringPipeline: MTLComputePipelineState
+    private let temporalPipeline: MTLComputePipelineState
     private let drawPipeline: MTLRenderPipelineState
     private let linearSampler: MTLSamplerState
 
+    /// MetalFX spatial scaling is available on this GPU (falls back to FSR 1 otherwise).
+    public let supportsMetalFXSpatial: Bool
     private var spatialScaler: MTLFXSpatialScaler?
     private var spatialKey: (Int, Int, Int, Int) = (0, 0, 0, 0)
-    private var scratchTextures: [String: MTLTexture] = [:]
 
-    public init?(device: MTLDevice? = MTLCreateSystemDefaultDevice(), drawablePixelFormat: MTLPixelFormat = .bgra8Unorm) {
+    private struct ScratchKey: Hashable { let slot: Int; let width: Int; let height: Int; let format: UInt; let usage: UInt }
+    private var scratchTextures: [ScratchKey: MTLTexture] = [:]
+    private enum Slot: Int { case easu, rcas, mfx, dering, temporalA, temporalB }
+
+    /// Temporal history (ping-pong): `historyIsA` = the last output lives in temporalA.
+    private var historyValid = false
+    private var historyIsA = false
+    private var framesSinceFlush = 0
+
+    public init?(device: MTLDevice? = MTLCreateSystemDefaultDevice(), drawablePixelFormat: MTLPixelFormat = .bgr10a2Unorm) {
         guard let device, let queue = device.makeCommandQueue() else { return nil }
         var cache: CVMetalTextureCache?
         guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess, let cache else { return nil }
-        guard let library = try? device.makeLibrary(source: Self.shaderSource, options: nil),
-              let yuvFn = library.makeFunction(name: "dsYUVToRGB"),
-              let bgraFn = library.makeFunction(name: "dsCopyRGB"),
-              let easuFn = library.makeFunction(name: "dsFsrEasu"),
-              let rcasFn = library.makeFunction(name: "dsFsrRcas"),
+        guard let library = try? device.makeLibrary(source: Self.shaderSource, options: nil) else { return nil }
+        func compute(_ name: String) -> MTLComputePipelineState? {
+            library.makeFunction(name: name).flatMap { try? device.makeComputePipelineState(function: $0) }
+        }
+        guard let yuv = compute("dsYUVToRGB"),
+              let bgra = compute("dsCopyRGB"),
+              let easu = compute("dsFsrEasu"),
+              let rcas = compute("dsFsrRcas"),
+              let dering = compute("dsDering"),
+              let temporal = compute("dsTemporal"),
               let vfn = library.makeFunction(name: "dsFullscreenVertex"),
-              let ffn = library.makeFunction(name: "dsFullscreenFragment"),
-              let yuv = try? device.makeComputePipelineState(function: yuvFn),
-              let bgra = try? device.makeComputePipelineState(function: bgraFn),
-              let easu = try? device.makeComputePipelineState(function: easuFn),
-              let rcas = try? device.makeComputePipelineState(function: rcasFn) else {
+              let ffn = library.makeFunction(name: "dsFullscreenFragment") else {
             return nil
         }
         let rpd = MTLRenderPipelineDescriptor()
@@ -161,16 +361,20 @@ public final class MetalImagePipeline: @unchecked Sendable {
 
         self.device = device
         self.queue = queue
+        self.drawablePixelFormat = drawablePixelFormat
         self.textureCache = cache
         self.yuvPipeline = yuv
         self.bgraPipeline = bgra
         self.easuPipeline = easu
         self.rcasPipeline = rcas
+        self.deringPipeline = dering
+        self.temporalPipeline = temporal
         self.drawPipeline = draw
         self.linearSampler = sampler
+        self.supportsMetalFXSpatial = MTLFXSpatialScalerDescriptor.supportsDevice(device)
     }
 
-    /// Wraps one plane of a pixel buffer as a Metal texture (zero copy).
+    /// Wraps one plane of a pixel buffer as a Metal texture (zero copy through the texture cache).
     public func texture(from pixelBuffer: CVPixelBuffer, plane: Int, format: MTLPixelFormat) -> (MTLTexture, CVMetalTexture)? {
         let planar = CVPixelBufferIsPlanar(pixelBuffer)
         let w = planar ? CVPixelBufferGetWidthOfPlane(pixelBuffer, plane) : CVPixelBufferGetWidth(pixelBuffer)
@@ -188,33 +392,45 @@ public final class MetalImagePipeline: @unchecked Sendable {
         return device.makeTexture(descriptor: d)
     }
 
-    private func scratch(_ key: String, width: Int, height: Int, format: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) -> MTLTexture? {
-        let fullKey = "\(key)-\(width)x\(height)-\(format.rawValue)-\(usage.rawValue)"
-        if let t = scratchTextures[fullKey] { return t }
-        scratchTextures = scratchTextures.filter { !$0.key.hasPrefix(key + "-") }
+    /// Reused intermediate texture (allocated only when the size changes; no per-frame allocation).
+    private func scratch(_ slot: Slot, width: Int, height: Int, format: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) -> MTLTexture? {
+        let key = ScratchKey(slot: slot.rawValue, width: width, height: height, format: format.rawValue, usage: usage.rawValue)
+        if let t = scratchTextures[key] { return t }
+        for k in scratchTextures.keys where k.slot == slot.rawValue { scratchTextures[k] = nil }
         let t = makeTexture(width: width, height: height, format: format, usage: usage)
-        scratchTextures[fullKey] = t
+        scratchTextures[key] = t
         return t
     }
 
-    /// Converts a decoded frame (NV12 4:2:0 8-bit or BGRA) into an RGBA16F working texture.
-    /// Returns the texture plus the CoreVideo objects that must stay alive until the GPU is done.
+    /// Releases CoreVideo textures the cache no longer needs (call once per presented source frame).
+    public func flushTextureCacheIfNeeded() {
+        framesSinceFlush += 1
+        if framesSinceFlush >= 120 {
+            framesSinceFlush = 0
+            CVMetalTextureCacheFlush(textureCache, 0)
+        }
+    }
+
+    /// Converts a decoded frame (NV12 4:2:0 8/10-bit, any matrix/range, or BGRA) into an RGBA16F working
+    /// texture of the same size. Returns the CoreVideo objects that must stay alive until the GPU is done.
     public func encodeConversion(_ pixelBuffer: CVPixelBuffer, into out: MTLTexture, commandBuffer: MTLCommandBuffer) -> [AnyObject]? {
         let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
         guard let enc = commandBuffer.makeComputeCommandEncoder() else { return nil }
         defer { enc.endEncoding() }
         var keep: [AnyObject] = []
         switch fmt {
-        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
-            guard let (y, yRef) = texture(from: pixelBuffer, plane: 0, format: .r8Unorm),
-                  let (c, cRef) = texture(from: pixelBuffer, plane: 1, format: .rg8Unorm) else { return nil }
+        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+             kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+            let tenBit = fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+            guard let (y, yRef) = texture(from: pixelBuffer, plane: 0, format: tenBit ? .r16Unorm : .r8Unorm),
+                  let (c, cRef) = texture(from: pixelBuffer, plane: 1, format: tenBit ? .rg16Unorm : .rg8Unorm) else { return nil }
             keep = [yRef, cRef]
-            var fullRange: UInt32 = (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ? 1 : 0
+            var params = YCbCrDescription.of(pixelBuffer).shaderParams
             enc.setComputePipelineState(yuvPipeline)
             enc.setTexture(y, index: 0)
             enc.setTexture(c, index: 1)
             enc.setTexture(out, index: 2)
-            enc.setBytes(&fullRange, length: 4, index: 0)
+            enc.setBytes(&params, length: MemoryLayout<YUVShaderParams>.stride, index: 0)
             enc.setSamplerState(linearSampler, index: 0)
             dispatch(enc, pipeline: yuvPipeline, width: out.width, height: out.height)
         case kCVPixelFormatType_32BGRA:
@@ -231,6 +447,48 @@ public final class MetalImagePipeline: @unchecked Sendable {
         return keep
     }
 
+    /// Edge-preserving reduction of ringing / mosquito noise / residual blocking, at the stream resolution
+    /// (before any enlargement, so the upscaler does not magnify the artifacts).
+    public func encodeArtifactReduction(_ source: MTLTexture, level: ArtifactReductionLevel, commandBuffer: MTLCommandBuffer) -> MTLTexture {
+        guard level != .off,
+              let out = scratch(.dering, width: source.width, height: source.height),
+              let enc = commandBuffer.makeComputeCommandEncoder() else { return source }
+        var p = level.parameters
+        enc.setComputePipelineState(deringPipeline)
+        enc.setTexture(source, index: 0)
+        enc.setTexture(out, index: 1)
+        enc.setBytes(&p, length: MemoryLayout<SIMD2<Float>>.size, index: 0)
+        dispatch(enc, pipeline: deringPipeline, width: source.width, height: source.height)
+        enc.endEncoding()
+        return out
+    }
+
+    /// Temporal stabilisation: blends with the previous output where the picture is static, with a
+    /// neighbourhood clamp so moving edges never ghost. Uses only past frames (no added latency).
+    public func encodeTemporalDenoise(_ source: MTLTexture, commandBuffer: MTLCommandBuffer) -> MTLTexture {
+        guard let a = scratch(.temporalA, width: source.width, height: source.height),
+              let b = scratch(.temporalB, width: source.width, height: source.height),
+              let enc = commandBuffer.makeComputeCommandEncoder() else { return source }
+        let history = historyIsA ? a : b
+        let out = historyIsA ? b : a
+        var strength: Float = historyValid ? 0.55 : 0
+        enc.setComputePipelineState(temporalPipeline)
+        enc.setTexture(source, index: 0)
+        enc.setTexture(history, index: 1)
+        enc.setTexture(out, index: 2)
+        enc.setBytes(&strength, length: 4, index: 0)
+        dispatch(enc, pipeline: temporalPipeline, width: source.width, height: source.height)
+        enc.endEncoding()
+        historyIsA.toggle()
+        historyValid = true
+        return out
+    }
+
+    /// Forgets the temporal history (new stream, resolution change, filter switched off).
+    public func resetTemporalHistory() {
+        historyValid = false
+    }
+
     /// Upscales `source` to `width`×`height` with the chosen technology. Returns the texture to display.
     public func encodeUpscale(
         _ source: MTLTexture,
@@ -244,12 +502,10 @@ public final class MetalImagePipeline: @unchecked Sendable {
         guard upscaler != .off, width > source.width || height > source.height, width > 0, height > 0 else {
             return source
         }
-        switch upscaler {
-        case .off:
-            return source
-        case .fsr1:
-            guard let easuOut = scratch("easu", width: width, height: height),
-                  let rcasOut = scratch("rcas", width: width, height: height),
+        let useFSR = upscaler == .fsr1 || !supportsMetalFXSpatial
+        if useFSR {
+            guard let easuOut = scratch(.easu, width: width, height: height),
+                  let rcasOut = scratch(.rcas, width: width, height: height),
                   let enc = commandBuffer.makeComputeCommandEncoder() else { return source }
             var p = SIMD4<Float>(Float(source.width), Float(source.height), Float(width), Float(height))
             enc.setComputePipelineState(easuPipeline)
@@ -257,7 +513,11 @@ public final class MetalImagePipeline: @unchecked Sendable {
             enc.setTexture(easuOut, index: 1)
             enc.setBytes(&p, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
             dispatch(enc, pipeline: easuPipeline, width: width, height: height)
-            // RCAS: sharpness in [0,1] -> attenuation stops (0 = sharpest)
+            if sharpness <= 0.001 {
+                enc.endEncoding()
+                return easuOut
+            }
+            // RCAS: sharpness in [0,1] -> attenuation stops (FSR convention: 0 stop = sharpest, 2 = soft).
             var sharp = exp2(-(1.0 - max(0, min(1, sharpness))) * 2.0)
             enc.setComputePipelineState(rcasPipeline)
             enc.setTexture(easuOut, index: 0)
@@ -266,45 +526,52 @@ public final class MetalImagePipeline: @unchecked Sendable {
             dispatch(enc, pipeline: rcasPipeline, width: width, height: height)
             enc.endEncoding()
             return rcasOut
-        case .metalFXSpatial:
-            let key = (source.width, source.height, width, height)
-            if spatialScaler == nil || spatialKey != key {
-                let d = MTLFXSpatialScalerDescriptor()
-                d.colorTextureFormat = .rgba16Float
-                d.outputTextureFormat = .rgba16Float
-                d.inputWidth = source.width
-                d.inputHeight = source.height
-                d.outputWidth = width
-                d.outputHeight = height
-                d.colorProcessingMode = .perceptual
-                spatialScaler = d.makeSpatialScaler(device: device)
-                spatialKey = key
-            }
-            guard let scaler = spatialScaler,
-                  let out = scratch("mfx", width: width, height: height, usage: scaler.outputTextureUsage.union([.shaderRead, .renderTarget])) else {
-                return source
-            }
-            scaler.colorTexture = source
-            scaler.outputTexture = out
-            scaler.inputContentWidth = source.width
-            scaler.inputContentHeight = source.height
-            scaler.encode(commandBuffer: commandBuffer)
-            return out
         }
+        let key = (source.width, source.height, width, height)
+        if spatialScaler == nil || spatialKey != key {
+            let d = MTLFXSpatialScalerDescriptor()
+            d.colorTextureFormat = .rgba16Float
+            d.outputTextureFormat = .rgba16Float
+            d.inputWidth = source.width
+            d.inputHeight = source.height
+            d.outputWidth = width
+            d.outputHeight = height
+            // Our frames are gamma-encoded (perceptual), as MetalFX expects in this mode.
+            d.colorProcessingMode = .perceptual
+            spatialScaler = d.makeSpatialScaler(device: device)
+            spatialKey = key
+        }
+        guard let scaler = spatialScaler,
+              let out = scratch(.mfx, width: width, height: height, usage: scaler.outputTextureUsage.union([.shaderRead, .renderTarget])) else {
+            return source
+        }
+        scaler.colorTexture = source
+        scaler.outputTexture = out
+        scaler.inputContentWidth = source.width
+        scaler.inputContentHeight = source.height
+        scaler.encode(commandBuffer: commandBuffer)
+        return out
     }
 
     /// Draws `texture` into `target` inside `viewport` (letterboxing done by the caller's viewport), clearing to black.
-    public func encodeDraw(_ texture: MTLTexture, to target: MTLTexture, viewport: MTLViewport, commandBuffer: MTLCommandBuffer) {
+    /// The filter resamples to the viewport (Catmull-Rom when enlarging); dithering hides banding on 8/10-bit outputs.
+    public func encodeDraw(_ texture: MTLTexture, to target: MTLTexture, viewport: MTLViewport, commandBuffer: MTLCommandBuffer, filter: DrawFilter? = nil) {
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
         rp.colorAttachments[0].loadAction = .clear
         rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         rp.colorAttachments[0].storeAction = .store
         guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: rp) else { return }
+        let exact = abs(viewport.width - Double(texture.width)) < 0.5 && abs(viewport.height - Double(texture.height)) < 0.5
+        let enlarging = viewport.width > Double(texture.width) + 0.5 || viewport.height > Double(texture.height) + 0.5
+        let mode = filter ?? (exact ? .nearest : (enlarging ? .catmullRom : .bilinear))
+        let ditherLevels: Float = target.pixelFormat == .bgr10a2Unorm || target.pixelFormat == .rgb10a2Unorm ? 1023 : 255
+        var params = SIMD4<Float>(Float(mode.rawValue), 1 / ditherLevels, Float(texture.width), Float(texture.height))
         enc.setRenderPipelineState(drawPipeline)
         enc.setViewport(viewport)
         enc.setFragmentTexture(texture, index: 0)
         enc.setFragmentSamplerState(linearSampler, index: 0)
+        enc.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
     }
@@ -312,7 +579,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
     private func dispatch(_ enc: MTLComputeCommandEncoder, pipeline: MTLComputePipelineState, width: Int, height: Int) {
         let w = pipeline.threadExecutionWidth
         let h = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
-        enc.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+        enc.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: w, height: min(h, 8), depth: 1))
     }
 
     // MARK: Shaders (compiled at runtime: no Metal toolchain step needed in the build)
@@ -321,26 +588,70 @@ public final class MetalImagePipeline: @unchecked Sendable {
     #include <metal_stdlib>
     using namespace metal;
 
-    // ---- Decoded frame -> RGBA (BT.709) ----
-    kernel void dsYUVToRGB(texture2d<float, access::sample> lumaTex [[texture(0)]],
+    static float dsLuma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+    // ---- Decoded frame -> RGB, using the stream's own matrix / range / bit depth ----
+    struct DSYUVParams {
+        float4 code;    // x: normalised -> code value, y: Y offset, z: Y range
+        float4 chroma;  // x: C offset, y: C range, z/w: chroma siting shift (in chroma samples)
+        float4 matrix;  // x: Cr->R, y: Cb->G, z: Cr->G, w: Cb->B
+    };
+
+    static float4 dsCatmullRomWeights(float t) {
+        return float4(t * (-0.5 + t * (1.0 - 0.5 * t)),
+                      1.0 + t * t * (-2.5 + 1.5 * t),
+                      t * (0.5 + t * (2.0 - 1.5 * t)),
+                      t * t * (-0.5 + 0.5 * t));
+    }
+
+    // Catmull-Rom of a 2-channel texture in 9 bilinear taps, at continuous texel index `pos`
+    // (integer = texel centre), clamped to the 2x2 nearest samples (no ringing).
+    static float2 dsChromaCatmullRom(texture2d<float, access::sample> tex, sampler s, float2 pos) {
+        float2 size = float2(tex.get_width(), tex.get_height());
+        float2 samplePos = pos + 0.5;
+        float2 texPos1 = floor(samplePos - 0.5) + 0.5;
+        float2 f = samplePos - texPos1;
+        float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+        float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+        float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+        float2 w3 = f * f * (-0.5 + 0.5 * f);
+        float2 w12 = w1 + w2;
+        float2 t0 = (texPos1 - 1.0) / size;
+        float2 t3 = (texPos1 + 2.0) / size;
+        float2 t12 = (texPos1 + w2 / w12) / size;
+        float2 r = float2(0.0);
+        r += tex.sample(s, float2(t0.x,  t0.y)).rg  * w0.x  * w0.y;
+        r += tex.sample(s, float2(t12.x, t0.y)).rg  * w12.x * w0.y;
+        r += tex.sample(s, float2(t3.x,  t0.y)).rg  * w3.x  * w0.y;
+        r += tex.sample(s, float2(t0.x,  t12.y)).rg * w0.x  * w12.y;
+        r += tex.sample(s, float2(t12.x, t12.y)).rg * w12.x * w12.y;
+        r += tex.sample(s, float2(t3.x,  t12.y)).rg * w3.x  * w12.y;
+        r += tex.sample(s, float2(t0.x,  t3.y)).rg  * w0.x  * w3.y;
+        r += tex.sample(s, float2(t12.x, t3.y)).rg  * w12.x * w3.y;
+        r += tex.sample(s, float2(t3.x,  t3.y)).rg  * w3.x  * w3.y;
+        float2 quad = (texPos1 + 0.5) / size;
+        float4 gx = tex.gather(s, quad, int2(0), component::x);
+        float4 gy = tex.gather(s, quad, int2(0), component::y);
+        float2 mn = float2(min(min(gx.x, gx.y), min(gx.z, gx.w)), min(min(gy.x, gy.y), min(gy.z, gy.w)));
+        float2 mx = float2(max(max(gx.x, gx.y), max(gx.z, gx.w)), max(max(gy.x, gy.y), max(gy.z, gy.w)));
+        return clamp(r, mn, mx);
+    }
+
+    kernel void dsYUVToRGB(texture2d<float, access::read> lumaTex [[texture(0)]],
                            texture2d<float, access::sample> chromaTex [[texture(1)]],
                            texture2d<float, access::write> outTex [[texture(2)]],
-                           constant uint &fullRange [[buffer(0)]],
+                           constant DSYUVParams &p [[buffer(0)]],
                            sampler s [[sampler(0)]],
                            uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
-        float2 uv = (float2(gid) + 0.5) / float2(outTex.get_width(), outTex.get_height());
-        float y = lumaTex.sample(s, uv).r;
-        float2 c = chromaTex.sample(s, uv).rg;
-        if (fullRange == 0) {
-            y = (y - 16.0 / 255.0) * (255.0 / 219.0);
-            c = (c - 128.0 / 255.0) * (255.0 / 224.0);
-        } else {
-            c -= 0.5;
-        }
-        float3 rgb = float3(y + 1.5748 * c.y,
-                            y - 0.1873 * c.x - 0.4681 * c.y,
-                            y + 1.8556 * c.x);
+        uint2 lp = min(gid, uint2(lumaTex.get_width() - 1, lumaTex.get_height() - 1));
+        float y = (lumaTex.read(lp).r * p.code.x - p.code.y) / p.code.z;
+        // 4:2:0 chroma upsampling at the true sample position (siting from the stream).
+        float2 cpos = float2(gid) * 0.5 - p.chroma.zw;
+        float2 c = (dsChromaCatmullRom(chromaTex, s, cpos) * p.code.x - p.chroma.x) / p.chroma.y;
+        float3 rgb = float3(y + p.matrix.x * c.y,
+                            y - p.matrix.y * c.x - p.matrix.z * c.y,
+                            y + p.matrix.w * c.x);
         outTex.write(float4(saturate(rgb), 1.0), gid);
     }
 
@@ -351,6 +662,71 @@ public final class MetalImagePipeline: @unchecked Sendable {
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
         float2 uv = (float2(gid) + 0.5) / float2(outTex.get_width(), outTex.get_height());
         outTex.write(float4(src.sample(s, uv).rgb, 1.0), gid);
+    }
+
+    // ---- Compression artifact reduction (ringing / mosquito noise / residual blocking) ----
+    // 5x5 bilateral filter: small differences (codec noise around edges, block steps in gradients) are
+    // averaged, large ones (real edges, textures) keep their weight ~0 and stay intact.
+    kernel void dsDering(texture2d<float, access::read> src [[texture(0)]],
+                         texture2d<float, access::write> dst [[texture(1)]],
+                         constant float2 &p [[buffer(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+        int2 sz = int2(src.get_width(), src.get_height());
+        if (int(gid.x) >= sz.x || int(gid.y) >= sz.y) return;
+        int2 m = sz - 1;
+        float3 c = src.read(gid).rgb;
+        float inv2s2 = 1.0 / (2.0 * p.x * p.x);
+        float3 acc = float3(0.0);
+        float wsum = 0.0;
+        float mn3 = 1e9, mx3 = -1e9, mn5 = 1e9, mx5 = -1e9;
+        for (int dy = -2; dy <= 2; dy++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                float3 s = src.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), m))).rgb;
+                float l = dsLuma(s);
+                mn5 = min(mn5, l); mx5 = max(mx5, l);
+                if (abs(dx) <= 1 && abs(dy) <= 1) { mn3 = min(mn3, l); mx3 = max(mx3, l); }
+                float3 d = s - c;
+                float dr = dot(d * d, float3(0.3, 0.55, 0.15));
+                float w = exp(-float(dx * dx + dy * dy) * 0.2222) * exp(-dr * inv2s2);
+                acc += s * w;
+                wsum += w;
+            }
+        }
+        // Only where codec noise is what we see: flat neighbourhood (block steps, banding, noise) or a
+        // flat side next to a strong edge (ringing / mosquito noise). Textured areas are left untouched.
+        float r3 = mx3 - mn3, r5 = mx5 - mn5;
+        float selfFlat = 1.0 - smoothstep(0.03, 0.09, r3);
+        float edgeNear = smoothstep(0.10, 0.25, r5);
+        float amount = selfFlat * mix(0.55, 1.0, edgeNear) * p.y;
+        dst.write(float4(mix(c, acc / wsum, amount), 1.0), gid);
+    }
+
+    // ---- Temporal stabilisation (anti-shimmer / temporal denoise, past frames only) ----
+    kernel void dsTemporal(texture2d<float, access::read> cur [[texture(0)]],
+                           texture2d<float, access::read> hist [[texture(1)]],
+                           texture2d<float, access::write> dst [[texture(2)]],
+                           constant float &strength [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+        int2 sz = int2(cur.get_width(), cur.get_height());
+        if (int(gid.x) >= sz.x || int(gid.y) >= sz.y) return;
+        int2 m = sz - 1;
+        float3 c = cur.read(gid).rgb;
+        if (strength <= 0.0) { dst.write(float4(c, 1.0), gid); return; }
+        float3 mn = c, mx = c;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                float3 s = cur.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), m))).rgb;
+                mn = min(mn, s); mx = max(mx, s);
+            }
+        }
+        float3 h = hist.read(gid).rgb;
+        // Large change = motion or scene cut: trust the current frame. Textured areas are skipped too:
+        // there a sub-pixel move would blur real detail, while flat areas are where codec noise shimmers.
+        float diff = abs(dsLuma(h) - dsLuma(c));
+        float texture = smoothstep(0.06, 0.16, dsLuma(mx) - dsLuma(mn));
+        float w = strength * (1.0 - smoothstep(0.008, 0.04, diff)) * (1.0 - texture);
+        float3 hc = clamp(h, mn, mx);
+        dst.write(float4(mix(c, hc, w), 1.0), gid);
     }
 
     // ---- AMD FidelityFX Super Resolution 1.0 (MIT licence) — EASU, ported to Metal ----
@@ -459,7 +835,9 @@ public final class MetalImagePipeline: @unchecked Sendable {
         dst.write(float4(pix, 1.0), gid);
     }
 
-    // ---- AMD FSR 1.0 — RCAS (robust contrast-adaptive sharpening) ----
+    // ---- AMD FSR 1.0 — RCAS (robust contrast-adaptive sharpening) with FSR_RCAS_DENOISE ----
+    // The denoise term lowers sharpening where the centre pixel is noise rather than an edge: on a
+    // compressed stream this keeps RCAS from amplifying macroblocks and mosquito noise.
     kernel void dsFsrRcas(texture2d<float, access::read> src [[texture(0)]],
                           texture2d<float, access::write> dst [[texture(1)]],
                           constant float &sharpness [[buffer(0)]],
@@ -473,6 +851,11 @@ public final class MetalImagePipeline: @unchecked Sendable {
         float3 e = src.read(uint2(p)).rgb;
         float3 f = src.read(uint2(clamp(p + int2(1, 0), int2(0), m))).rgb;
         float3 h = src.read(uint2(clamp(p + int2(0, 1), int2(0), m))).rgb;
+        float bL = fsrLuma(b), dL = fsrLuma(d), eL = fsrLuma(e), fL = fsrLuma(f), hL = fsrLuma(h);
+        float nz = 0.25 * (bL + dL + fL + hL) - eL;
+        float range = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
+        nz = saturate(abs(nz) / max(range, 1e-5));
+        nz = -0.5 * nz + 1.0;
         float3 mn4 = min(min(b, d), min(f, h));
         float3 mx4 = max(max(b, d), max(f, h));
         float2 peakC = float2(1.0, -4.0);
@@ -480,12 +863,13 @@ public final class MetalImagePipeline: @unchecked Sendable {
         float3 hitMax = (peakC.x - max(mx4, e)) / min(4.0 * mn4 + peakC.y, -1e-5);
         float3 lobeRGB = max(-hitMin, hitMax);
         float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * sharpness;
+        lobe *= nz;
         float rcpL = 1.0 / (4.0 * lobe + 1.0);
         float3 pix = (lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpL;
         dst.write(float4(saturate(pix), 1.0), gid);
     }
 
-    // ---- Final draw ----
+    // ---- Final draw: resampling to the viewport + dithering ----
     struct DSVOut { float4 pos [[position]]; float2 uv; };
     vertex DSVOut dsFullscreenVertex(uint vid [[vertex_id]]) {
         float2 pos = float2((vid << 1) & 2, vid & 2);
@@ -494,13 +878,57 @@ public final class MetalImagePipeline: @unchecked Sendable {
         o.uv = float2(pos.x, 1.0 - pos.y);
         return o;
     }
+
+    // Catmull-Rom bicubic in 9 bilinear taps (sharper than bilinear when enlarging).
+    static float3 dsSampleCatmullRom(texture2d<float> tex, sampler s, float2 uv, float2 size) {
+        float2 samplePos = uv * size;
+        float2 texPos1 = floor(samplePos - 0.5) + 0.5;
+        float2 f = samplePos - texPos1;
+        float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+        float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+        float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+        float2 w3 = f * f * (-0.5 + 0.5 * f);
+        float2 w12 = w1 + w2;
+        float2 offset12 = w2 / w12;
+        float2 texPos0 = (texPos1 - 1.0) / size;
+        float2 texPos3 = (texPos1 + 2.0) / size;
+        float2 texPos12 = (texPos1 + offset12) / size;
+        float3 r = float3(0.0);
+        r += tex.sample(s, float2(texPos0.x,  texPos0.y)).rgb  * w0.x  * w0.y;
+        r += tex.sample(s, float2(texPos12.x, texPos0.y)).rgb  * w12.x * w0.y;
+        r += tex.sample(s, float2(texPos3.x,  texPos0.y)).rgb  * w3.x  * w0.y;
+        r += tex.sample(s, float2(texPos0.x,  texPos12.y)).rgb * w0.x  * w12.y;
+        r += tex.sample(s, float2(texPos12.x, texPos12.y)).rgb * w12.x * w12.y;
+        r += tex.sample(s, float2(texPos3.x,  texPos12.y)).rgb * w3.x  * w12.y;
+        r += tex.sample(s, float2(texPos0.x,  texPos3.y)).rgb  * w0.x  * w3.y;
+        r += tex.sample(s, float2(texPos12.x, texPos3.y)).rgb  * w12.x * w3.y;
+        r += tex.sample(s, float2(texPos3.x,  texPos3.y)).rgb  * w3.x  * w3.y;
+        return r;
+    }
+
     fragment float4 dsFullscreenFragment(DSVOut in [[stage_in]],
                                          texture2d<float> tex [[texture(0)]],
-                                         sampler s [[sampler(0)]]) {
-        return float4(tex.sample(s, in.uv).rgb, 1.0);
+                                         sampler s [[sampler(0)]],
+                                         constant float4 &p [[buffer(0)]]) {
+        float3 c;
+        uint mode = uint(p.x);
+        if (mode == 0u) {
+            c = tex.read(uint2(min(in.uv * p.zw, p.zw - 1.0))).rgb;
+        } else if (mode == 2u) {
+            c = dsSampleCatmullRom(tex, s, in.uv, p.zw);
+        } else {
+            c = tex.sample(s, in.uv).rgb;
+        }
+        // Triangular dither of one output step: no banding in skies / gradients after quantisation.
+        float2 q = in.pos.xy;
+        float n1 = fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453);
+        float n2 = fract(sin(dot(q, float2(39.3468, 11.1352))) * 24634.6345);
+        c += (n1 - n2) * p.y;
+        return float4(saturate(c), 1.0);
     }
     """
 }
+
 
 // MARK: - Frame generation engines
 
@@ -587,6 +1015,31 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
             completion(error == nil ? destBuffers.map { EnhancedFrame.pixelBuffer($0) } : nil)
         }
     }
+}
+
+/// A frame waiting in the jitter buffer, with the time its data was complete (for latency) and whether
+/// it is a decoded frame (false = interpolated by frame generation).
+struct PacedFrame {
+    let frame: EnhancedFrame
+    let receivedAt: CFTimeInterval
+    let isSource: Bool
+}
+
+/// Measurements of the Metal presentation path.
+public struct PresenterDiagnostics: Sendable {
+    public var presentedFPS: Double = 0
+    /// GPU time of one presented frame (conversion, filters, upscaling, draw), smoothed.
+    public var gpuMs: Double = 0
+    /// Complete frame received → frame on screen, smoothed.
+    public var latencyMs: Double = 0
+    public var jitterBufferMs: Double = 0
+    public var sourceWidth = 0, sourceHeight = 0
+    /// Size the upscaler rendered at (= source when no upscaling ran).
+    public var renderWidth = 0, renderHeight = 0
+    /// Pixel size of the picture on screen.
+    public var outputWidth = 0, outputHeight = 0
+    public var upscalerActive = false
+    public var metalFXAvailable = false
 }
 
 // MARK: - Frame pacing
@@ -744,8 +1197,17 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     private var displayLink: CAMetalDisplayLink?
     private var linkThread: Thread?
 
-    private var pacer = FramePacer<EnhancedFrame>(nominalInterval: 1.0 / 60.0)
-    private var lastShown: EnhancedFrame?
+    private var pacer = FramePacer<PacedFrame>(nominalInterval: 1.0 / 60.0)
+    private var lastShown: PacedFrame?
+    /// Last source frame processed (conversion + filters + upscale) and its result: a redraw of the
+    /// same frame (resize, repeated refresh) reuses it instead of running the GPU chain again.
+    private var processedBuffer: CVPixelBuffer?
+    private var processedTexture: MTLTexture?
+    private var processedSettings: FrameEnhancementSettings?
+    private var processedTarget: (Int, Int) = (0, 0)
+    private var diagnosticsState = PresenterDiagnostics()
+    private var emaGPUms: Double = 0
+    private var emaLatencyMs: Double = 0
     private var needsRedraw = false
     private var lastTarget: CFTimeInterval = 0
     /// Presentations that missed their target refresh (drives the 1 → 2 frame-latency fallback).
@@ -822,7 +1284,11 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     public func attach(layer: CAMetalLayer) {
         if self.layer === layer { return }
         layer.device = pipeline.device
-        layer.pixelFormat = .bgra8Unorm
+        // 10-bit drawable + an explicit colour space: the stream is BT.709/sRGB, and without a colour
+        // space Core Animation shows the values as-is on Display P3 screens (oversaturated picture).
+        layer.pixelFormat = pipeline.drawablePixelFormat
+        layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        layer.wantsExtendedDynamicRangeContent = false
         layer.framebufferOnly = true
         layer.isOpaque = true
         layer.maximumDrawableCount = 3
@@ -841,6 +1307,13 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         pacer.reset()
         pacer.nominalInterval = 1.0 / Double(max(streamFPS, 1))
         lastShown = nil
+        processedBuffer = nil
+        processedTexture = nil
+        processedSettings = nil
+        emaGPUms = 0
+        emaLatencyMs = 0
+        diagnosticsState = PresenterDiagnostics()
+        pipeline.resetTemporalHistory()
         previousSource = nil
         emaGenerationTime = 0
         generationSamples = 0
@@ -920,6 +1393,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         let lead = max(0, target - now)
         pacer.leadTime = lead > pacer.leadTime ? lead : pacer.leadTime * 0.995 + lead * 0.005
         var chosen = pacer.select(target: target)
+        let fresh = chosen != nil
         if chosen == nil && needsRedraw { chosen = lastShown }
         if let chosen { lastShown = chosen }
         needsRedraw = false
@@ -933,22 +1407,31 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         os_unfair_lock_unlock(lock)
         if raiseLatency { link.preferredFrameLatency = 2 }
         guard let frame = chosen else { return }
-        if link.preferredFrameLatency < 2 {
-            let period = pacer.refreshPeriod
+        let checkLateness = link.preferredFrameLatency < 2
+        let period = pacer.refreshPeriod
+        let measureLatency = fresh && frame.isSource
+        let receivedAt = frame.receivedAt
+        if checkLateness || measureLatency {
             update.drawable.addPresentedHandler { [weak self] drawable in
                 guard let self, drawable.presentedTime > 0 else { return }
-                let late = drawable.presentedTime - target > period * 0.5
                 os_unfair_lock_lock(self.lock)
+                if measureLatency {
+                    // Arrival of the complete frame → photons: decode + jitter buffer + GPU + display.
+                    let ms = (drawable.presentedTime - receivedAt) * 1000
+                    if ms > 0 && ms < 1000 {
+                        self.emaLatencyMs = self.emaLatencyMs == 0 ? ms : self.emaLatencyMs * 0.9 + ms * 0.1
+                    }
+                }
+                guard checkLateness else { os_unfair_lock_unlock(self.lock); return }
+                let late = drawable.presentedTime - target > period * 0.5
                 self.checkedPresentations += 1
                 if late { self.latePresentations += 1 }
                 let checked = self.checkedPresentations, lateCount = self.latePresentations
                 if checked >= 240 { self.checkedPresentations = 0; self.latePresentations = 0 }
-                os_unfair_lock_unlock(self.lock)
                 if checked >= 240, Double(lateCount) / Double(checked) > 0.05 {
-                    os_unfair_lock_lock(self.lock)
                     self.needsHigherFrameLatency = true
-                    os_unfair_lock_unlock(self.lock)
                 }
+                os_unfair_lock_unlock(self.lock)
             }
         }
         render(frame, drawable: update.drawable, settings: s, mode: mode)
@@ -961,37 +1444,92 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         }
     }
 
-    private func render(_ frame: EnhancedFrame, drawable: CAMetalDrawable, settings s: FrameEnhancementSettings, mode: VideoDisplayMode) {
+    private func render(_ paced: PacedFrame, drawable: CAMetalDrawable, settings s: FrameEnhancementSettings, mode: VideoDisplayMode) {
         guard let cb = pipeline.queue.makeCommandBuffer() else { return }
         var keep: [AnyObject] = []
-        let source: MTLTexture
-        switch frame {
-        case .texture(let t):
-            source = t
-        case .pixelBuffer(let pb):
-            let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
-            if workingTexture?.width != w || workingTexture?.height != h {
-                workingTexture = pipeline.makeTexture(width: w, height: h)
+        let target = drawable.texture
+        let targetSize = (target.width, target.height)
+        var display: MTLTexture
+        var sourceSize: (Int, Int)
+
+        if case .pixelBuffer(let pb) = paced.frame, pb === processedBuffer, let cached = processedTexture,
+           processedSettings == s, processedTarget == targetSize {
+            // Same frame shown again (resize, repeated refresh): no conversion / filtering / upscaling.
+            display = cached
+            sourceSize = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
+            keep = [pb]
+        } else {
+            let source: MTLTexture
+            switch paced.frame {
+            case .texture(let t):
+                source = t
+            case .pixelBuffer(let pb):
+                let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+                if workingTexture?.width != w || workingTexture?.height != h {
+                    workingTexture = pipeline.makeTexture(width: w, height: h)
+                    pipeline.resetTemporalHistory()
+                }
+                guard let work = workingTexture, let k = pipeline.encodeConversion(pb, into: work, commandBuffer: cb) else { return }
+                keep = k + [pb]
+                source = work
             }
-            guard let work = workingTexture, let k = pipeline.encodeConversion(pb, into: work, commandBuffer: cb) else { return }
-            keep = k + [pb]
-            source = work
+            sourceSize = (source.width, source.height)
+            var image = pipeline.encodeArtifactReduction(source, level: s.artifactReduction, commandBuffer: cb)
+            // Temporal filtering only on decoded frames: interpolated frames would feed it twice.
+            let temporal = s.temporalDenoise && s.frameGeneration == .off
+            if temporal && paced.isSource {
+                image = pipeline.encodeTemporalDenoise(image, commandBuffer: cb)
+            } else if !temporal {
+                pipeline.resetTemporalHistory()
+            }
+            let vp = Self.viewport(source: sourceSize, target: targetSize, mode: mode)
+            let up = s.upscaleTarget(source: sourceSize, viewport: (Int(vp.width.rounded()), Int(vp.height.rounded())))
+            display = pipeline.encodeUpscale(image, upscaler: s.upscaler, width: up.0, height: up.1, sharpness: s.sharpness, commandBuffer: cb)
+            if case .pixelBuffer(let pb) = paced.frame {
+                processedBuffer = pb
+                processedTexture = display
+                processedSettings = s
+                processedTarget = targetSize
+            }
+            pipeline.flushTextureCacheIfNeeded()
         }
 
-        let target = drawable.texture
-        let viewport = Self.viewport(source: (source.width, source.height), target: (target.width, target.height), mode: mode)
-        let upscaled = pipeline.encodeUpscale(
-            source,
-            upscaler: s.upscaler,
-            width: Int(viewport.width.rounded()),
-            height: Int(viewport.height.rounded()),
-            sharpness: s.sharpness,
-            commandBuffer: cb
-        )
-        pipeline.encodeDraw(upscaled, to: target, viewport: viewport, commandBuffer: cb)
+        let viewport = Self.viewport(source: sourceSize, target: targetSize, mode: mode)
+        pipeline.encodeDraw(display, to: target, viewport: viewport, commandBuffer: cb)
         cb.present(drawable)
-        cb.addCompletedHandler { _ in _ = keep }
+        let upscaled = display.width > sourceSize.0 || display.height > sourceSize.1
+        let renderSize = (display.width, display.height)
+        cb.addCompletedHandler { [weak self] buffer in
+            _ = keep
+            guard let self, buffer.status == .completed else { return }
+            let ms = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+            os_unfair_lock_lock(self.lock)
+            if ms > 0 && ms < 200 {
+                self.emaGPUms = self.emaGPUms == 0 ? ms : self.emaGPUms * 0.9 + ms * 0.1
+            }
+            self.diagnosticsState.sourceWidth = sourceSize.0
+            self.diagnosticsState.sourceHeight = sourceSize.1
+            self.diagnosticsState.renderWidth = renderSize.0
+            self.diagnosticsState.renderHeight = renderSize.1
+            self.diagnosticsState.outputWidth = Int(viewport.width.rounded())
+            self.diagnosticsState.outputHeight = Int(viewport.height.rounded())
+            self.diagnosticsState.upscalerActive = upscaled
+            os_unfair_lock_unlock(self.lock)
+        }
         cb.commit()
+    }
+
+    /// Live measurements of the Metal presentation path (for the diagnostics overlay).
+    public var diagnostics: PresenterDiagnostics {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
+        var d = diagnosticsState
+        d.presentedFPS = presentedFPS
+        d.gpuMs = emaGPUms
+        d.latencyMs = emaLatencyMs
+        d.jitterBufferMs = pacer.delay * 1000
+        d.metalFXAvailable = pipeline.supportsMetalFXSpatial
+        return d
     }
 
     static func viewport(source: (Int, Int), target: (Int, Int), mode: VideoDisplayMode) -> MTLViewport {
@@ -1014,7 +1552,8 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     // MARK: Frame intake (decode thread)
 
     /// Called for every decoded frame. `slots` = 1 + frames the console sent but that never reached us.
-    public func submit(_ pixelBuffer: CVPixelBuffer, slots: Int = 1) {
+    public func submit(_ pixelBuffer: CVPixelBuffer, slots: Int = 1, receivedAt: CFTimeInterval? = nil) {
+        let arrival = receivedAt ?? CACurrentMediaTime()
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
         let (previousSlot, currentSlot) = pacer.slot(forArrival: now, slots: slots)
@@ -1047,7 +1586,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         let shouldGenerate = multiplier > 1 && sameSize && pendingJobs < 2
         let throughQueue = s.frameGeneration != .off
         if !throughQueue {
-            pacer.enqueue([.pixelBuffer(pixelBuffer)], previous: previousSlot, current: currentSlot, now: now)
+            pacer.enqueue([PacedFrame(frame: .pixelBuffer(pixelBuffer), receivedAt: arrival, isSource: true)], previous: previousSlot, current: currentSlot, now: now)
             os_unfair_lock_unlock(lock)
             return
         }
@@ -1072,10 +1611,12 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
                 }
             }
             frames.append(.pixelBuffer(pixelBuffer))
+            var paced = frames.dropLast().map { PacedFrame(frame: $0, receivedAt: arrival, isSource: false) }
+            paced.append(PacedFrame(frame: .pixelBuffer(pixelBuffer), receivedAt: arrival, isSource: true))
             os_unfair_lock_lock(self.lock)
             self.pendingJobs -= 1
             if jobEpoch == self.epoch {
-                self.pacer.enqueue(frames, previous: previousSlot, current: currentSlot, now: CACurrentMediaTime())
+                self.pacer.enqueue(paced, previous: previousSlot, current: currentSlot, now: CACurrentMediaTime())
             }
             os_unfair_lock_unlock(self.lock)
         }
