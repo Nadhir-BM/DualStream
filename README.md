@@ -89,7 +89,7 @@ Two options: **DualStream Motion Flow** (Metal optical flow, every Mac) or **App
 <td width="50%" valign="top">
 
 ### 🔍 AMD FSR & MetalFX
-Upscaling and sharpening with **AMD FidelityFX Super Resolution 1** (every Mac) or **Apple MetalFX Upscaling**, up to your display's native resolution.
+Upscaling and sharpening with **AMD FidelityFX Super Resolution 1** (every Mac, 5 quality levels) or **Apple MetalFX Upscaling**, up to your display's native resolution. Quality profiles, compression artifact reduction and an in-game diagnostics panel: see [VIDEO_QUALITY.md](VIDEO_QUALITY.md).
 
 </td>
 </tr>
@@ -193,7 +193,7 @@ Download the latest version from the [releases page](https://github.com/Nadhir-B
 swift test
 
 # Release build + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.1
+./Scripts/build_dmg.sh 1.0.3
 ```
 
 Requirements: macOS 14+, Xcode 15+, Apple Silicon Mac.

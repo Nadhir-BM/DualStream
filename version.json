@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.1",
-  "name": "DualStream v1.0.1",
-  "body": "Nouveau : choix de la langue dans l'app (Langue du système, Français, English), dans l'onglet Langue & Style. Toute l'interface change de langue immédiatement, sans redémarrer. Les menus système de macOS suivent au prochain lancement ; les journaux de diagnostic restent en français.",
+  "tag_name": "v1.0.3",
+  "name": "DualStream v1.0.3",
+  "body": "Qualité vidéo : couleurs corrigées sur les écrans P3, conversion des couleurs lue dans le flux, niveaux FSR (×1,3 à ×3,0) avec netteté anti-bruit, réduction des artefacts de compression, profils de qualité selon votre Mac et panneau de diagnostic en jeu (Réglages › Vidéo › Qualité vidéo). / Video quality: correct colours on P3 screens, stream-accurate colour conversion, FSR levels (×1.3 to ×3.0) with denoised sharpening, compression artifact reduction, quality profiles based on your Mac and an in-game diagnostics panel.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.1.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.1.dmg"
+      "name": "DualStream-v1.0.3.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.3.dmg"
     },
     {
-      "name": "DualStream-v1.0.1.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.1.zip"
+      "name": "DualStream-v1.0.3.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.3.zip"
     }
   ]
 }

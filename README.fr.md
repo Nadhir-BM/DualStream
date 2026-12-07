@@ -92,7 +92,7 @@ Deux technologies au choix : **DualStream Motion Flow** (flux optique Metal, tou
 <td width="50%" valign="top">
 
 ### 🔍 AMD FSR & MetalFX
-Agrandissement et netteté avec **AMD FidelityFX Super Resolution 1** (tous les Mac) ou **Apple MetalFX Upscaling**, jusqu'à la résolution native de votre écran.
+Agrandissement et netteté avec **AMD FidelityFX Super Resolution 1** (tous les Mac, 5 niveaux de qualité) ou **Apple MetalFX Upscaling**, jusqu'à la résolution native de votre écran. Profils de qualité, réduction des artefacts de compression et panneau de diagnostic en jeu : voir [VIDEO_QUALITY.fr.md](VIDEO_QUALITY.fr.md).
 
 </td>
 </tr>
@@ -193,7 +193,7 @@ Téléchargez la dernière version depuis la [page des versions](https://github.
 swift test
 
 # Build Release + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.1
+./Scripts/build_dmg.sh 1.0.3
 ```
 
 Prérequis : macOS 14+, Xcode 15+, Mac Apple Silicon.
