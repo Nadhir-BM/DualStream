@@ -3,6 +3,7 @@ import DualStreamKit
 
 public struct ManualEndpointModal: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var hostAddress: String = ""

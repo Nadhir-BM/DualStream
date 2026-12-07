@@ -20,11 +20,11 @@ enum FreeboxClient {
 
         var errorDescription: String? {
             switch self {
-            case .notFreebox: return "Aucune Freebox détectée sur ce réseau."
-            case .denied: return "Autorisation refusée sur l'écran de la Freebox."
-            case .timeout: return "Pas de réponse sur l'écran de la Freebox (délai dépassé)."
+            case .notFreebox: return L("Aucune Freebox détectée sur ce réseau.")
+            case .denied: return L("Autorisation refusée sur l'écran de la Freebox.")
+            case .timeout: return L("Pas de réponse sur l'écran de la Freebox (délai dépassé).")
             case .missingSettingsPermission:
-                return "La Freebox n'autorise pas encore DualStream à modifier ses réglages. Sur mafreebox.freebox.fr : Paramètres de la Freebox → Gestion des accès → onglet Applications → DualStream → cochez « Modification des réglages de la Freebox », puis réessayez."
+                return L("La Freebox n'autorise pas encore DualStream à modifier ses réglages. Sur mafreebox.freebox.fr : Paramètres de la Freebox → Gestion des accès → onglet Applications → DualStream → cochez « Modification des réglages de la Freebox », puis réessayez.")
             case .api(let message): return "Freebox : \(message)"
             }
         }
@@ -88,7 +88,7 @@ enum FreeboxClient {
             let auth: Auth = try await call(base, "login/authorize/", method: "POST", body: [
                 "app_id": appID, "app_name": "DualStream", "app_version": "1", "device_name": device
             ])
-            onProgress("Sur l'écran de la Freebox Server, appuyez sur la flèche › pour autoriser DualStream…")
+            onProgress(L("Sur l'écran de la Freebox Server, appuyez sur la flèche › pour autoriser DualStream…"))
             struct Track: Decodable { let status: String }
             let deadline = Date().addingTimeInterval(120)
             while true {

@@ -85,19 +85,19 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
         switch state {
         case .ready:
             if let app = runningAppTitle, !app.isEmpty {
-                return "En jeu • \(app)"
+                return L("En jeu • %@", app)
             }
-            return isAvailableOnLAN ? "Allumée • Prête (LAN)" : "En ligne • Compte PSN"
+            return isAvailableOnLAN ? L("Allumée • Prête (LAN)") : L("En ligne • Compte PSN")
         case .standby:
-            return isAvailableOnLAN ? "Mode repos (LAN)" : "Mode repos • Compte PSN"
+            return isAvailableOnLAN ? L("Mode repos (LAN)") : L("Mode repos • Compte PSN")
         case .unknown:
             if isCloudLinked {
-                return "Compte PSN • Jeu à distance"
+                return L("Compte PSN • Jeu à distance")
             }
             if isManual {
-                return "Hôte manuel"
+                return L("Hôte manuel")
             }
-            return isPaired ? "Enregistrée • Hors réseau local" : "Hors ligne"
+            return isPaired ? L("Enregistrée • Hors réseau local") : L("Hors ligne")
         }
     }
 }

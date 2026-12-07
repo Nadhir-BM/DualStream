@@ -55,6 +55,8 @@
 		84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in DualStream_res */ = {isa = PBXBuildFile; fileRef = AF7463A94F0C1411B2A00070 /* AppIcon.icns */; };
 		3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
 		F4DB4E41F231241090C4BD60 /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
+		A1B2C3D4E5F60718293A4B01 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B02 /* Localization.swift */; };
+		A1B2C3D4E5F60718293A4B03 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B04 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -129,6 +131,9 @@
 		BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libDualStreamKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		D6F4E47D6F8E9BCB9BE87B58 /* DualStream.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DualStream.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3F5114D38CAC6DA53DD76F00 /* DualStreamKitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DualStreamKitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D4E5F60718293A4B02 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Localization.swift"; path = "App/System/Localization.swift"; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B05 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "App/Resources/en.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B06 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = "App/Resources/fr.lproj/Localizable.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -182,6 +187,7 @@
 				7B79D5AC399575770C8B81A9 /* SettingsStore.swift */,
 				6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */,
 				8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */,
+				A1B2C3D4E5F60718293A4B02 /* Localization.swift */,
 				5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */,
 				1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */,
 				D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */,
@@ -189,6 +195,7 @@
 				3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */,
 				1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */,
 				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
+				A1B2C3D4E5F60718293A4B04 /* Localizable.strings */,
 				18C3233B52FAE149CA1B7828 /* AppIcon-1.png */,
 				65435E9E5D87C51C35359EFC /* AppIcon-2.png */,
 				DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */,
@@ -337,6 +344,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in Resources */,
+				A1B2C3D4E5F60718293A4B03 /* Localizable.strings in Resources */,
 				7DC872504CB6A8BBB2659CCC /* AppIcon-1.png in Resources */,
 				0EB251CC05602B190B793532 /* AppIcon-2.png in Resources */,
 				7B966A27E092E2AB5C554D9E /* AppIcon-3.png in Resources */,
@@ -393,6 +401,7 @@
 				4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in Sources */,
 				82704B33CE3016061EC8C880 /* MacPowerManager.swift in Sources */,
 				71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in Sources */,
+				A1B2C3D4E5F60718293A4B01 /* Localization.swift in Sources */,
 				91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in Sources */,
 				5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in Sources */,
 				1B259889230C60301C3AECBA /* ManualEndpointModal.swift in Sources */,
@@ -424,6 +433,18 @@
 			targetProxy = 58ABA5C082189A29930B936C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		A1B2C3D4E5F60718293A4B04 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A1B2C3D4E5F60718293A4B05 /* en */,
+				A1B2C3D4E5F60718293A4B06 /* fr */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		969595A508627F35A110362C /* Debug */ = {

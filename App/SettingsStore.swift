@@ -25,12 +25,12 @@ public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .cyberCobalt: return "Néo-Verre 3D, anneau orbital & OLED"
-        case .stealthObsidian: return "Titane carbone 3D & néon saphir"
-        case .visionGlass: return "Coques givrées & aurora Sequoia"
-        case .titaniumPro: return "Titane brossé & touches rétro"
-        case .hyperWave: return "Ondes laser & double prisme 120 Hz"
-        case .studioCeramic: return "Céramique argent & orbe saphir"
+        case .cyberCobalt: return L("Néo-Verre 3D, anneau orbital & OLED")
+        case .stealthObsidian: return L("Titane carbone 3D & néon saphir")
+        case .visionGlass: return L("Coques givrées & aurora Sequoia")
+        case .titaniumPro: return L("Titane brossé & touches rétro")
+        case .hyperWave: return L("Ondes laser & double prisme 120 Hz")
+        case .studioCeramic: return L("Céramique argent & orbe saphir")
         }
     }
 
@@ -48,9 +48,9 @@ public enum VideoDisplayMode: String, Codable, CaseIterable, Identifiable, Senda
 
     public var label: String {
         switch self {
-        case .fit: return "Ajuster (16:9)"
-        case .fill: return "Remplir (Zoom)"
-        case .stretch: return "Étirer"
+        case .fit: return L("Ajuster (16:9)")
+        case .fill: return L("Remplir (Zoom)")
+        case .stretch: return L("Étirer")
         }
     }
 }
@@ -65,23 +65,23 @@ public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, S
 
     public var title: String {
         switch self {
-        case .appleSiliconUltraLowLatency: return "Équilibré"
-        case .maximumQuality: return "Qualité maximale (câble Ethernet)"
-        case .hdrCinema: return "HDR (écran compatible HDR)"
-        case .unstableWiFi: return "Wi-Fi faible / instable"
+        case .appleSiliconUltraLowLatency: return L("Équilibré")
+        case .maximumQuality: return L("Qualité maximale (câble Ethernet)")
+        case .hdrCinema: return L("HDR (écran compatible HDR)")
+        case .unstableWiFi: return L("Wi-Fi faible / instable")
         }
     }
 
     public var summary: String {
         switch self {
         case .appleSiliconUltraLowLatency:
-            return "1080p 60 FPS, 22 Mbps. Bon compromis qualité / stabilité."
+            return L("1080p 60 FPS, 22 Mbps. Bon compromis qualité / stabilité.")
         case .maximumQuality:
-            return "1080p 60 FPS, 30 Mbps. Image la plus nette, idéal en Ethernet ou Wi-Fi 6."
+            return L("1080p 60 FPS, 30 Mbps. Image la plus nette, idéal en Ethernet ou Wi-Fi 6.")
         case .hdrCinema:
-            return "1080p 60 FPS HDR, 28 Mbps. Pour les écrans HDR (MacBook Pro XDR…)."
+            return L("1080p 60 FPS HDR, 28 Mbps. Pour les écrans HDR (MacBook Pro XDR…).")
         case .unstableWiFi:
-            return "1080p 60 FPS, 12 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé."
+            return L("1080p 60 FPS, 12 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé.")
         }
     }
 }

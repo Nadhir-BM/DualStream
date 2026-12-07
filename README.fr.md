@@ -74,6 +74,9 @@ Connectez-vous à votre compte PlayStation directement dans l'app. Vos consoles 
 </td>
 <td width="50%" valign="top">
 
+### 🌍 Français ou anglais
+Choisissez la langue de l'interface dans **Langue & Style** : le changement est immédiat.
+
 ### 🔄 Mises à jour automatiques
 DualStream vous prévient quand une nouvelle version sort et l'installe en un clic. Vos consoles associées sont conservées.
 
@@ -190,7 +193,7 @@ Téléchargez la dernière version depuis la [page des versions](https://github.
 swift test
 
 # Build Release + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.0
+./Scripts/build_dmg.sh 1.0.1
 ```
 
 Prérequis : macOS 14+, Xcode 15+, Mac Apple Silicon.

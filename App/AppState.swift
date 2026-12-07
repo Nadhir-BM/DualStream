@@ -30,7 +30,7 @@ public final class AppState: ObservableObject {
 
     @Published public var isConnecting: Bool = false
     @Published public var isStreaming: Bool = false
-    @Published public var statusMessage: String = "Prêt"
+    @Published public var statusMessage: String = L("Prêt")
     @Published public var lastError: String? = nil
 
     @Published public var videoStats = VideoStreamStats()
@@ -320,13 +320,13 @@ public final class AppState: ObservableObject {
 
     public func wakeConsole(_ card: ConsoleCardModel) {
         guard let paired = card.pairedConsole else {
-            lastError = "Veuillez d'abord associer cette console avant de la réveiller."
+            lastError = L("Veuillez d'abord associer cette console avant de la réveiller.")
             return
         }
         let host = card.hostAddress
         let isPS5 = card.isPS5
         let registKey = paired.registKey
-        statusMessage = "Envoi du signal de réveil à \(card.name)…"
+        statusMessage = L("Envoi du signal de réveil à %@…", card.name)
         telemetryLogger.info("Envoi Wake-on-LAN vers \(host) (PS5=\(isPS5))", subsystem: "Discovery")
 
         Task.detached(priority: .userInitiated) {
@@ -338,7 +338,7 @@ public final class AppState: ObservableObject {
                 )
             } catch {
                 await MainActor.run { [weak self] in
-                    self?.lastError = "Échec du réveil : \(error.localizedDescription)"
+                    self?.lastError = L("Échec du réveil : %@", error.localizedDescription)
                 }
             }
         }
@@ -547,7 +547,7 @@ public final class AppState: ObservableObject {
     public func setUpPS4RemoteAccess(_ card: ConsoleCardModel, quiet: Bool = false) {
         guard let paired = card.pairedConsole, card.isAvailableOnLAN, !isSettingUpRemoteAccess else { return }
         isSettingUpRemoteAccess = true
-        if !quiet { remoteSetupMessage = "Ouverture de l'accès à distance pour \(paired.serverNickname)…" }
+        if !quiet { remoteSetupMessage = L("Ouverture de l'accès à distance pour %@…", paired.serverNickname) }
         let host = card.hostAddress, name = paired.serverNickname, mac = paired.serverMAC
         let storedToken = freeboxToken
         Task { [weak self] in
@@ -567,7 +567,7 @@ public final class AppState: ObservableObject {
                     failure = error.localizedDescription
                 }
             } else if result.forwardedPorts.isEmpty {
-                failure = "La box n'accepte pas l'ouverture automatique des ports (\(result.failure ?? "UPnP refusé")). Dans l'interface de la box, redirigez TCP 9295 et UDP 9295, 9296, 9297 et 987 vers \(host)."
+                failure = L("La box n'accepte pas l'ouverture automatique des ports (%@). Dans l'interface de la box, redirigez TCP 9295 et UDP 9295, 9296, 9297 et 987 vers %@.", L(result.failure ?? "UPnP refusé"), host)
             }
             let reachable = await Self.probeRemote(result.publicAddress, shifted: result.portsShifted)
             guard let self else { return }
@@ -586,12 +586,12 @@ public final class AppState: ObservableObject {
                 self.remoteSetupMessage = failure
             } else if reachable {
                 self.ps4NeedingRemoteSetup = nil
-                self.remoteSetupMessage = "\(name) est accessible à distance : depuis un autre réseau, cliquez simplement sur Jouer."
+                self.remoteSetupMessage = L("%@ est accessible à distance : depuis un autre réseau, cliquez simplement sur Jouer.", name)
             } else if !result.forwardedPorts.isEmpty {
                 self.ps4NeedingRemoteSetup = nil
-                self.remoteSetupMessage = "Accès à distance prêt pour \(name) (ports ouverts sur \(result.routerName ?? "la box")). Hors de chez vous, cliquez sur Jouer. Gardez la PS4 en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau »."
+                self.remoteSetupMessage = L("Accès à distance prêt pour %@ (ports ouverts sur %@). Hors de chez vous, cliquez sur Jouer. Gardez la PS4 en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ».", name, result.routerName ?? L("la box"))
             } else {
-                self.remoteSetupMessage = "Impossible de vérifier l'accès à distance."
+                self.remoteSetupMessage = L("Impossible de vérifier l'accès à distance.")
             }
         }
     }
@@ -643,7 +643,7 @@ public final class AppState: ObservableObject {
         wakingConsoleID = card.id
         activeConsoleName = card.name
         isConnecting = true
-        statusMessage = "Réveil de \(card.name)…"
+        statusMessage = L("Réveil de %@…", card.name)
 
         let cardID = card.id
         wakeAndPlayTask = Task { @MainActor [weak self] in
@@ -655,7 +655,7 @@ public final class AppState: ObservableObject {
                 guard self.wakingConsoleID == cardID else { return } // cancelled by the user
                 if let fresh = self.consoleCards.first(where: { $0.id == cardID }), fresh.state == .ready {
                     self.wakingConsoleID = nil
-                    self.statusMessage = "\(fresh.name) est prête, connexion…"
+                    self.statusMessage = L("%@ est prête, connexion…", fresh.name)
                     // Give the console a moment to open its Remote Play service after waking.
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     guard !Task.isCancelled, self.isConnecting else { return }
@@ -672,8 +672,8 @@ public final class AppState: ObservableObject {
             guard let self, !Task.isCancelled, self.wakingConsoleID == cardID else { return }
             self.wakingConsoleID = nil
             self.isConnecting = false
-            self.lastError = "\(card.name) ne s'est pas réveillée. Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé."
-            self.statusMessage = "Réveil impossible"
+            self.lastError = L("%@ ne s'est pas réveillée. Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé.", card.name)
+            self.statusMessage = L("Réveil impossible")
         }
     }
 
@@ -687,11 +687,11 @@ public final class AppState: ObservableObject {
         accountIDOverride: Data? = nil
     ) async throws -> DSPairedConsole {
         guard let accountIDBytes = accountIDOverride ?? settings.activeAccountIDBytes else {
-            throw DualStreamError.pairingFailed("Compte PSN non configuré. Connectez votre compte PSN dans la barre latérale.")
+            throw DualStreamError.pairingFailed(L("Compte PSN non configuré. Connectez votre compte PSN dans la barre latérale."))
         }
         let digits = pinCodeString.filter(\.isNumber)
         guard digits.count == 8, let pinCode = UInt32(digits) else {
-            throw DualStreamError.pairingFailed("Le code PIN doit contenir exactement 8 chiffres.")
+            throw DualStreamError.pairingFailed(L("Le code PIN doit contenir exactement 8 chiffres."))
         }
 
         let paired = try await DSConsolePairingClient.pairConsole(
@@ -769,15 +769,15 @@ public final class AppState: ObservableObject {
             return
         }
         guard let paired = card.pairedConsole else {
-            lastError = "Cette console n'est pas encore associée. Cliquez sur « Associer » avec le code PIN à 8 chiffres."
+            lastError = L("Cette console n'est pas encore associée. Cliquez sur « Associer » avec le code PIN à 8 chiffres.")
             return
         }
         guard card.hasReachableHost else {
             if !card.isPS5 {
-                lastError = "Sony ne permet plus de joindre une PS4 via le PSN. Depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » (bandeau bleu ou clic droit sur la PS4) : DualStream ouvre les ports sur la box et retient son adresse."
+                lastError = L("Sony ne permet plus de joindre une PS4 via le PSN. Depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » (bandeau bleu ou clic droit sur la PS4) : DualStream ouvre les ports sur la box et retient son adresse.")
                 return
             }
-            lastError = "Adresse IP non détectée pour \(card.name) (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle."
+            lastError = L("Adresse IP non détectée pour %@ (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle.", card.name)
             return
         }
 
@@ -788,14 +788,14 @@ public final class AppState: ObservableObject {
     /// Internet play through PSN: refreshes the PSN token if needed, then starts the session.
     private func connectOverInternet(_ card: ConsoleCardModel) {
         guard let creds = settings.preferences.psnCredentials else {
-            lastError = "Connectez votre compte PSN pour jouer à distance."
+            lastError = L("Connectez votre compte PSN pour jouer à distance.")
             return
         }
         disconnect(enterStandby: false)
         activeConsoleName = card.name
         lastError = nil
         isConnecting = true
-        statusMessage = "Connexion à \(card.name) via Internet…"
+        statusMessage = L("Connexion à %@ via Internet…", card.name)
 
         let cardID = card.id
         wakeAndPlayTask = Task { @MainActor [weak self] in
@@ -807,8 +807,8 @@ public final class AppState: ObservableObject {
                 } catch {
                     guard let self, !Task.isCancelled else { return }
                     self.isConnecting = false
-                    self.lastError = "Session PSN expirée : reconnectez votre compte PSN (\(error.localizedDescription))."
-                    self.statusMessage = "Connexion impossible"
+                    self.lastError = L("Session PSN expirée : reconnectez votre compte PSN (%@).", error.localizedDescription)
+                    self.statusMessage = L("Connexion impossible")
                     return
                 }
             }
@@ -832,13 +832,13 @@ public final class AppState: ObservableObject {
             }
             guard let duid else {
                 self.isConnecting = false
-                self.lastError = "\(card.name) n'apparaît pas sur votre compte PSN. Sur la PS5 : Paramètres › Système › Lecture à distance, activez-la, et vérifiez que c'est le même compte PSN."
-                self.statusMessage = "Connexion impossible"
+                self.lastError = L("%@ n'apparaît pas sur votre compte PSN. Sur la PS5 : Paramètres › Système › Lecture à distance, activez-la, et vérifiez que c'est le même compte PSN.", card.name)
+                self.statusMessage = L("Connexion impossible")
                 return
             }
             guard let accountID = active.accountIDBytes ?? self.settings.activeAccountIDBytes else {
                 self.isConnecting = false
-                self.lastError = "Identifiant de compte PSN introuvable. Reconnectez votre compte PSN."
+                self.lastError = L("Identifiant de compte PSN introuvable. Reconnectez votre compte PSN.")
                 return
             }
             let fresh = self.consoleCards.first { $0.id == cardID } ?? card
@@ -895,7 +895,7 @@ public final class AppState: ObservableObject {
         streamBitrateMbps = 0
         packetLossPercent = 0
         isAWDLRunning = ds_is_awdl_interface_running()
-        statusMessage = internetTarget == nil ? "Connexion à \(card.name)…" : "Connexion à \(card.name) via Internet…"
+        statusMessage = internetTarget == nil ? L("Connexion à %@…", card.name) : L("Connexion à %@ via Internet…", card.name)
 
         videoRenderer.updateCodec(profile.codec)
         videoRenderer.reset()
@@ -995,7 +995,7 @@ public final class AppState: ObservableObject {
         showPasscodePrompt = false
         passcodeError = false
         showVideoContentProtected = false
-        statusMessage = "Déconnecté"
+        statusMessage = L("Déconnecté")
     }
 
     private func startTelemetryPolling() {
@@ -1061,7 +1061,7 @@ public final class AppState: ObservableObject {
         case .streamConnected:
             isConnecting = false
             isStreaming = true
-            statusMessage = "Connecté • \(activeConsoleName)"
+            statusMessage = L("Connecté • %@", activeConsoleName)
             telemetryLogger.info("Flux vidéo/audio actif sur \(activeConsoleName)", subsystem: "Session")
             keyboardMapper.startMonitoring()
             if settings.preferences.enableMicrophone {
@@ -1083,8 +1083,8 @@ public final class AppState: ObservableObject {
             showPasscodePrompt = true
             passcodeError = previousIncorrect
             statusMessage = previousIncorrect
-                ? "Code d'accès PlayStation incorrect"
-                : "Code d'accès PlayStation requis"
+                ? L("Code d'accès PlayStation incorrect")
+                : L("Code d'accès PlayStation requis")
 
         case .autoPaired(let updated):
             settings.upsertPairedConsole(updated)
@@ -1181,7 +1181,7 @@ public final class AppState: ObservableObject {
                     self.settings.preferences.isMicMuted = false
                     self.activeSession?.setMicrophoneMuted(false)
                 } else {
-                    self.lastError = "Autorisation microphone refusée par macOS."
+                    self.lastError = L("Autorisation microphone refusée par macOS.")
                 }
             }
         }
@@ -1203,7 +1203,7 @@ public final class AppState: ObservableObject {
     /// Keeps AirDrop / AWDL off until DualStream quits (one administrator prompt).
     public func suppressAWDL() {
         if let error = awdlSuppressor.activate() {
-            if error != "Opération annulée." { lastError = error }
+            if error != "Opération annulée." { lastError = L(error) }
             return
         }
         isAWDLSuppressed = true

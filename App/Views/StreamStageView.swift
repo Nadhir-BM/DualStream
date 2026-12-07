@@ -4,6 +4,7 @@ import DualStreamKit
 
 public struct StreamStageView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var showHUD: Bool = true
@@ -134,14 +135,14 @@ public struct StreamStageView: View {
                         statChip(String(format: "%.1f Mbps", appState.streamBitrateMbps), color: .white.opacity(0.85))
                     }
                     statChip(
-                        String(format: "Perte %.1f%%", appState.packetLossPercent),
+                        L("Perte %.1f%%", appState.packetLossPercent),
                         color: appState.packetLossPercent < 1 ? .green : (appState.packetLossPercent < 3 ? .yellow : .orange)
                     )
                     if appState.fecRecoveredFrames > 0 {
-                        statChip("Réparées \(appState.fecRecoveredFrames)", color: .mint)
+                        statChip(L("Réparées %ld", Int(appState.fecRecoveredFrames)), color: .mint)
                     }
                     if appState.framesLostTotal > 0 {
-                        statChip("Images perdues \(appState.framesLostTotal)", color: .orange)
+                        statChip(L("Images perdues %ld", Int(appState.framesLostTotal)), color: .orange)
                     }
                 }
             }
@@ -212,7 +213,7 @@ public struct StreamStageView: View {
                 .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .help(L(help))
     }
 
     // MARK: - Overlays

@@ -108,7 +108,7 @@ Upscaling and sharpening with **AMD FidelityFX Super Resolution 1** (every Mac) 
 </tr>
 </table>
 
-<sub>The app interface is in French.</sub>
+<sub>The interface is available in English and French (Language & Style tab).</sub>
 
 ---
 
@@ -128,11 +128,12 @@ Upscaling and sharpening with **AMD FidelityFX Super Resolution 1** (every Mac) 
 
 | Step | In DualStream | On the console |
 |:-:|---|---|
-| **1** | **Compte PSN** → *Se connecter avec PlayStation* (sign in) | — |
-| **2** | Click **Associer avec PIN** (pair with PIN) on your console | Settings → System → Remote Play → **Link Device** |
-| **3** | Type the 8-digit code, then **Jouer maintenant** (play now) | — |
+| **0** | Optional: **Langue & Style** → **English** | — |
+| **1** | **PSN Account** → *Sign in with PlayStation* | — |
+| **2** | Click **Pair with PIN** on your console | Settings → System → Remote Play → **Link Device** |
+| **3** | Type the 8-digit code, then **Play now** | — |
 
-After that, just click **Jouer** (Play). 🎉
+After that, just click **Play**. 🎉
 
 ## 💡 Tips for the smoothest stream
 
@@ -192,7 +193,7 @@ Download the latest version from the [releases page](https://github.com/Nadhir-B
 swift test
 
 # Release build + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.0
+./Scripts/build_dmg.sh 1.0.1
 ```
 
 Requirements: macOS 14+, Xcode 15+, Apple Silicon Mac.

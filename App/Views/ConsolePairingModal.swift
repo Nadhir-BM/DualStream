@@ -3,6 +3,7 @@ import DualStreamKit
 
 public struct ConsolePairingModal: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
 
@@ -37,7 +38,7 @@ public struct ConsolePairingModal: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 44))
                 .foregroundStyle(.green)
-            Text("\(paired.serverNickname) est associée !")
+            Text(L("%@ est associée !", paired.serverNickname))
                 .font(.title3.weight(.semibold))
             Text("Vous n'aurez plus besoin du code PIN pour cette console.")
                 .font(.callout)

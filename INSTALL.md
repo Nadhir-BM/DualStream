@@ -43,20 +43,20 @@ On a PS4: **Settings → Remote Play Connection Settings** → turn on **Enable 
 
 ## 5. Connect DualStream
 
-The app interface is in French. Button names are shown as they appear, with a translation.
+DualStream follows your Mac's language. To switch to English, open the **Langue & Style** tab and pick **English**: the change is instant. Button names below are the English ones, with the French name in brackets.
 
-1. In DualStream, open the **Compte PSN** tab → **Se connecter avec PlayStation** (sign in with PlayStation) and sign in.
-2. Your consoles appear in the **Consoles** tab. Click **Associer avec PIN** (pair with PIN) on yours.
+1. In DualStream, open the **PSN Account** (Compte PSN) tab → **Sign in with PlayStation** and sign in.
+2. Your consoles appear in the **Consoles** tab. Click **Pair with PIN** (Associer avec PIN) on yours.
 3. On the console: **Settings → System → Remote Play → Link Device**. An 8-digit code appears.
-4. Type the code in DualStream, then click **Jouer maintenant** (play now).
+4. Type the code in DualStream, then click **Play now** (Jouer maintenant).
 
-Done. Next time, one click on **Jouer** (play) is enough: DualStream wakes the console and starts the session.
+Done. Next time, one click on **Play** (Jouer) is enough: DualStream wakes the console and starts the session.
 
 ## 6. Connect a controller
 
 - **DualSense or DualShock 4**: USB cable, or Bluetooth (System Settings → Bluetooth, holding PS + Create/Share until the light flashes).
 - **Xbox, Switch Pro, MFi**: Bluetooth or cable, like with any Mac game.
-- **No controller**: play with keyboard and mouse, and change the keys in the **Touches** (keys) tab.
+- **No controller**: play with keyboard and mouse, and change the keys in the **Keys** (Touches) tab.
 
 ## Updating
 
@@ -70,9 +70,9 @@ Drag **DualStream** from Applications to the Trash.
 
 | Problem | Fix |
 |---|---|
-| The console doesn't show up | The Mac and the console must be on the same network, with Remote Play enabled. Otherwise, add the console's IP address with **IP Manuelle** (manual IP). |
+| The console doesn't show up | The Mac and the console must be on the same network, with Remote Play enabled. Otherwise, add the console's IP address with **Manual IP** (IP Manuelle). |
 | The console doesn't turn on | Check the rest mode settings (step 4). |
-| The picture stutters | Keep **automatic quality** on, connect the console with Ethernet, or pick **Wi-Fi faible / instable** (weak Wi-Fi) in the Vidéo tab. |
+| The picture stutters | Keep **automatic quality** on, connect the console with Ethernet, or pick **Weak / unstable Wi-Fi** in the Video tab. |
 | "DualStream is damaged" | Download the `.dmg` again from the releases page, then repeat step 3. |
 
-Still stuck? [Open an issue](https://github.com/Nadhir-BM/DualStream/issues) and paste the text from the **Diagnostic** tab (**Copier** button).
+Still stuck? [Open an issue](https://github.com/Nadhir-BM/DualStream/issues) and paste the text from the **Diagnostics** tab (**Copy** button).

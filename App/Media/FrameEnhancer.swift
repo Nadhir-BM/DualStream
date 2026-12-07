@@ -19,7 +19,7 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var label: String {
         switch self {
-        case .off: return "Désactivé"
+        case .off: return L("Désactivé")
         case .metalFXSpatial: return "Apple MetalFX Upscaling"
         case .fsr1: return "AMD FidelityFX Super Resolution 1 (FSR)"
         }
@@ -27,9 +27,9 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var summary: String {
         switch self {
-        case .off: return "Image d'origine, mise à l'échelle simple."
-        case .metalFXSpatial: return "Agrandissement intelligent d'Apple vers la résolution de votre écran."
-        case .fsr1: return "Agrandissement AMD FSR 1 (EASU) + netteté adaptative (RCAS). Fonctionne sur tous les Mac."
+        case .off: return L("Image d'origine, mise à l'échelle simple.")
+        case .metalFXSpatial: return L("Agrandissement intelligent d'Apple vers la résolution de votre écran.")
+        case .fsr1: return L("Agrandissement AMD FSR 1 (EASU) + netteté adaptative (RCAS). Fonctionne sur tous les Mac.")
         }
     }
 }
@@ -44,17 +44,17 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
 
     public var label: String {
         switch self {
-        case .off: return "Désactivée"
+        case .off: return L("Désactivée")
         case .appleLowLatency: return "Apple Frame Generation (Metal + Neural Engine)"
-        case .motionFlow: return "DualStream Motion Flow (flux optique Metal)"
+        case .motionFlow: return L("DualStream Motion Flow (flux optique Metal)")
         }
     }
 
     public var summary: String {
         switch self {
-        case .off: return "Aucune image ajoutée : latence la plus faible."
-        case .appleLowLatency: return "Crée des images intermédiaires en temps réel (VideoToolbox basse latence). ×2 à 60 FPS, jusqu'à ×4 à 30 FPS."
-        case .motionFlow: return "Estime le mouvement sur le GPU (flux optique) et crée les images intermédiaires, en gardant l'interface du jeu nette. Fonctionne sur tous les Mac, sans macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS."
+        case .off: return L("Aucune image ajoutée : latence la plus faible.")
+        case .appleLowLatency: return L("Crée des images intermédiaires en temps réel (VideoToolbox basse latence). ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
+        case .motionFlow: return L("Estime le mouvement sur le GPU (flux optique) et crée les images intermédiaires, en gardant l'interface du jeu nette. Fonctionne sur tous les Mac, sans macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
         }
     }
 

@@ -438,15 +438,15 @@ public enum DSConsolePairingClient {
         let console = isPS5 ? "PS5" : "PS4"
         switch reasonHex.lowercased().replacingOccurrences(of: "0x", with: "") {
         case "80108b02":
-            return "La \(console) refuse ce compte PSN (code 80108b02). Le profil qui affiche le code PIN sur la console doit être le compte PSN utilisé par DualStream. Ouvrez la session de votre compte sur la console avant de générer le code, ou indiquez l'Account ID du profil de la console dans « Autre compte PSN »."
+            return String(format: DSL("La %@ refuse ce compte PSN (code 80108b02). Le profil qui affiche le code PIN sur la console doit être le compte PSN utilisé par DualStream. Ouvrez la session de votre compte sur la console avant de générer le code, ou indiquez l'Account ID du profil de la console dans « Autre compte PSN »."), console)
         case "80108b09":
-            return "Code PIN refusé (code 80108b09). Le code expire au bout de quelques minutes : générez-en un nouveau sur la console et saisissez-le aussitôt."
+            return DSL("Code PIN refusé (code 80108b09). Le code expire au bout de quelques minutes : générez-en un nouveau sur la console et saisissez-le aussitôt.")
         case "80108b10":
-            return "La \(console) est déjà utilisée en Lecture à distance (code 80108b10). Fermez l'autre session puis réessayez."
+            return String(format: DSL("La %@ est déjà utilisée en Lecture à distance (code 80108b10). Fermez l'autre session puis réessayez."), console)
         case "80108b11":
-            return "Version du système incompatible (code 80108b11). Essayez l'autre choix de « Modèle de console »."
+            return DSL("Version du système incompatible (code 80108b11). Essayez l'autre choix de « Modèle de console ».")
         default:
-            return "Refusé par la console (code \(reasonHex)). Vérifiez le code PIN à 8 chiffres et le compte PSN."
+            return String(format: DSL("Refusé par la console (code %@). Vérifiez le code PIN à 8 chiffres et le compte PSN."), reasonHex)
         }
     }
 

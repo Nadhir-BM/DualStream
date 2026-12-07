@@ -8,11 +8,14 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     case audioInput = "Audio & Manette"
     case controls = "Touches"
     case psnAccount = "Compte PSN"
-    case appearance = "Icône & Style"
+    case appearance = "Langue & Style"
     case updates = "Mises à jour"
     case diagnostics = "Diagnostic"
 
     public var id: String { rawValue }
+
+    /// Name shown in the sidebar, in the chosen language.
+    public var title: String { L(rawValue) }
 
     public var iconName: String {
         switch self {
@@ -31,6 +34,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
 public struct StudioWorkspaceView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var updateManager = UpdateManager.shared
+    @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.openWindow) private var openWindow
 
     @State private var selectedSection: StudioSection = .consoles
@@ -76,7 +80,7 @@ public struct StudioWorkspaceView: View {
             HStack(spacing: 10) {
                 Image(systemName: section.iconName)
                     .frame(width: 18)
-                Text(section.rawValue)
+                Text(section.title)
                 Spacer()
                 if section == .consoles && !appState.consoleCards.isEmpty {
                     Text("\(appState.consoleCards.count)")
@@ -103,7 +107,7 @@ public struct StudioWorkspaceView: View {
                     Circle()
                         .fill(appState.isStreaming ? Color.green : (appState.isConnecting ? Color.orange : Color.secondary.opacity(0.4)))
                         .frame(width: 8, height: 8)
-                    Text(appState.isStreaming ? "En cours • \(appState.activeConsoleName)" : appState.statusMessage)
+                    Text(appState.isStreaming ? L("En cours • %@", appState.activeConsoleName) : appState.statusMessage)
                         .font(.caption)
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
@@ -192,7 +196,7 @@ public struct StudioWorkspaceView: View {
                             .font(.title3)
                             .foregroundStyle(.tint)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("DualStream v\(version) est disponible")
+                            Text(L("DualStream v%@ est disponible", version))
                                 .font(.headline)
                             Text("Téléchargez et installez la mise à jour en un clic.")
                                 .font(.caption)
@@ -340,7 +344,7 @@ public struct StudioWorkspaceView: View {
                                 .foregroundStyle(.green)
                         }
                     }
-                    Text(card.hasReachableHost ? card.hostAddress : (card.pairedConsole?.formattedMAC ?? card.hostID ?? "Compte PSN"))
+                    Text(card.hasReachableHost ? card.hostAddress : (card.pairedConsole?.formattedMAC ?? card.hostID ?? L("Compte PSN")))
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                     HStack(spacing: 6) {
@@ -379,7 +383,7 @@ public struct StudioWorkspaceView: View {
                             .frame(maxWidth: .infinity)
                         } else {
                             Label(
-                                appState.isLastPlayedConsole(card) ? "Reprendre" : "Jouer",
+                                appState.isLastPlayedConsole(card) ? L("Reprendre") : L("Jouer"),
                                 systemImage: "play.fill"
                             )
                             .frame(maxWidth: .infinity)
@@ -389,8 +393,8 @@ public struct StudioWorkspaceView: View {
                     .controlSize(.large)
                     .disabled(appState.isConnecting)
                     .help(appState.usesInternetRoute(card)
-                          ? "Jouer à distance via Internet (compte PSN)"
-                          : (card.state == .standby ? "Réveille la console puis lance la partie" : "Lancer la partie"))
+                          ? L("Jouer à distance via Internet (compte PSN)")
+                          : (card.state == .standby ? L("Réveille la console puis lance la partie") : L("Lancer la partie")))
 
                     if card.state == .unknown && !appState.usesInternetRoute(card) {
                         Button {
@@ -507,7 +511,7 @@ public struct StudioWorkspaceView: View {
         } else if let card = appState.ps4NeedingRemoteSetup {
             HStack(spacing: 10) {
                 Image(systemName: "globe").foregroundStyle(.blue)
-                Text("Pour jouer à \(card.name) hors de chez vous, la box doit ouvrir l'accès à la PS4. Cliquez sur « Ouvrir l'accès » (sur Freebox, il faudra valider une fois sur l'écran de la Freebox Server).")
+                Text(L("Pour jouer à %@ hors de chez vous, la box doit ouvrir l'accès à la PS4. Cliquez sur « Ouvrir l'accès » (sur Freebox, il faudra valider une fois sur l'écran de la Freebox Server).", card.name))
                     .font(.callout)
                 Spacer()
                 Button("Ouvrir l'accès") { appState.setUpPS4RemoteAccess(card) }
@@ -546,7 +550,7 @@ public struct StudioWorkspaceView: View {
                 if appState.settings.preferences.useAutomaticQuality {
                     let ps5 = SettingsStore.automaticProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
                     let ps4 = SettingsStore.automaticProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork)
-                    LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? "Câble Ethernet" : "Wi-Fi")
+                    LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? L("Câble Ethernet") : "Wi-Fi")
                     let fps = appState.settings.preferences.streamFrameRate.displayName
                     LabeledContent("PS5", value: "\(ps5.resolution.displayName) • \(fps) • \(ps5.bitrateKbps / 1000) Mbps")
                     LabeledContent("PS4", value: "\(ps4.resolution.displayName) • \(fps) • \(ps4.bitrateKbps / 1000) Mbps")
@@ -652,7 +656,7 @@ public struct StudioWorkspaceView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Vidéo")
+        .navigationTitle(L("Vidéo"))
     }
 
     // MARK: - Smoothness & sharpness (frame generation / upscaling)
@@ -687,13 +691,13 @@ public struct StudioWorkspaceView: View {
             }
             Picker("FPS reçus de la console", selection: $appState.settings.preferences.streamFrameRate) {
                 ForEach(DSFrameRatePreset.allCases) { fps in
-                    Text(fps == .fps30 ? "30 FPS (moins de débit, idéal en Wi-Fi)" : "60 FPS (recommandé)").tag(fps)
+                    Text(fps == .fps30 ? L("30 FPS (moins de débit, idéal en Wi-Fi)") : L("60 FPS (recommandé)")).tag(fps)
                 }
             }
 
             Picker("FPS affichés sur le Mac", selection: $appState.settings.preferences.targetDisplayFPS) {
                 ForEach(displayFPSChoices, id: \.self) { value in
-                    Text(value == 0 ? "Maximum de l'écran (\(maxHz) Hz)" : "\(value) FPS").tag(value)
+                    Text(value == 0 ? L("Maximum de l'écran (%ld Hz)", maxHz) : "\(value) FPS").tag(value)
                 }
             }
 
@@ -705,7 +709,7 @@ public struct StudioWorkspaceView: View {
             }
             Text(generationAvailable
                  ? prefs.frameGeneration.summary
-                 : "Apple Frame Generation nécessite macOS 26 sur un Mac Apple Silicon. Choisissez DualStream Motion Flow, qui fonctionne sur tous les Mac.")
+                 : L("Apple Frame Generation nécessite macOS 26 sur un Mac Apple Silicon. Choisissez DualStream Motion Flow, qui fonctionne sur tous les Mac."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -733,18 +737,18 @@ public struct StudioWorkspaceView: View {
 
             Toggle("Anti-saccades renforcé", isOn: $appState.settings.preferences.strongFramePacing)
             Text(prefs.strongFramePacing
-                 ? "Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus)."
-                 : "Latence minimale : quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs.")
+                 ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus).")
+                 : L("Latence minimale : quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             LabeledContent("Résultat", value: prefs.frameGeneration != .off && multiplier > 1
-                ? "\(streamFPS) FPS reçus → \(streamFPS * multiplier) FPS affichés (×\(multiplier))"
-                : "\(streamFPS) FPS reçus → \(min(streamFPS, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : maxHz)) FPS affichés")
+                ? L("%ld FPS reçus → %ld FPS affichés (×%ld)", streamFPS, streamFPS * multiplier, multiplier)
+                : L("%ld FPS reçus → %ld FPS affichés", streamFPS, min(streamFPS, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : maxHz)))
         } header: {
             Text("Fluidité & Netteté")
         } footer: {
-            Text("La génération d'images ajoute environ une image de latence. Votre écran est limité à \(maxHz) Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.")
+            Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.", maxHz))
         }
     }
 
@@ -767,7 +771,7 @@ public struct StudioWorkspaceView: View {
                     HStack {
                         Text("Tampon audio minimal")
                         Spacer()
-                        Text("\(appState.settings.preferences.audioBufferFrames) éch. (\(appState.settings.preferences.audioBufferFrames / 48) ms)")
+                        Text(L("%ld éch. (%ld ms)", appState.settings.preferences.audioBufferFrames, appState.settings.preferences.audioBufferFrames / 48))
                             .font(.body.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -791,8 +795,8 @@ public struct StudioWorkspaceView: View {
                     Label("Latence minimale (recommandé pour jouer)", systemImage: "bolt.fill")
                 }
                 Text(appState.settings.preferences.lowLatencyMode
-                     ? "La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit (juste ce qu'il faut pour rester fluide). Le choix « FPS reçus » et « Anti-saccades renforcé » de l'onglet Vidéo est ignoré."
-                     : "Désactivé : les réglages de fluidité de l'onglet Vidéo (génération d'images, anti-saccades) s'appliquent, au prix de 20 à 60 ms de retard en plus.")
+                     ? L("La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit (juste ce qu'il faut pour rester fluide). Le choix « FPS reçus » et « Anti-saccades renforcé » de l'onglet Vidéo est ignoré.")
+                     : L("Désactivé : les réglages de fluidité de l'onglet Vidéo (génération d'images, anti-saccades) s'appliquent, au prix de 20 à 60 ms de retard en plus."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
@@ -817,7 +821,7 @@ public struct StudioWorkspaceView: View {
                     Label("Manettes détectées", systemImage: "gamecontroller")
                     Spacer()
                     Text(appState.controllerManager.connectedGamepads.isEmpty
-                         ? "Aucune (Clavier/Souris actif)"
+                         ? L("Aucune (Clavier/Souris actif)")
                          : appState.controllerManager.connectedGamepads.map(\.name).joined(separator: ", "))
                         .foregroundStyle(.secondary)
                 }
@@ -836,7 +840,7 @@ public struct StudioWorkspaceView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Audio & Manette")
+        .navigationTitle(L("Audio & Manette"))
     }
 
     private static let lightBarPresets: [(String, LightBarColor)] = [
@@ -887,7 +891,7 @@ public struct StudioWorkspaceView: View {
                                 .overlay(Circle().strokeBorder(Color.primary.opacity(custom == color ? 0.9 : 0.2), lineWidth: custom == color ? 2.5 : 1))
                         }
                         .buttonStyle(.plain)
-                        .help(name)
+                        .help(L(name))
                     }
                     Spacer()
                     ColorPicker("Autre", selection: lightBarBinding, supportsOpacity: false)
@@ -949,7 +953,7 @@ public struct StudioWorkspaceView: View {
                 }
             }
 
-            Section("Consoles associées (\(appState.settings.preferences.pairedConsoles.count))") {
+            Section(L("Consoles associées (%ld)", appState.settings.preferences.pairedConsoles.count)) {
                 if appState.settings.preferences.pairedConsoles.isEmpty {
                     Text("Aucune console associée pour le moment.")
                         .foregroundStyle(.secondary)
@@ -975,7 +979,7 @@ public struct StudioWorkspaceView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Compte PSN")
+        .navigationTitle(L("Compte PSN"))
     }
 
     // MARK: - 5. Native GitHub Releases Updater
@@ -1004,11 +1008,11 @@ public struct StudioWorkspaceView: View {
                         Text("Recherche d'une nouvelle version…")
                     }
                 case .upToDate(let version):
-                    Label("DualStream v\(version) est à jour.", systemImage: "checkmark.circle.fill")
+                    Label(L("DualStream v%@ est à jour.", version), systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 case .updateAvailable(let version, let notes, _):
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("Nouvelle version disponible : v\(version)", systemImage: "sparkles")
+                        Label(L("Nouvelle version disponible : v%@", version), systemImage: "sparkles")
                             .font(.headline)
                             .foregroundStyle(.tint)
                         if !notes.isEmpty {
@@ -1016,19 +1020,19 @@ public struct StudioWorkspaceView: View {
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
-                        Button("Télécharger et installer v\(version)") {
+                        Button(L("Télécharger et installer v%@", version)) {
                             updateManager.downloadAndInstall()
                         }
                         .buttonStyle(.borderedProminent)
                     }
                 case .downloading(let progress):
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Téléchargement de la mise à jour : \(Int(progress * 100))%")
+                        Text(L("Téléchargement de la mise à jour : %ld%%", Int(progress * 100)))
                         ProgressView(value: progress)
                     }
                 case .readyToRestart(let version):
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("v\(version) prête à être installée.", systemImage: "checkmark.seal.fill")
+                        Label(L("v%@ prête à être installée.", version), systemImage: "checkmark.seal.fill")
                             .foregroundStyle(.green)
                         Button("Installer et redémarrer maintenant") {
                             updateManager.applyUpdateAndRelaunch()
@@ -1056,7 +1060,7 @@ public struct StudioWorkspaceView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Mises à jour")
+        .navigationTitle(L("Mises à jour"))
     }
 
     // MARK: - 5b. App Icon & Appearance
@@ -1064,6 +1068,8 @@ public struct StudioWorkspaceView: View {
     private var appearanceSettingsView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                languageSection
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Icône de l'application")
                         .font(.title2.weight(.bold))
@@ -1144,7 +1150,73 @@ public struct StudioWorkspaceView: View {
             }
             .padding(24)
         }
-        .navigationTitle("Icône & Style")
+        .navigationTitle(L("Langue & Style"))
+    }
+
+    // MARK: - 5c. Language
+
+    private var languageSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Langue")
+                    .font(.title2.weight(.bold))
+                Text("Choisissez la langue de DualStream. Le changement est immédiat, sans redémarrer.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                ForEach(AppLanguage.allCases) { language in
+                    let isSelected = languageManager.language == language
+                    Button {
+                        languageManager.language = language
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(flag(for: language))
+                                .font(.title2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(language.label)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                if language == .system {
+                                    Text(AppLanguage(rawValue: AppLanguage.system.resolvedCode)?.label ?? "")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.white, Color.accentColor)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2 : 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text("Les menus système de macOS (Fichier, Édition…) changent de langue au prochain lancement de l'app.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func flag(for language: AppLanguage) -> String {
+        switch language {
+        case .system: return "🌐"
+        case .french: return "🇫🇷"
+        case .english: return "🇬🇧"
+        }
     }
 
     // MARK: - 6. Telemetry & Diagnostics

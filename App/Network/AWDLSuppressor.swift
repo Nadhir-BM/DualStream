@@ -33,7 +33,7 @@ final class AWDLSuppressor {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let source = "do shell script \"\(escaped)\" with administrator privileges "
-            + "with prompt \"DualStream veut couper AirDrop / AWDL pendant le jeu pour supprimer les micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream.\""
+            + "with prompt \"" + L("DualStream veut couper AirDrop / AWDL pendant le jeu pour supprimer les micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream.") + "\""
 
         var errorInfo: NSDictionary?
         guard let script = NSAppleScript(source: source) else { return "Script AWDL invalide" }
@@ -41,7 +41,7 @@ final class AWDLSuppressor {
         if let errorInfo {
             let code = errorInfo[NSAppleScript.errorNumber] as? Int ?? 0
             if code == -128 { return "Opération annulée." }
-            return (errorInfo[NSAppleScript.errorMessage] as? String) ?? "Impossible de couper AWDL."
+            return (errorInfo[NSAppleScript.errorMessage] as? String) ?? L("Impossible de couper AWDL.")
         }
         isActive = true
         return nil

@@ -49,32 +49,32 @@ public enum PSAction: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .cross: return "Croix"
-        case .circle: return "Rond"
-        case .square: return "Carré"
+        case .cross: return L("Croix")
+        case .circle: return L("Rond")
+        case .square: return L("Carré")
         case .triangle: return "Triangle"
         case .l1: return "L1"
         case .r1: return "R1"
-        case .l2: return "L2 (gâchette)"
-        case .r2: return "R2 (gâchette)"
-        case .l3: return "L3 (clic stick gauche)"
-        case .r3: return "R3 (clic stick droit)"
-        case .dpadUp: return "Croix directionnelle haut"
-        case .dpadDown: return "Croix directionnelle bas"
-        case .dpadLeft: return "Croix directionnelle gauche"
-        case .dpadRight: return "Croix directionnelle droite"
+        case .l2: return L("L2 (gâchette)")
+        case .r2: return L("R2 (gâchette)")
+        case .l3: return L("L3 (clic stick gauche)")
+        case .r3: return L("R3 (clic stick droit)")
+        case .dpadUp: return L("Croix directionnelle haut")
+        case .dpadDown: return L("Croix directionnelle bas")
+        case .dpadLeft: return L("Croix directionnelle gauche")
+        case .dpadRight: return L("Croix directionnelle droite")
         case .options: return "Options"
         case .share: return "Create / Share"
-        case .ps: return "Bouton PS"
-        case .touchpad: return "Clic pavé tactile"
-        case .leftStickUp: return "Stick gauche haut"
-        case .leftStickDown: return "Stick gauche bas"
-        case .leftStickLeft: return "Stick gauche gauche"
-        case .leftStickRight: return "Stick gauche droite"
-        case .rightStickUp: return "Stick droit haut"
-        case .rightStickDown: return "Stick droit bas"
-        case .rightStickLeft: return "Stick droit gauche"
-        case .rightStickRight: return "Stick droit droite"
+        case .ps: return L("Bouton PS")
+        case .touchpad: return L("Clic pavé tactile")
+        case .leftStickUp: return L("Stick gauche haut")
+        case .leftStickDown: return L("Stick gauche bas")
+        case .leftStickLeft: return L("Stick gauche gauche")
+        case .leftStickRight: return L("Stick gauche droite")
+        case .rightStickUp: return L("Stick droit haut")
+        case .rightStickDown: return L("Stick droit bas")
+        case .rightStickLeft: return L("Stick droit gauche")
+        case .rightStickRight: return L("Stick droit droite")
         }
     }
 

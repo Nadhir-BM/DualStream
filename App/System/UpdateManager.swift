@@ -288,11 +288,11 @@ public final class UpdateManager: NSObject, ObservableObject {
 
         if lastHttpCode > 0 {
             throw NSError(domain: "UpdateManager", code: lastHttpCode, userInfo: [
-                NSLocalizedDescriptionKey: "Serveur GitHub indisponible (code \(lastHttpCode))."
+                NSLocalizedDescriptionKey: L("Serveur GitHub indisponible (code %ld).", Int(lastHttpCode))
             ])
         } else {
             throw NSError(domain: "UpdateManager", code: -1, userInfo: [
-                NSLocalizedDescriptionKey: "Impossible de joindre le serveur. Vérifiez votre connexion internet."
+                NSLocalizedDescriptionKey: L("Impossible de joindre le serveur. Vérifiez votre connexion internet.")
             ])
         }
     }
@@ -334,7 +334,7 @@ public final class UpdateManager: NSObject, ObservableObject {
             }
 
             guard let tagName = json["tag_name"] as? String else {
-                state = manual ? .error(message: "Données de version introuvables.") : .idle
+                state = manual ? .error(message: L("Données de version introuvables.")) : .idle
                 return
             }
 
@@ -399,9 +399,9 @@ public final class UpdateManager: NSObject, ObservableObject {
                 if !manual {
                     sendNotification(
                         identifier: "dualstream.update.available.\(cleanRemoteVersion)",
-                        title: "DualStream — Mise à jour disponible",
+                        title: L("DualStream — Mise à jour disponible"),
                         subtitle: "Version \(cleanRemoteVersion)",
-                        body: "Une nouvelle version de DualStream est disponible. Cliquez pour mettre à jour."
+                        body: L("Une nouvelle version de DualStream est disponible. Cliquez pour mettre à jour.")
                     )
                 }
             } else {
@@ -480,21 +480,21 @@ public final class UpdateManager: NSObject, ObservableObject {
 
             if let error = error {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: "Échec du téléchargement : \(error.localizedDescription)")
+                    self?.state = .error(message: L("Échec du téléchargement : %@", error.localizedDescription))
                 }
                 return
             }
 
             if !isSuccessfulHttp {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: "Erreur serveur GitHub (HTTP \(httpStatus)).")
+                    self?.state = .error(message: L("Erreur serveur GitHub (HTTP %ld).", Int(httpStatus)))
                 }
                 return
             }
 
             guard let tempUrl = tempUrl, validFile else {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: "L'archive téléchargée est incomplète.")
+                    self?.state = .error(message: L("L'archive téléchargée est incomplète."))
                 }
                 return
             }
@@ -508,7 +508,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 try fileManager.moveItem(at: tempUrl, to: localArchive)
             } catch {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: "Erreur de préparation : \(error.localizedDescription)")
+                    self?.state = .error(message: L("Erreur de préparation : %@", error.localizedDescription))
                 }
                 return
             }
@@ -573,7 +573,7 @@ public final class UpdateManager: NSObject, ObservableObject {
 
             guard let newAppURL = finalNewAppURL else {
                 await MainActor.run {
-                    self.state = .error(message: "DualStream.app introuvable dans l'archive téléchargée.")
+                    self.state = .error(message: L("DualStream.app introuvable dans l'archive téléchargée."))
                 }
                 return
             }
@@ -590,14 +590,14 @@ public final class UpdateManager: NSObject, ObservableObject {
                 self.state = .readyToRestart(version: version)
                 self.sendNotification(
                     identifier: "dualstream.update.ready.\(version)",
-                    title: "DualStream — Prêt à redémarrer",
+                    title: L("DualStream — Prêt à redémarrer"),
                     subtitle: "Version \(version)",
-                    body: "La mise à jour a été téléchargée avec succès. Cliquez pour redémarrer."
+                    body: L("La mise à jour a été téléchargée avec succès. Cliquez pour redémarrer.")
                 )
             }
         } catch {
             await MainActor.run {
-                self.state = .error(message: "Erreur d'extraction : \(error.localizedDescription)")
+                self.state = .error(message: L("Erreur d'extraction : %@", error.localizedDescription))
             }
         }
     }
@@ -616,7 +616,7 @@ public final class UpdateManager: NSObject, ObservableObject {
 
     public func applyUpdateAndRelaunch() {
         guard let context = stagedUpdateContext else {
-            state = .error(message: "Aucune mise à jour prête à installer.")
+            state = .error(message: L("Aucune mise à jour prête à installer."))
             return
         }
 
@@ -715,7 +715,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 exit(0)
             }
         } catch {
-            state = .error(message: "Erreur lors du redémarrage : \(error.localizedDescription)")
+            state = .error(message: L("Erreur lors du redémarrage : %@", error.localizedDescription))
         }
     }
 

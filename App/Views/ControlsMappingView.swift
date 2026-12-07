@@ -32,7 +32,7 @@ struct KeyCap: View {
     var listening: Bool = false
 
     var body: some View {
-        Text(listening ? "Appuyez sur une touche…" : text)
+        Text(listening ? L("Appuyez sur une touche…") : text)
             .font(.system(size: 12, weight: .semibold, design: .monospaced))
             .padding(.horizontal, 10)
             .frame(minWidth: 54, minHeight: 26)
@@ -51,23 +51,23 @@ enum KeyNames {
     /// Name of a key on the current keyboard layout (AZERTY shows A/Z/Q…, not the QWERTY letters).
     static func name(for keyCode: UInt16) -> String {
         switch Int(keyCode) {
-        case kVK_Return: return "Entrée"
+        case kVK_Return: return L("Entrée")
         case kVK_Delete: return "⌫"
         case kVK_ForwardDelete: return "⌦"
         case kVK_Tab: return "Tab"
-        case kVK_Space: return "Espace"
-        case kVK_Escape: return "Échap"
+        case kVK_Space: return L("Espace")
+        case kVK_Escape: return L("Échap")
         case kVK_UpArrow: return "↑"
         case kVK_DownArrow: return "↓"
         case kVK_LeftArrow: return "←"
         case kVK_RightArrow: return "→"
-        case kVK_Shift: return "⇧ gauche"
-        case kVK_RightShift: return "⇧ droit"
+        case kVK_Shift: return L("⇧ gauche")
+        case kVK_RightShift: return L("⇧ droit")
         case kVK_Control: return "ctrl"
         case kVK_Option: return "⌥"
         case kVK_CapsLock: return "⇪"
-        case kVK_Home: return "Début"
-        case kVK_End: return "Fin"
+        case kVK_Home: return L("Début")
+        case kVK_End: return L("Fin")
         case kVK_PageUp: return "Pg ↑"
         case kVK_PageDown: return "Pg ↓"
         case kVK_F1: return "F1"
@@ -87,7 +87,7 @@ enum KeyNames {
         if let ch = layoutCharacter(for: keyCode), !ch.trimmingCharacters(in: .whitespaces).isEmpty {
             return ch.uppercased()
         }
-        return "Touche \(keyCode)"
+        return L("Touche %ld", Int(keyCode))
     }
 
     private static func layoutCharacter(for keyCode: UInt16) -> String? {
@@ -111,6 +111,7 @@ enum KeyNames {
 /// "Touches" screen: remap the controller buttons and the keyboard keys, with live feedback.
 struct ControlsMappingView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var languageManager = LanguageManager.shared
     @State private var pressed: DSGamepadButtons = []
     @State private var l2Pressed = false
     @State private var r2Pressed = false
@@ -125,7 +126,7 @@ struct ControlsMappingView: View {
             keyboardSection
         }
         .formStyle(.grouped)
-        .navigationTitle("Touches")
+        .navigationTitle(L("Touches"))
         .onReceive(liveTimer) { _ in refreshLiveState() }
         .onDisappear { stopListening() }
     }

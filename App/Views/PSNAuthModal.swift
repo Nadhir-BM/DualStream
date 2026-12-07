@@ -57,6 +57,7 @@ struct PSNLoginWebView: NSViewRepresentable {
 
 public struct PSNAuthModal: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var redirectInput: String = ""
@@ -183,7 +184,7 @@ public struct PSNAuthModal: View {
 
     private func exchangeCode() {
         guard let code = DSPSNCloudService.extractAuthorizationCode(from: redirectInput) else {
-            errorMessage = "Impossible d'extraire le paramètre « code » de cette URL."
+            errorMessage = L("Impossible d'extraire le paramètre « code » de cette URL.")
             return
         }
         exchange(code: code)
@@ -224,6 +225,6 @@ public struct PSNAuthModal: View {
             dismiss()
             return
         }
-        errorMessage = "Format invalide. Entrez un User ID numérique 64 bits ou un Account ID Base64 de 8 octets."
+        errorMessage = L("Format invalide. Entrez un User ID numérique 64 bits ou un Account ID Base64 de 8 octets.")
     }
 }

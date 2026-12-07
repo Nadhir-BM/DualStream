@@ -1,5 +1,13 @@
 import Foundation
 
+/// Translation hook set by the app: DualStreamKit writes its messages in French and the app
+/// swaps in the language the user chose. Without the app, strings stay as written.
+public enum DSLocalizer {
+    nonisolated(unsafe) public static var translate: @Sendable (String) -> String = { $0 }
+}
+
+@inline(__always) func DSL(_ s: String) -> String { DSLocalizer.translate(s) }
+
 // MARK: - Console Platform & Capabilities
 
 public enum DSConsolePlatform: Int, Codable, CaseIterable, Sendable {
@@ -57,9 +65,9 @@ public enum DSConsolePowerState: String, Codable, Sendable {
 
     public var localizedLabel: String {
         switch self {
-        case .ready: return "Allumée • Prête"
-        case .standby: return "Mode repos"
-        case .unknown: return "Hors ligne / Inconnu"
+        case .ready: return DSL("Allumée • Prête")
+        case .standby: return DSL("Mode repos")
+        case .unknown: return DSL("Hors ligne / Inconnu")
         }
     }
 }
@@ -451,16 +459,16 @@ public enum DSSessionTerminationReason: Sendable, Equatable {
 
     public var localizedSummary: String {
         switch self {
-        case .userStopped: return "Session arrêtée"
-        case .consoleEnteredSleep: return "La console s'est mise en mode repos"
-        case .sessionRefused: return "Connexion refusée par la console (vérifiez que le Remote Play est activé)"
-        case .remotePlayAlreadyInUse: return "Une session Remote Play est déjà active sur cette console"
-        case .remotePlayCrashedOnConsole: return "Le service Remote Play de la console doit redémarrer"
-        case .protocolVersionMismatch: return "Version du protocole incompatible avec le firmware de la console"
-        case .controlChannelFailed: return "Échec du canal de contrôle sécurisé (port TCP 9295)"
-        case .streamTransportDisconnected: return "Flux audio/vidéo interrompu par la console"
-        case .pairingFailed: return "Échec de l'association avec la console"
-        case .networkFailure: return "Hôte injoignable sur le réseau"
+        case .userStopped: return DSL("Session arrêtée")
+        case .consoleEnteredSleep: return DSL("La console s'est mise en mode repos")
+        case .sessionRefused: return DSL("Connexion refusée par la console (vérifiez que le Remote Play est activé)")
+        case .remotePlayAlreadyInUse: return DSL("Une session Remote Play est déjà active sur cette console")
+        case .remotePlayCrashedOnConsole: return DSL("Le service Remote Play de la console doit redémarrer")
+        case .protocolVersionMismatch: return DSL("Version du protocole incompatible avec le firmware de la console")
+        case .controlChannelFailed: return DSL("Échec du canal de contrôle sécurisé (port TCP 9295)")
+        case .streamTransportDisconnected: return DSL("Flux audio/vidéo interrompu par la console")
+        case .pairingFailed: return DSL("Échec de l'association avec la console")
+        case .networkFailure: return DSL("Hôte injoignable sur le réseau")
         }
     }
 }
@@ -549,18 +557,18 @@ public enum DualStreamError: LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidInput(let msg): return msg
-        case .invalidState(let msg): return msg
-        case .networkFailure(let msg): return msg
-        case .timeout(let msg): return msg
-        case .cryptoFailure(let msg): return msg
-        case .protocolError(let msg): return msg
-        case .authenticationFailed(let msg): return msg
-        case .handshakeFailed(let msg): return msg
-        case .pairingFailed(let msg): return msg
-        case .pairingRejected(_, let desc): return desc
-        case .disconnected(let msg): return msg
-        case .canceled: return "Opération annulée."
+        case .invalidInput(let msg): return DSL(msg)
+        case .invalidState(let msg): return DSL(msg)
+        case .networkFailure(let msg): return DSL(msg)
+        case .timeout(let msg): return DSL(msg)
+        case .cryptoFailure(let msg): return DSL(msg)
+        case .protocolError(let msg): return DSL(msg)
+        case .authenticationFailed(let msg): return DSL(msg)
+        case .handshakeFailed(let msg): return DSL(msg)
+        case .pairingFailed(let msg): return DSL(msg)
+        case .pairingRejected(_, let desc): return DSL(desc)
+        case .disconnected(let msg): return DSL(msg)
+        case .canceled: return DSL("Opération annulée.")
         }
     }
 }
