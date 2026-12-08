@@ -490,9 +490,9 @@ final class DualStreamKitTests: XCTestCase {
             assembler.ingestMediaUnit(unit)
         }
 
-        // Feed half of frame 11, then verify pollTimeouts expires it after 45ms even with no newer frame
+        // Feed half of frame 11, then verify pollTimeouts expires it after 200ms even with no newer frame
         feedShard(assembler, frame: 11, unit: 0, sourceUnits: 2)
-        Thread.sleep(forTimeInterval: 0.06)
+        Thread.sleep(forTimeInterval: 0.22)
         assembler.pollTimeouts()
         XCTAssertGreaterThanOrEqual(corruptCount, 1)
     }

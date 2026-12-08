@@ -1434,9 +1434,9 @@ public final class DSTakionTransport: @unchecked Sendable {
         var isHaptics = false
 
         if isVideo {
-            guard cursor + 4 <= count else { return }
+            guard cursor + 3 <= count else { return }
             adaptiveIdx = base[cursor + 2] >> 5
-            cursor += 4
+            cursor += 3
         } else {
             cursor += 1
         }

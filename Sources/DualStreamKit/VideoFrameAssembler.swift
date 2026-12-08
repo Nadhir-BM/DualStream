@@ -85,13 +85,13 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         }
     }
 
-    private static let ringCapacity = 4
+    private static let ringCapacity = 16
     private static let maxUnitsPerFrame = 512
     private static let maxShardPaddingBytes = 2048
     /// Grace granted to an incomplete older frame once a NEWER frame is already complete.
-    private static let stragglerGraceNs: UInt64 = 4_000_000
+    private static let stragglerGraceNs: UInt64 = 25_000_000
     /// Maximum time an incomplete frame may sit without any newer complete frame before being retired.
-    private static let maxIncompleteFrameAgeNs: UInt64 = 45_000_000
+    private static let maxIncompleteFrameAgeNs: UInt64 = 200_000_000
     /// Minimum spacing between two IDR requests.
     private static let idrRequestSpacingNs: UInt64 = 500_000_000
 
