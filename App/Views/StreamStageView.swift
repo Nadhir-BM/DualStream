@@ -29,6 +29,60 @@ private struct StreamWindowReader: NSViewRepresentable {
     }
 }
 
+/// Makes the green title-bar button put the game in full screen instead of only enlarging the
+/// window. SwiftUI creates the single `Window` scene with `.fullScreenNone` (and re-applies it after
+/// every transition), so the zoom button only maximises the window and is disabled once in full
+/// screen. The window is marked as a full-screen primary window again on each transition, and the
+/// button is routed to `toggleFullScreen(_:)` on the stream window itself (in full screen the button
+/// lives in a separate title-bar window).
+@MainActor
+private final class StreamFullScreenButton: NSObject {
+    static let shared = StreamFullScreenButton()
+
+    private weak var window: NSWindow?
+    private var observers: [NSObjectProtocol] = []
+
+    func attach(_ newWindow: NSWindow?) {
+        guard let newWindow, newWindow !== window else { return }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        window = newWindow
+        Self.allowFullScreen(newWindow)
+        if let zoom = newWindow.standardWindowButton(.zoomButton) {
+            zoom.target = self
+            zoom.action = #selector(toggleFullScreen(_:))
+        }
+        let names: [Notification.Name] = [
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResizeNotification
+        ]
+        for name in names {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: newWindow, queue: .main) { note in
+                guard let win = note.object as? NSWindow else { return }
+                MainActor.assumeIsolated { Self.allowFullScreen(win) }
+            })
+        }
+    }
+
+    @objc private func toggleFullScreen(_ sender: Any?) {
+        toggle()
+    }
+
+    func toggle() {
+        guard let window else { return }
+        Self.allowFullScreen(window)
+        window.toggleFullScreen(nil)
+    }
+
+    private static func allowFullScreen(_ window: NSWindow) {
+        window.collectionBehavior.remove([.fullScreenAuxiliary, .fullScreenNone])
+        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.standardWindowButton(.zoomButton)?.isEnabled = true
+    }
+}
+
 public struct StreamStageView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var languageManager = LanguageManager.shared
@@ -107,6 +161,7 @@ public struct StreamStageView: View {
         .background(
             StreamWindowReader { win in
                 streamWindow = win
+                StreamFullScreenButton.shared.attach(win)
             }
         )
         .onContinuousHover { phase in
@@ -125,7 +180,8 @@ public struct StreamStageView: View {
             if appState.settings.preferences.startInFullscreen {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                     if let window = streamWindow, !window.styleMask.contains(.fullScreen) {
-                        window.toggleFullScreen(nil)
+                        StreamFullScreenButton.shared.attach(window)
+                        StreamFullScreenButton.shared.toggle()
                     }
                 }
             }
@@ -217,7 +273,8 @@ public struct StreamStageView: View {
                     appState.sendPSButton()
                 }
                 hudButton(icon: "arrow.up.left.and.arrow.down.right", help: "Plein écran") {
-                    (streamWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil)
+                    StreamFullScreenButton.shared.attach(streamWindow ?? NSApp.keyWindow)
+                    StreamFullScreenButton.shared.toggle()
                 }
 
                 Divider().frame(height: 16).overlay(.white.opacity(0.25))

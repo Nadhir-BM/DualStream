@@ -214,3 +214,23 @@ final class DSInternetConnection: @unchecked Sendable {
         channelToClose?.close()
     }
 }
+
+/// Wakes a console over the Internet through PSN, the way the official app does when the console is
+/// not on the local network: a remote play session is created and PSN sends the "remotePlay"
+/// command to the console, which powers on from rest mode to join it. The session is left as soon
+/// as the console has joined, so the console stays awake on its home screen.
+public enum DSPSNConsoleWaker {
+    public static func wake(target: DSInternetTarget, isPS5: Bool, logger: DSTelemetryLogger?) throws {
+        let holepunch = DSPSNHolepunchSession(
+            accessToken: target.accessToken,
+            consoleDUIDHex: target.consoleDUIDHex,
+            isPS5: isPS5,
+            logger: logger
+        )
+        defer { holepunch.close() }
+        logger?.log(.info, category: "Internet", "Réveil de la console via PSN…")
+        try holepunch.createSession()
+        try holepunch.startSession()
+        logger?.log(.info, category: "Internet", "Console réveillée via PSN")
+    }
+}

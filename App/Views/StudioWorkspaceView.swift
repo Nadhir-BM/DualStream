@@ -400,19 +400,22 @@ public struct StudioWorkspaceView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(appState.isConnecting)
+                    .disabled(appState.isConnecting || appState.wakingConsoleID == card.id)
                     .help(appState.usesInternetRoute(card)
                           ? L("Jouer à distance via Internet (compte PSN)")
                           : (card.state == .standby ? L("Réveille la console puis lance la partie") : L("Lancer la partie")))
 
-                    if card.state == .unknown && !appState.usesInternetRoute(card) {
+                    if appState.usesInternetRoute(card) ? card.state != .ready : card.state == .unknown {
                         Button {
                             appState.wakeConsole(card)
                         } label: {
                             Image(systemName: "power")
                         }
                         .buttonStyle(.bordered)
-                        .help("Réveiller la console")
+                        .disabled(appState.wakingConsoleID == card.id || appState.isConnecting)
+                        .help(appState.usesInternetRoute(card)
+                              ? L("Réveiller la console via Internet (compte PSN)")
+                              : L("Réveiller la console sur le réseau local"))
                     }
                 } else if card.isPaired && !card.hasReachableHost {
                     Button {
@@ -460,10 +463,10 @@ public struct StudioWorkspaceView: View {
                     appState.play(card)
                     openWindow(id: "stream")
                 }
-                if !appState.usesInternetRoute(card) {
-                    Button("Réveiller la console") {
-                        appState.wakeConsole(card)
-                    }
+                Button(appState.usesInternetRoute(card)
+                       ? L("Réveiller la console via Internet")
+                       : L("Réveiller la console")) {
+                    appState.wakeConsole(card)
                 }
             }
             if card.isCloudLinked && !card.isAvailableOnLAN {

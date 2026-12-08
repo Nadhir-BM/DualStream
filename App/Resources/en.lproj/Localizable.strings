@@ -442,3 +442,10 @@
 "Qualité vidéo" = "Video quality";
 "Fluidité" = "Smoothness";
 "Le protocole Remote Play limite le flux de la console à 1080p (360p, 540p, 720p ou 1080p) : 1440p et 4K sont des résolutions de rendu sur le Mac, obtenues par agrandissement, jamais des résolutions de flux. FSR 2/3 et MetalFX temporel exigent la profondeur et les vecteurs de mouvement du jeu, absents d'un flux vidéo : seuls FSR 1 et MetalFX spatial sont utilisables. Aucun filtre ne recrée le détail détruit par l'encodeur de la console : le débit reste le premier levier de qualité. Ces traitements sont ignorés en HDR10." = "The Remote Play protocol limits the console stream to 1080p (360p, 540p, 720p or 1080p): 1440p and 4K are render resolutions on the Mac, reached by upscaling, never stream resolutions. FSR 2/3 and temporal MetalFX need the game's depth and motion vectors, which a video stream does not carry: only FSR 1 and MetalFX spatial can be used. No filter recreates detail the console's encoder destroyed: bitrate remains the main quality lever. This processing is ignored in HDR10.";
+
+/* Wake over the Internet (v1.0.5) */
+"Réveil de %@ via Internet…" = "Waking %@ over the Internet…";
+"%@ est réveillée" = "%@ is awake";
+"Réveiller la console via Internet (compte PSN)" = "Wake the console over the Internet (PSN account)";
+"Réveiller la console sur le réseau local" = "Wake the console on the local network";
+"Réveiller la console via Internet" = "Wake console over the Internet";

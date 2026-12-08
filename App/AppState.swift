@@ -76,6 +76,7 @@ public final class AppState: ObservableObject {
     private var telemetryTimer: Timer?
     private let pathMonitor = NWPathMonitor()
     private var wakeAndPlayTask: Task<Void, Never>?
+    private var internetWakeTask: Task<Void, Never>?
     private var lastNetworkSignature: String?
     private var lastAppliedIconID: Int = -1
     private var cancellables = Set<AnyCancellable>()
@@ -383,7 +384,13 @@ public final class AppState: ObservableObject {
         telemetryLogger.info("Recherche réseau LAN démarrée (UDP 987 / 9302)", subsystem: "Discovery")
     }
 
+    /// Wakes the console the right way for where it is: Wake-on-LAN style UDP signal on the local
+    /// network, PSN "remotePlay" command when it is only reachable over the Internet.
     public func wakeConsole(_ card: ConsoleCardModel) {
+        if usesInternetRoute(card) {
+            wakeConsoleOverInternet(card)
+            return
+        }
         guard let paired = card.pairedConsole else {
             lastError = L("Veuillez d'abord associer cette console avant de la réveiller.")
             return
@@ -406,6 +413,42 @@ public final class AppState: ObservableObject {
                 Task { @MainActor [weak self] in
                     self?.lastError = L("Échec du réveil : %@", errDesc)
                 }
+            }
+        }
+    }
+
+    /// Off the local network a UDP wake packet cannot reach the console: ask PSN to wake it instead.
+    private func wakeConsoleOverInternet(_ card: ConsoleCardModel) {
+        internetWakeTask?.cancel()
+        let cardID = card.id
+        let isPS5 = card.isPS5
+        wakingConsoleID = cardID
+        lastError = nil
+        statusMessage = L("Réveil de %@ via Internet…", card.name)
+        telemetryLogger.info("Réveil via Internet (PSN) : la console n'est pas sur le réseau local", subsystem: "Discovery")
+
+        internetWakeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let target = await self.resolveInternetTarget(for: card) { !Task.isCancelled }
+            guard !Task.isCancelled else { return }
+            guard let target else {
+                if self.wakingConsoleID == cardID { self.wakingConsoleID = nil }
+                self.statusMessage = L("Réveil impossible")
+                return
+            }
+            let logger = self.telemetryLogger
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try DSPSNConsoleWaker.wake(target: target, isPS5: isPS5, logger: logger) }
+            }.value
+            guard !Task.isCancelled else { return }
+            if self.wakingConsoleID == cardID { self.wakingConsoleID = nil }
+            switch result {
+            case .success:
+                self.statusMessage = L("%@ est réveillée", card.name)
+                self.refreshPSNCloudConsoles()
+            case .failure(let error):
+                self.lastError = L("Échec du réveil : %@", error.localizedDescription)
+                self.statusMessage = L("Réveil impossible")
             }
         }
     }
@@ -877,8 +920,9 @@ public final class AppState: ObservableObject {
     }
 
     /// Internet play through PSN: refreshes the PSN token if needed, then starts the session.
+    /// Starting the PSN session also wakes the console from rest mode, over the Internet.
     private func connectOverInternet(_ card: ConsoleCardModel) {
-        guard let creds = settings.preferences.psnCredentials else {
+        guard settings.preferences.psnCredentials != nil else {
             lastError = L("Connectez votre compte PSN pour jouer à distance.")
             return
         }
@@ -886,68 +930,84 @@ public final class AppState: ObservableObject {
         activeConsoleName = card.name
         lastError = nil
         isConnecting = true
-        statusMessage = L("Connexion à %@ via Internet…", card.name)
+        statusMessage = card.state == .standby
+            ? L("Réveil de %@ via Internet…", card.name)
+            : L("Connexion à %@ via Internet…", card.name)
 
         let cardID = card.id
         wakeAndPlayTask = Task { @MainActor [weak self] in
-            var active = creds
-            if active.isExpired {
-                do {
-                    active = try await DSPSNCloudService.refreshCredentials(active)
-                    self?.settings.preferences.psnCredentials = active
-                } catch {
-                    guard let self, !Task.isCancelled else { return }
-                    self.isConnecting = false
-                    self.lastError = L("Session PSN expirée : reconnectez votre compte PSN (%@).", error.localizedDescription)
-                    self.statusMessage = L("Connexion impossible")
-                    return
-                }
+            guard let self else { return }
+            let target = await self.resolveInternetTarget(for: card) { [weak self] in
+                !Task.isCancelled && (self?.isConnecting ?? false)
             }
-            guard let self, !Task.isCancelled, self.isConnecting else { return }
-            var duid = self.cloudDUID(for: card)
-            if duid == nil {
-                // PSN list not loaded yet (or the sync failed): fetch it now.
-                var fetched: [DSCloudConsoleEntry]?
-                do {
-                    fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
-                } catch DualStreamError.authenticationFailed {
-                    do {
-                        active = try await DSPSNCloudService.refreshCredentials(active)
-                        self.settings.preferences.psnCredentials = active
-                        self.settings.flushPendingPersistence()
-                        fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
-                    } catch {
-                        self.telemetryLogger.warning("Rafraîchissement PSN échoué : \(error.localizedDescription)", subsystem: "PSN")
-                    }
-                } catch {
-                    self.telemetryLogger.warning("Liste des consoles PSN : \(error.localizedDescription)", subsystem: "PSN")
-                }
-                guard !Task.isCancelled, self.isConnecting else { return }
-                if let fetched, !fetched.isEmpty {
-                    self.cloudConsoles = fetched
-                    self.cloudSyncError = nil
-                    duid = self.cloudDUID(for: card, in: fetched)
-                    self.rebuildConsoleCards()
-                }
-            }
-            guard let duid else {
+            guard !Task.isCancelled, self.isConnecting else { return }
+            guard let target else {
                 self.isConnecting = false
-                self.lastError = L("%@ n'apparaît pas sur votre compte PSN. Sur la PS5 : Paramètres › Système › Lecture à distance, activez-la, et vérifiez que c'est le même compte PSN.", card.name)
                 self.statusMessage = L("Connexion impossible")
-                return
-            }
-            guard let accountID = active.accountIDBytes ?? self.settings.activeAccountIDBytes else {
-                self.isConnecting = false
-                self.lastError = L("Identifiant de compte PSN introuvable. Reconnectez votre compte PSN.")
                 return
             }
             let fresh = self.consoleCards.first { $0.id == cardID } ?? card
             self.telemetryLogger.info("Connexion à distance via PSN (hors réseau local)", subsystem: "Session")
-            self.startSession(
-                card: fresh,
-                paired: fresh.pairedConsole,
-                internetTarget: DSInternetTarget(accessToken: active.accessToken, accountIDBytes: accountID, consoleDUIDHex: duid))
+            self.startSession(card: fresh, paired: fresh.pairedConsole, internetTarget: target)
         }
+    }
+
+    /// PSN token (refreshed if needed) and the console's PSN id, for Internet play or wake.
+    /// Sets `lastError` and returns nil when the console cannot be reached through PSN.
+    private func resolveInternetTarget(
+        for card: ConsoleCardModel,
+        stillWanted: @escaping () -> Bool
+    ) async -> DSInternetTarget? {
+        guard var active = settings.preferences.psnCredentials else {
+            lastError = L("Connectez votre compte PSN pour jouer à distance.")
+            return nil
+        }
+        if active.isExpired {
+            do {
+                active = try await DSPSNCloudService.refreshCredentials(active)
+                settings.preferences.psnCredentials = active
+            } catch {
+                guard stillWanted() else { return nil }
+                lastError = L("Session PSN expirée : reconnectez votre compte PSN (%@).", error.localizedDescription)
+                return nil
+            }
+        }
+        guard stillWanted() else { return nil }
+        var duid = cloudDUID(for: card)
+        if duid == nil {
+            // PSN list not loaded yet (or the sync failed): fetch it now.
+            var fetched: [DSCloudConsoleEntry]?
+            do {
+                fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
+            } catch DualStreamError.authenticationFailed {
+                do {
+                    active = try await DSPSNCloudService.refreshCredentials(active)
+                    settings.preferences.psnCredentials = active
+                    settings.flushPendingPersistence()
+                    fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
+                } catch {
+                    telemetryLogger.warning("Rafraîchissement PSN échoué : \(error.localizedDescription)", subsystem: "PSN")
+                }
+            } catch {
+                telemetryLogger.warning("Liste des consoles PSN : \(error.localizedDescription)", subsystem: "PSN")
+            }
+            guard stillWanted() else { return nil }
+            if let fetched, !fetched.isEmpty {
+                cloudConsoles = fetched
+                cloudSyncError = nil
+                duid = cloudDUID(for: card, in: fetched)
+                rebuildConsoleCards()
+            }
+        }
+        guard let duid else {
+            lastError = L("%@ n'apparaît pas sur votre compte PSN. Sur la PS5 : Paramètres › Système › Lecture à distance, activez-la, et vérifiez que c'est le même compte PSN.", card.name)
+            return nil
+        }
+        guard let accountID = active.accountIDBytes ?? settings.activeAccountIDBytes else {
+            lastError = L("Identifiant de compte PSN introuvable. Reconnectez votre compte PSN.")
+            return nil
+        }
+        return DSInternetTarget(accessToken: active.accessToken, accountIDBytes: accountID, consoleDUIDHex: duid)
     }
 
     private func startSession(card: ConsoleCardModel, paired: DSPairedConsole?, internetTarget: DSInternetTarget?) {
@@ -1062,6 +1122,8 @@ public final class AppState: ObservableObject {
     public func disconnect(enterStandby: Bool = false) {
         wakeAndPlayTask?.cancel()
         wakeAndPlayTask = nil
+        internetWakeTask?.cancel()
+        internetWakeTask = nil
         wakingConsoleID = nil
         telemetryTimer?.invalidate()
         telemetryTimer = nil
