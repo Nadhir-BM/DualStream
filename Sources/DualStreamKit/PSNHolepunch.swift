@@ -102,6 +102,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
     private var webSocketFailed: String?
     private var canceled = false
     private var autoAckOffers = false
+    private var lastControlOfferSID: UInt32?
 
     init(accessToken: String, consoleDUIDHex: String, isPS5: Bool, logger: DSTelemetryLogger?) {
         self.accessToken = accessToken
@@ -255,7 +256,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
     @discardableResult
     func punchHole(_ port: DSHolepunchPort) throws -> Int32 {
         if port == .data {
-            setAutoAck(false, flushStaleOffers: true)
+            setAutoAck(false)
         }
         try createOffer()
         defer {
@@ -264,15 +265,27 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         }
 
         // 1. Console OFFER (ACK it)
-        let consoleOffer = try waitForSessionMessage(actions: ["OFFER"], timeout: Self.sessionTimeout)
+        let consoleOffer: DSPSNSessionMessage
+        while true {
+            let candidateOffer = try waitForSessionMessage(actions: ["OFFER"], timeout: Self.sessionTimeout)
+            if port == .data, let prevSID = lastControlOfferSID, candidateOffer.connRequest?.sid == prevSID {
+                try? sendSessionMessage(action: "RESULT", reqID: candidateOffer.reqID, connRequest: nil)
+                continue
+            }
+            consoleOffer = candidateOffer
+            break
+        }
         guard let consoleReq = consoleOffer.connRequest else {
             throw DualStreamError.protocolError("Offre de connexion console vide")
+        }
+        if port == .control {
+            lastControlOfferSID = consoleReq.sid
         }
         hashedIDConsole = Data(consoleReq.localHashedID)
         sidConsole = UInt16(truncatingIfNeeded: consoleReq.sid)
         try sendSessionMessage(action: "RESULT", reqID: consoleOffer.reqID, connRequest: nil)
         // Further duplicate OFFERs for this punch are acknowledged automatically AND dropped from the queue.
-        setAutoAck(true, flushStaleOffers: false)
+        setAutoAck(true)
 
         // 2. Our OFFER, wait for its ACK
         guard var offer = ourOffer else { throw DualStreamError.invalidState("Offre locale absente") }
@@ -318,9 +331,9 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
                 _consoleAddress = selected.addr
                 _controlPort = selected.port
             }
-            setAutoAck(false, flushStaleOffers: true)
+            setAutoAck(false)
         } else {
-            setAutoAck(true, flushStaleOffers: false)
+            setAutoAck(true)
         }
         logger?.log(.info, category: "Internet", "Trou UDP percé (\(port == .control ? "contrôle" : "flux")) vers \(selected.addr):\(selected.port)")
         return sock
@@ -583,16 +596,9 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         notifCondition.unlock()
     }
 
-    private func setAutoAck(_ enabled: Bool, flushStaleOffers: Bool) {
+    private func setAutoAck(_ enabled: Bool) {
         notifCondition.lock()
         autoAckOffers = enabled
-        if flushStaleOffers {
-            notifications.removeAll { notif in
-                guard notif.kind == .sessionMessageCreated,
-                      let msg = Self.parseSessionMessage(notif.json) else { return false }
-                return msg.action == "OFFER"
-            }
-        }
         notifCondition.unlock()
     }
 
