@@ -1,7 +1,7 @@
 {
   "tag_name": "v1.0.6",
   "name": "DualStream v1.0.6",
-  "body": "Performance and stability pass: GPU memory of the last stream (up to ~180 MB at 4K) is released when a session ends, the HUD and diagnostics separate game FPS, generated FPS and dropped frames, and the session now closes reliably before the Mac goes to sleep.",
+  "body": "Performance and stability pass (GPU memory released after each session, honest game/generated/dropped frame counters, sleep fix) and PS4 Remote Play over the Internet through PSN: the account's main PS4 is woken and reached the way the official app does, with a fallback to its public address.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {

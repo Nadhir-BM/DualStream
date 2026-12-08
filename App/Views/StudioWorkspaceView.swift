@@ -527,7 +527,7 @@ public struct StudioWorkspaceView: View {
         } else if let card = appState.ps4NeedingRemoteSetup {
             HStack(spacing: 10) {
                 Image(systemName: "globe").foregroundStyle(.blue)
-                Text(L("Pour jouer à %@ hors de chez vous, la box doit ouvrir l'accès à la PS4. Cliquez sur « Ouvrir l'accès » (sur Freebox, il faudra valider une fois sur l'écran de la Freebox Server).", card.name))
+                Text(L("Hors de chez vous, DualStream joint %@ via PSN si c'est la PS4 principale de votre compte. Sinon, ou si votre réseau bloque PSN, la box doit ouvrir l'accès : cliquez sur « Ouvrir l'accès » (sur Freebox, il faudra valider une fois sur l'écran de la Freebox Server).", card.name))
                     .font(.callout)
                 Spacer()
                 Button("Ouvrir l'accès") { appState.setUpPS4RemoteAccess(card) }

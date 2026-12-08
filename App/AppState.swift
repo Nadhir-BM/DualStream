@@ -79,6 +79,9 @@ public final class AppState: ObservableObject {
     private let pathMonitor = NWPathMonitor()
     private var wakeAndPlayTask: Task<Void, Never>?
     private var internetWakeTask: Task<Void, Never>?
+    /// PS4 reached through PSN that also has a public address (port forwarding): if PSN cannot
+    /// reach it (not the account's main PS4, unsupported NAT…), try that address once.
+    private var directFallbackCardID: String?
     private var lastNetworkSignature: String?
     private var lastAppliedIconID: Int = -1
     private var cancellables = Set<AnyCancellable>()
@@ -603,9 +606,9 @@ public final class AppState: ObservableObject {
         prepareRemoteAccessForLocalPS4s(cards)
     }
 
-    /// Sony's PSN no longer lists PS4 consoles, so a PS4 is reached remotely at its home public
-    /// address. While it is on the same network, open the Remote Play ports on the box (UPnP) and
-    /// remember that address as the PS4's remote endpoint.
+    /// Off the LAN a PS4 is reached through PSN when it is the account's main PS4. As a fallback (other
+    /// PS4s, networks where hole punching fails), while it is on the same network, open the Remote
+    /// Play ports on the box (UPnP) and remember the public address as the PS4's remote endpoint.
     private func prepareRemoteAccessForLocalPS4s(_ cards: [ConsoleCardModel]) {
         for card in cards where card.isAvailableOnLAN && !card.isPS5 && !card.isCloudLinked {
             guard let paired = card.pairedConsole, !remoteAccessPrepared.contains(paired.serverMAC),
@@ -865,13 +868,20 @@ public final class AppState: ObservableObject {
     /// True when the console is linked to the PSN account but not on this network: it is then
     /// reached over the Internet through PSN (hole punching), like the official app.
     public func usesInternetRoute(_ card: ConsoleCardModel) -> Bool {
-        // PSN can only reach a PS4 it lists, and Sony no longer lists PS4 consoles: a PS4 off the
-        // LAN goes through its home public address instead.
-        guard card.isCloudLinked || (card.isPaired && card.isPS5), !card.isAvailableOnLAN,
+        guard card.isCloudLinked || card.isPaired, !card.isAvailableOnLAN,
               settings.preferences.psnCredentials != nil else { return false }
-        // A manual public address (port forwarding) keeps priority; a local one is useless off-LAN.
+        // PS4: PSN does not list PS4 consoles, but it still reaches the account's main PS4 (the
+        // official app's path). It is tried first; a public address stays as a fallback.
+        if !card.isPS5 { return true }
+        // PS5: a manual public address (port forwarding) keeps priority; a local one is useless off-LAN.
         let host = card.hostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         return host.isEmpty || Self.isPrivateIPv4(host)
+    }
+
+    /// A public (non-RFC 1918) address saved for this console, usable with port forwarding.
+    private func hasPublicHost(_ card: ConsoleCardModel) -> Bool {
+        let host = card.hostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !host.isEmpty && !Self.isPrivateIPv4(host)
     }
 
     /// Whether the "Jouer" button can start a session for this card.
@@ -910,7 +920,7 @@ public final class AppState: ObservableObject {
         }
         guard card.hasReachableHost else {
             if !card.isPS5 {
-                lastError = L("Sony ne permet plus de joindre une PS4 via le PSN. Depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » (bandeau bleu ou clic droit sur la PS4) : DualStream ouvre les ports sur la box et retient son adresse.")
+                lastError = L("PS4 hors de votre réseau : connectez votre compte PSN pour joindre votre PS4 principale via Internet, ou, depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » pour la joindre par son adresse publique.")
                 return
             }
             lastError = L("Adresse IP non détectée pour %@ (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle.", card.name)
@@ -918,6 +928,7 @@ public final class AppState: ObservableObject {
         }
 
         disconnect(enterStandby: false)
+        directFallbackCardID = nil
         startSession(card: card, paired: paired, internetTarget: nil)
     }
 
@@ -929,6 +940,7 @@ public final class AppState: ObservableObject {
             return
         }
         disconnect(enterStandby: false)
+        directFallbackCardID = (!card.isPS5 && card.isPaired && hasPublicHost(card)) ? card.id : nil
         activeConsoleName = card.name
         lastError = nil
         isConnecting = true
@@ -975,6 +987,15 @@ public final class AppState: ObservableObject {
             }
         }
         guard stillWanted() else { return nil }
+        if !card.isPS5 {
+            // PSN does not list PS4 consoles: it reaches the main PS4 of the account, whose id is
+            // learned when it joins the session.
+            guard let accountID = active.accountIDBytes ?? settings.activeAccountIDBytes else {
+                lastError = L("Identifiant de compte PSN introuvable. Reconnectez votre compte PSN.")
+                return nil
+            }
+            return DSInternetTarget(accessToken: active.accessToken, accountIDBytes: accountID, consoleDUIDHex: "")
+        }
         var duid = cloudDUID(for: card)
         if duid == nil {
             // PSN list not loaded yet (or the sync failed): fetch it now.
@@ -1246,6 +1267,7 @@ public final class AppState: ObservableObject {
     private func handleSessionEvent(_ event: DSSessionEvent) {
         switch event {
         case .streamConnected:
+            directFallbackCardID = nil
             isConnecting = false
             isStreaming = true
             showVideoContentProtected = false
@@ -1310,6 +1332,17 @@ public final class AppState: ObservableObject {
             showVideoContentProtected = protected
 
         case .terminated(let reason, let detail):
+            if let fallbackID = directFallbackCardID, !isStreaming, reason.isUnexpectedError,
+               let card = consoleCards.first(where: { $0.id == fallbackID }), let paired = card.pairedConsole {
+                // PSN could not reach this PS4: try its public address (port forwarding) once.
+                directFallbackCardID = nil
+                telemetryLogger.warning("PS4 via PSN impossible (\(detail ?? reason.localizedSummary)) : essai par l'adresse publique", subsystem: "Session")
+                disconnect(enterStandby: false)
+                statusMessage = L("PSN n'a pas pu joindre la PS4, essai par son adresse publique…")
+                startSession(card: card, paired: paired, internetTarget: nil)
+                return
+            }
+            directFallbackCardID = nil
             let msg: String
             switch reason {
             case .remotePlayAlreadyInUse, .remotePlayCrashedOnConsole, .pairingFailed, .protocolVersionMismatch:

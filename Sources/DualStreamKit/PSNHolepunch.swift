@@ -56,8 +56,14 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
     ]
 
     private let accessToken: String
-    private let consoleDUIDHex: String
+    /// PS5: the DUID listed by PSN. PS4: PSN does not list PS4 consoles, so it is learned from the
+    /// console joining the session (the "main PS4" of the account), as the official app does.
+    private var _consoleDUIDHex: String
+    private var consoleDUIDHex: String { stateLock.withLock { _consoleDUIDHex } }
     private let isPS5: Bool
+    /// PSN online ID of the signed-in account (from the session-created notification): the PS4 wake
+    /// endpoint is addressed by it.
+    private var _onlineID = ""
     private let logger: DSTelemetryLogger?
 
     // Session identity
@@ -106,7 +112,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
 
     init(accessToken: String, consoleDUIDHex: String, isPS5: Bool, logger: DSTelemetryLogger?) {
         self.accessToken = accessToken
-        self.consoleDUIDHex = consoleDUIDHex.lowercased()
+        self._consoleDUIDHex = consoleDUIDHex.lowercased()
         self.isPS5 = isPS5
         self.logger = logger
         super.init()
@@ -176,13 +182,72 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
                 timeout: Self.sessionTimeout,
                 what: "la création de la session PSN"
             )
-            if notif.kind == .sessionCreated { gotCreated = true } else { gotMember = true }
+            if notif.kind == .sessionCreated {
+                gotCreated = true
+                if let online = Self.onlineID(fromSessionCreated: notif.json) {
+                    stateLock.withLock { _onlineID = online }
+                }
+            } else {
+                gotMember = true
+            }
         }
         logger?.log(.info, category: "Internet", "Session PSN créée")
     }
 
     /// Asks PSN to wake the console's remote play service and waits for it to join the session.
     func startSession() throws {
+        if isPS5 {
+            try sendPS5RemotePlayCommand()
+        } else {
+            try wakeMainPS4()
+        }
+
+        var consoleJoined = false, gotCustomData = false
+        while !(consoleJoined && gotCustomData) {
+            let notif: DSPSNNotification
+            do {
+                notif = try waitForNotification(
+                    [.memberCreated, .customData1Updated],
+                    timeout: Self.sessionTimeout,
+                    what: "la réponse de la console"
+                )
+            } catch DualStreamError.timeout {
+                let label = isPS5 ? "PS5" : "PS4"
+                throw DualStreamError.timeout(isPS5
+                    ? "La \(label) n'a pas répondu via PSN (30 s). Vérifiez qu'elle est allumée ou en mode repos avec « Rester connecté à Internet », et que la lecture à distance est activée."
+                    : "La \(label) n'a pas répondu via PSN (30 s). Elle doit être la PS4 principale de ce compte PSN, allumée ou en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ».")
+            }
+            switch notif.kind {
+            case .memberCreated:
+                if isPS5 {
+                    // Unchanged PS5 behaviour: the member must be the DUID we asked PSN to wake.
+                    let duid = ((((notif.json["body"] as? [String: Any])?["data"] as? [String: Any])?["members"] as? [[String: Any]])?.first?["deviceUniqueId"] as? String) ?? ""
+                    if duid.lowercased() == consoleDUIDHex { consoleJoined = true }
+                } else {
+                    guard let duid = Self.memberDUID(from: notif.json) else { break }
+                    // PS4: whichever console PSN woke (the account's main PS4) is the one we talk to.
+                    stateLock.withLock { _consoleDUIDHex = duid }
+                    consoleJoined = true
+                }
+            case .customData1Updated:
+                let raw = (((notif.json["body"] as? [String: Any])?["data"] as? [String: Any])?["customData1"] as? String) ?? ""
+                guard let round1 = Data(base64Encoded: raw),
+                      let round1String = String(data: round1, encoding: .ascii),
+                      let round2 = Data(base64Encoded: round1String), round2.count >= 16 else {
+                    throw DualStreamError.protocolError("customData1 PSN illisible")
+                }
+                let cd1 = Data(round2.prefix(16))
+                stateLock.withLock { _customData1 = cd1 }
+                gotCustomData = true
+            default:
+                break
+            }
+        }
+        logger?.log(.info, category: "Internet", "La console a rejoint la session PSN")
+    }
+
+    /// PS5: "remotePlay" command addressed to the DUID listed by PSN.
+    private func sendPS5RemotePlayCommand() throws {
         let (sid, accID) = stateLock.withLock { (_sessionID, _accountID) }
         let innerDict: [String: Any] = [
             "accountId": accID,
@@ -220,36 +285,101 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
         }
         guard (200..<300).contains(status) else {
-            let consoleName = isPS5 ? "PS5" : "PS4"
-            throw DualStreamError.networkFailure("PSN n'a pas pu contacter la console (HTTP \(status)). Vérifiez que la \(consoleName) est en mode repos avec « Rester connecté à Internet » activé.")
+            throw DualStreamError.networkFailure("PSN n'a pas pu contacter la PS5 (HTTP \(status)). Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé.")
         }
+    }
 
-        var consoleJoined = false, gotCustomData = false
-        while !(consoleJoined && gotCustomData) {
-            let notif = try waitForNotification(
-                [.memberCreated, .customData1Updated],
-                timeout: Self.sessionTimeout,
-                what: "la réponse de la console"
-            )
-            switch notif.kind {
-            case .memberCreated:
-                let duid = ((((notif.json["body"] as? [String: Any])?["data"] as? [String: Any])?["members"] as? [[String: Any]])?.first?["deviceUniqueId"] as? String) ?? ""
-                if duid.lowercased() == consoleDUIDHex { consoleJoined = true }
-            case .customData1Updated:
-                let raw = (((notif.json["body"] as? [String: Any])?["data"] as? [String: Any])?["customData1"] as? String) ?? ""
-                guard let round1 = Data(base64Encoded: raw),
-                      let round1String = String(data: round1, encoding: .ascii),
-                      let round2 = Data(base64Encoded: round1String), round2.count >= 16 else {
-                    throw DualStreamError.protocolError("customData1 PSN illisible")
-                }
-                let cd1 = Data(round2.prefix(16))
-                stateLock.withLock { _customData1 = cd1 }
-                gotCustomData = true
-            default:
-                break
-            }
+    /// PS4: PSN does not list PS4 consoles and ignores a DUID for them. The official app (and
+    /// chiaki-ng) wakes "the main PS4 of the account" through the user-profile service:
+    /// GET the profile base URL, then POST `<base>/v1/users/<onlineId>/remoteConsole/wakeUp?platform=PS4`.
+    private func wakeMainPS4() throws {
+        let (sid, online) = stateLock.withLock { (_sessionID, _onlineID) }
+        guard !online.isEmpty else {
+            throw DualStreamError.protocolError("Identifiant en ligne PSN absent de la session : impossible d'adresser la PS4")
         }
-        logger?.log(.info, category: "Internet", "La console a rejoint la session PSN")
+        let (profileStatus, profileData) = try http(
+            "GET",
+            "https://asm.np.community.playstation.net/asm/v1/apps/me/baseUrls/userProfile",
+            body: nil,
+            headers: [:],
+            includeSessionHeader: false
+        )
+        if profileStatus == 401 || profileStatus == 403 {
+            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(profileStatus))")
+        }
+        guard (200..<300).contains(profileStatus),
+              let json = try? JSONSerialization.jsonObject(with: profileData) as? [String: Any],
+              let base = json["url"] as? String,
+              let wakeURL = Self.ps4WakeURL(profileBaseURL: base, onlineID: online) else {
+            throw DualStreamError.networkFailure("Service PSN de réveil PS4 indisponible (HTTP \(profileStatus))")
+        }
+        let envelope = Self.ps4WakeEnvelope(data1: data1, data2: data2, sessionID: sid)
+        let (status, responseData) = try http(
+            "POST",
+            wakeURL.absoluteString,
+            body: envelope,
+            headers: [
+                "Content-Type": "application/json; charset=utf-8",
+                "User-Agent": "RpNetHttpUtilImpl"
+            ],
+            includeSessionHeader: false
+        )
+        if status == 401 || status == 403 {
+            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+        }
+        if let failure = Self.ps4WakeFailure(status: status, body: responseData) {
+            throw failure
+        }
+        logger?.log(.info, category: "Internet", "Demande de réveil envoyée à la PS4 principale du compte")
+    }
+
+    // MARK: PS4 helpers (pure, unit-tested)
+
+    /// Maps the wake endpoint's answer to an explicit error (nil = accepted).
+    static func ps4WakeFailure(status: Int, body: Data) -> DualStreamError? {
+        if (200..<300).contains(status) { return nil }
+        let error = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["error"] as? [String: Any]
+        let code = (error?["code"] as? NSNumber)?.intValue ?? 0
+        let message = (error?["message"] as? String ?? "").lowercased()
+        if status == 401 || status == 403 {
+            return .authenticationFailed("Session PSN expirée (HTTP \(status))")
+        }
+        if code == 2_108_419 || message.contains("not bound") {
+            // Sony: "Failed to send wake-up packet (device not bound)".
+            return .handshakeFailed("Aucune PS4 n'est liée à ce compte PSN comme PS4 principale (réponse PSN « device not bound »). Sur la PS4, connecté avec ce même compte : Paramètres › Gestion du compte › Activer comme PS4 principale › Activer.")
+        }
+        if status == 404 {
+            return .handshakeFailed("PSN ne trouve aucune PS4 principale sur ce compte (HTTP 404). Sur la PS4 : Paramètres › Gestion du compte › Activer comme PS4 principale, puis mettez-la en mode repos avec « Rester connecté à Internet ».")
+        }
+        return .networkFailure("PSN n'a pas pu réveiller la PS4 (HTTP \(status))")
+    }
+
+    /// `<profile base>/v1/users/<onlineId>/remoteConsole/wakeUp?platform=PS4`.
+    static func ps4WakeURL(profileBaseURL: String, onlineID: String) -> URL? {
+        let base = profileBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard base.hasPrefix("https://"), !onlineID.isEmpty,
+              let encoded = onlineID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) else { return nil }
+        let trimmed = base.hasSuffix("/") ? String(base.dropLast()) : base
+        return URL(string: "\(trimmed)/v1/users/\(encoded)/remoteConsole/wakeUp?platform=PS4")
+    }
+
+    /// Wake request body, byte for byte as the official app sends it.
+    static func ps4WakeEnvelope(data1: Data, data2: Data, sessionID: String) -> String {
+        "{\"data\":{\"clientType\":\"Windows\",\"data1\":\"\(data1.base64EncodedString())\",\"data2\":\"\(data2.base64EncodedString())\",\"roomId\": 0,\"protocolVer\":\"10.0\",\"sessionId\":\"\(escapeJSON(sessionID))\"},\"dataTypeSuffix\":\"remotePlay\"}"
+    }
+
+    /// `to.onlineId` of the session-created notification.
+    static func onlineID(fromSessionCreated json: [String: Any]) -> String? {
+        guard let id = (json["to"] as? [String: Any])?["onlineId"] as? String, !id.isEmpty else { return nil }
+        return id
+    }
+
+    /// 64-hex `deviceUniqueId` of the first member in a member-created notification (lowercased).
+    static func memberDUID(from json: [String: Any]) -> String? {
+        let members = ((json["body"] as? [String: Any])?["data"] as? [String: Any])?["members"] as? [[String: Any]]
+        guard let duid = (members?.first?["deviceUniqueId"] as? String)?.lowercased(), duid.count == 64,
+              duid.allSatisfy(\.isHexDigit) else { return nil }
+        return duid
     }
 
     /// Punches a UDP hole to the console and returns the connected socket.
@@ -391,7 +521,8 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         headers: [String: String],
         timeout: TimeInterval = 10,
         sessionHeader: String? = nil,
-        allowWhenCanceled: Bool = false
+        allowWhenCanceled: Bool = false,
+        includeSessionHeader: Bool = true
     ) throws -> (Int, Data) {
         if !allowWhenCanceled && isCanceled() {
             throw DualStreamError.canceled
@@ -402,7 +533,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        let sid = sessionHeader ?? stateLock.withLock { _sessionID }
+        let sid = includeSessionHeader ? (sessionHeader ?? stateLock.withLock { _sessionID }) : ""
         if !sid.isEmpty {
             req.setValue(sid, forHTTPHeaderField: "X-PSN-SESSION-MANAGER-SESSION-IDS")
         }
