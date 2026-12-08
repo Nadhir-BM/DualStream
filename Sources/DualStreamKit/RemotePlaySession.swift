@@ -796,9 +796,9 @@ internal final class DSControlChannel: @unchecked Sendable {
             }
 
         case .displayA, .displayB:
-            // Console notifies protected scene state (0 = normal video resumed, non-zero = protected scene)
-            let isProtected = (payload.first ?? 0) != 0
-            onVideoContentProtected?(isProtected)
+            // PS5 sends 0x0013/0x0014 with non-zero payload during normal Home Menu streaming;
+            // do not treat these as protected-scene blockers.
+            break
 
         case .keyboardOpen:
             let initialText = Self.decodeKeyboardPayload(payload, headerSize: 32)

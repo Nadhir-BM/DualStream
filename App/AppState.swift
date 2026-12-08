@@ -1111,6 +1111,9 @@ public final class AppState: ObservableObject {
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     let shown = Int(presenter.presentedFPS.rounded())
                     if self.displayedFPS != shown { self.displayedFPS = shown }
+                    if shown > 0 && self.showVideoContentProtected {
+                        self.showVideoContentProtected = false
+                    }
                     if self.settings.preferences.showVideoDiagnostics {
                         self.presenterDiagnostics = presenter.diagnostics
                     }
@@ -1175,6 +1178,7 @@ public final class AppState: ObservableObject {
         case .streamConnected:
             isConnecting = false
             isStreaming = true
+            showVideoContentProtected = false
             statusMessage = L("Connecté • %@", activeConsoleName)
             telemetryLogger.info("Flux vidéo/audio actif sur \(activeConsoleName)", subsystem: "Session")
             keyboardMapper.startMonitoring()
