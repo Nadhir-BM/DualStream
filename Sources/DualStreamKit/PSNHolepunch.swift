@@ -51,7 +51,8 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
     private static let msgTypeResponse: UInt32 = 0x0700_0000
     private static let stunServers: [(String, UInt16)] = [
         ("stun.l.google.com", 19302), ("stun1.l.google.com", 19302), ("stun.moonlight-stream.org", 3478),
-        ("stun2.l.google.com", 19302), ("stun3.l.google.com", 19302), ("stun4.l.google.com", 19302)
+        ("stun2.l.google.com", 19302), ("stun3.l.google.com", 19302), ("stun4.l.google.com", 19302),
+        ("stun.l.google.com", 19305), ("stun1.l.google.com", 19305)
     ]
 
     private let accessToken: String
@@ -131,7 +132,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
                 ]]
             ]]
         ]
-        let bodyData = try JSONSerialization.data(withJSONObject: bodyObj)
+        let bodyData = try JSONSerialization.data(withJSONObject: bodyObj, options: [.withoutEscapingSlashes])
         let body = String(data: bodyData, encoding: .utf8) ?? "{}"
 
         let (status, data) = try http(
@@ -190,7 +191,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             "data1": data1.base64EncodedString(),
             "data2": data2.base64EncodedString()
         ]
-        let innerData = try JSONSerialization.data(withJSONObject: innerDict)
+        let innerData = try JSONSerialization.data(withJSONObject: innerDict, options: [.withoutEscapingSlashes])
         let innerString = String(data: innerData, encoding: .utf8) ?? "{}"
 
         let outerDict: [String: Any] = [
@@ -202,7 +203,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
                 "platform": isPS5 ? "PS5" : "PS4"
             ]
         ]
-        let bodyData = try JSONSerialization.data(withJSONObject: outerDict)
+        let bodyData = try JSONSerialization.data(withJSONObject: outerDict, options: [.withoutEscapingSlashes])
         let body = String(data: bodyData, encoding: .utf8) ?? "{}"
 
         let (status, _) = try http(
@@ -718,7 +719,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
                 "platform": isPS5 ? "PS5" : "PS4"
             ]]
         ]
-        let envelopeData = try JSONSerialization.data(withJSONObject: envelopeObj)
+        let envelopeData = try JSONSerialization.data(withJSONObject: envelopeObj, options: [.withoutEscapingSlashes])
         let envelope = String(data: envelopeData, encoding: .utf8) ?? "{}"
 
         let (status, _) = try http(
@@ -891,7 +892,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             localPort = UInt16(bigEndian: addr.sin_port)
         }
 
-        let localIP = detectedIPv4 ?? "0.0.0.0"
+        let localIP = detectedIPv4 ?? "10.0.2.15"
         let alreadyClosed = stateLock.withLock { () -> Bool in
             if _closed { return true }
             _offerSocket = fd
@@ -953,7 +954,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         let wanted = stunPortIncrement == nil ? 3 : 1
         for (host, port) in Self.stunServers {
             if isCanceled() { return nil }
-            if let r = Self.stunRequest(fd: fd, host: host, port: port, timeoutMs: 700, isV6Socket: isV6Socket) {
+            if let r = Self.stunRequest(fd: fd, host: host, port: port, timeoutMs: 1200, isV6Socket: isV6Socket) {
                 results.append(r)
                 if results.count >= wanted { break }
             }
