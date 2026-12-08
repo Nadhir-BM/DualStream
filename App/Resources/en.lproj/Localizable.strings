@@ -449,3 +449,8 @@
 "Réveiller la console via Internet (compte PSN)" = "Wake the console over the Internet (PSN account)";
 "Réveiller la console sur le réseau local" = "Wake the console on the local network";
 "Réveiller la console via Internet" = "Wake console over the Internet";
+
+/* Frame accounting (v1.0.6) */
+"%ld FPS jeu • %ld affichés" = "%ld FPS game • %ld shown";
+"%ld images générées par seconde (interpolation) : elles ne sont pas des images du jeu." = "%ld generated frames per second (interpolation): they are not game frames.";
+"Affichées : jeu %.0f + générées %.0f • abandonnées %ld" = "Shown: game %.0f + generated %.0f • dropped %ld";

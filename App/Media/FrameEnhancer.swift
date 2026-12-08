@@ -400,6 +400,23 @@ public final class MetalImagePipeline: @unchecked Sendable {
         return t
     }
 
+    /// Frees every intermediate texture (FSR, MetalFX, filters, temporal history), the MetalFX scaler
+    /// and the CoreVideo texture cache. Compiled pipelines are kept, so the next session starts without
+    /// recompiling shaders. Must not run while a frame is being encoded (the presenter serialises it).
+    public func releaseIntermediateTextures() {
+        scratchTextures.removeAll()
+        spatialScaler = nil
+        spatialKey = (0, 0, 0, 0)
+        historyValid = false
+        framesSinceFlush = 0
+        CVMetalTextureCacheFlush(textureCache, 0)
+    }
+
+    /// GPU memory held by the intermediate textures, in bytes (diagnostics and tests).
+    public var intermediateTextureBytes: Int {
+        scratchTextures.values.reduce(0) { $0 + $1.allocatedSize }
+    }
+
     /// Releases CoreVideo textures the cache no longer needs (call once per presented source frame).
     public func flushTextureCacheIfNeeded() {
         framesSinceFlush += 1
@@ -1019,7 +1036,14 @@ struct PacedFrame {
 
 /// Measurements of the Metal presentation path.
 public struct PresenterDiagnostics: Sendable {
+    /// Every new frame put on screen per second (game frames + generated ones).
     public var presentedFPS: Double = 0
+    /// Frames decoded from the console stream that reached the screen, per second: the real game rate.
+    public var sourcePresentedFPS: Double = 0
+    /// Interpolated frames (frame generation) put on screen per second. Never part of the game rate.
+    public var generatedFPS: Double = 0
+    /// Frames dropped by the jitter buffer since the session started (too late, or superseded by newer content).
+    public var droppedFrames = 0
     /// GPU time of one presented frame (conversion, filters, upscaling, draw), smoothed.
     public var gpuMs: Double = 0
     /// Complete frame received → frame on screen, smoothed.
@@ -1042,6 +1066,9 @@ struct FramePacer<Payload> {
     struct Entry { let payload: Payload; let displayAt: CFTimeInterval }
 
     private(set) var queue: [Entry] = []
+    /// Frames removed without being shown (superseded by newer content, overflow, or passed over at
+    /// presentation time), since the last reset.
+    private(set) var droppedFrames = 0
     /// Playout delay added to the source clock: covers generation time and network jitter, and keeps due
     /// times in the middle of a refresh interval (no flip-flop between two vsyncs).
     private(set) var delay: CFTimeInterval = 0.008
@@ -1067,6 +1094,7 @@ struct FramePacer<Payload> {
 
     mutating func reset() {
         queue.removeAll()
+        droppedFrames = 0
         lastSlot = nil
         delay = 0.008
         margins.removeAll()
@@ -1142,21 +1170,30 @@ struct FramePacer<Payload> {
         }
         let base = previous + delay
         // Newer content always wins over older content still waiting.
+        let waiting = queue.count
         queue.removeAll { $0.displayAt >= base + step }
+        droppedFrames += waiting - queue.count
         for (i, p) in payloads.enumerated() {
             queue.append(Entry(payload: p, displayAt: base + step * Double(i + 1)))
         }
-        if queue.count > 12 { queue.removeFirst(queue.count - 12) }
+        if queue.count > 12 {
+            droppedFrames += queue.count - 12
+            queue.removeFirst(queue.count - 12)
+        }
     }
 
     /// Frame to show at the presentation time `target` (nil = keep the current one).
     mutating func select(target: CFTimeInterval) -> Payload? {
         var chosen: Entry?
+        var due = 0
         while let first = queue.first, first.displayAt <= target {
             chosen = first
             queue.removeFirst()
+            due += 1
         }
         guard let chosen else { return nil }
+        // Several frames due at one refresh: only the newest is shown, the others are lost.
+        droppedFrames += due - 1
         // Keep due times near the middle of a refresh interval: jitter then never flips a frame
         // between two vsyncs. Only nudges within the interval, so latency is unchanged.
         let x = (target - chosen.displayAt) / refreshPeriod
@@ -1237,11 +1274,39 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     private var workingTexture: MTLTexture?
 
     private var presentedInWindow = 0
+    private var sourcePresentedInWindow = 0
+    private var generatedPresentedInWindow = 0
     private var windowStart = CACurrentMediaTime()
     private var _presentedFPS: Double = 0
+    private var _sourcePresentedFPS: Double = 0
+    private var _generatedFPS: Double = 0
+    /// Serialises frame encoding (display-link thread) with `releaseGPUResources()`.
+    private let renderLock = NSLock()
     public var presentedFPS: Double {
         os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
         return _presentedFPS
+    }
+    /// Interpolated frames shown per second (0 when frame generation is off).
+    public var generatedFPS: Double {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return _generatedFPS
+    }
+
+    /// Frees the GPU memory kept for the last stream (intermediate textures, MetalFX scaler, cached
+    /// frame). Call once the session is over: the display link must be stopped first. Waits for a
+    /// frame still being encoded on the display-link thread.
+    public func releaseGPUResources() {
+        os_unfair_lock_lock(lock)
+        lastShown = nil
+        processedBuffer = nil
+        processedTexture = nil
+        processedSettings = nil
+        previousSource = nil
+        os_unfair_lock_unlock(lock)
+        renderLock.lock()
+        workingTexture = nil
+        pipeline.releaseIntermediateTextures()
+        renderLock.unlock()
     }
     private var _streamFPS: Int = 60
     public var streamFPS: Int {
@@ -1362,7 +1427,11 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         emaGPUms = 0
         emaLatencyMs = 0
         _presentedFPS = 0
+        _sourcePresentedFPS = 0
+        _generatedFPS = 0
         presentedInWindow = 0
+        sourcePresentedInWindow = 0
+        generatedPresentedInWindow = 0
         diagnosticsState = PresenterDiagnostics()
         pipeline.resetTemporalHistory()
         previousSource = nil
@@ -1495,13 +1564,23 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
                 os_unfair_lock_unlock(self.lock)
             }
         }
+        renderLock.lock()
         render(frame, drawable: update.drawable, settings: s, mode: mode)
+        renderLock.unlock()
 
         os_unfair_lock_lock(lock)
         presentedInWindow += 1
+        if fresh {
+            if frame.isSource { sourcePresentedInWindow += 1 } else { generatedPresentedInWindow += 1 }
+        }
         if now - windowStart >= 1.0 {
-            _presentedFPS = Double(presentedInWindow) / (now - windowStart)
+            let span = now - windowStart
+            _presentedFPS = Double(presentedInWindow) / span
+            _sourcePresentedFPS = Double(sourcePresentedInWindow) / span
+            _generatedFPS = Double(generatedPresentedInWindow) / span
             presentedInWindow = 0
+            sourcePresentedInWindow = 0
+            generatedPresentedInWindow = 0
             windowStart = now
         }
         os_unfair_lock_unlock(lock)
@@ -1581,6 +1660,9 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         defer { os_unfair_lock_unlock(lock) }
         var d = diagnosticsState
         d.presentedFPS = _presentedFPS
+        d.sourcePresentedFPS = _sourcePresentedFPS
+        d.generatedFPS = _generatedFPS
+        d.droppedFrames = pacer.droppedFrames
         d.gpuMs = emaGPUms
         d.latencyMs = emaLatencyMs
         d.jitterBufferMs = pacer.delay * 1000

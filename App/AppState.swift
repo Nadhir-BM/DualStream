@@ -44,6 +44,8 @@ public final class AppState: ObservableObject {
     @Published public var usesEnhancedPresentation: Bool = false
     /// FPS actually displayed on screen when frame generation is active.
     @Published public var displayedFPS: Int = 0
+    /// Interpolated frames shown per second (frame generation). Kept apart from the game frame rate.
+    @Published public var generatedFPS: Int = 0
     /// Metal path measurements (GPU time, latency, render / output size), refreshed twice a second.
     @Published public var presenterDiagnostics = PresenterDiagnostics()
     /// Physical memory footprint of the app, in MB.
@@ -140,10 +142,10 @@ public final class AppState: ObservableObject {
         }
 
         powerManager.onSystemWillSleep = { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.isStreaming || self.isConnecting else { return }
-                self.disconnect(enterStandby: false)
-            }
+            // Runs on the main queue: close the session before the Mac goes to sleep, not after it
+            // wakes up (a queued Task could run too late and leave a dead session on screen).
+            guard let self, self.isStreaming || self.isConnecting else { return }
+            self.disconnect(enterStandby: false)
         }
         powerManager.onSystemDidWake = { [weak self] in
             Task { @MainActor [weak self] in
@@ -1139,8 +1141,12 @@ public final class AppState: ObservableObject {
         videoRenderer.metalPresenter = nil
         enhancedPresenter?.stopDisplayLink()
         enhancedPresenter?.reset()
+        // Idle in the menus: give back the GPU memory of the last stream (upscaled textures can
+        // weigh 100+ MB at 4K). Compiled shaders are kept for the next session.
+        enhancedPresenter?.releaseGPUResources()
         usesEnhancedPresentation = false
         displayedFPS = 0
+        generatedFPS = 0
         videoRenderer.reset()
         powerManager.setPreventDisplaySleep(false)
         controllerManager.resetAllFeedback()
@@ -1173,6 +1179,8 @@ public final class AppState: ObservableObject {
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     let shown = Int(presenter.presentedFPS.rounded())
                     if self.displayedFPS != shown { self.displayedFPS = shown }
+                    let generated = Int(presenter.generatedFPS.rounded())
+                    if self.generatedFPS != generated { self.generatedFPS = generated }
                     if shown > 0 && self.showVideoContentProtected {
                         self.showVideoContentProtected = false
                     }

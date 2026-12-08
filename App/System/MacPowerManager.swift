@@ -15,7 +15,8 @@ public final class MacPowerManager {
     public init() {
         let nc = NSWorkspace.shared.notificationCenter
         let sleepObs = nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.onSystemWillSleep?() }
+            // Delivered on the main queue: run now, so the session is closed before the Mac sleeps.
+            MainActor.assumeIsolated { self?.onSystemWillSleep?() }
         }
         let wakeObs = nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.onSystemDidWake?() }

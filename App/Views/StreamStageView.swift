@@ -227,8 +227,10 @@ public struct StreamStageView: View {
                 Divider().frame(height: 16).overlay(.white.opacity(0.25))
                 HStack(spacing: 10) {
                     let streamFPS = Int(appState.videoStats.fps.rounded())
-                    if appState.usesEnhancedPresentation && appState.displayedFPS > streamFPS + 2 {
-                        statChip("\(streamFPS) → \(appState.displayedFPS) FPS", color: .green)
+                    if appState.usesEnhancedPresentation && appState.generatedFPS > 0 {
+                        // Frame generation: the game rate stays the console's; the rest is interpolated.
+                        statChip(L("%ld FPS jeu • %ld affichés", streamFPS, appState.displayedFPS), color: .green)
+                            .help(L("%ld images générées par seconde (interpolation) : elles ne sont pas des images du jeu.", appState.generatedFPS))
                     } else {
                         statChip("\(streamFPS) FPS", color: .green)
                     }
@@ -317,6 +319,9 @@ public struct StreamStageView: View {
         let q = appState.settings.preferences.resolvedQuality
         var lines: [String] = []
         lines.append(L("FPS reçus %.0f • décodés %.0f • affichés %@", v.fps, v.decodedFPS, metal ? String(format: "%.0f", d.presentedFPS) : "—"))
+        if metal {
+            lines.append(L("Affichées : jeu %.0f + générées %.0f • abandonnées %ld", d.sourcePresentedFPS, d.generatedFPS, d.droppedFrames))
+        }
         lines.append(L("Décodage %@ %@ • %.2f ms (moy.)", v.codecName, v.isHardwareAccelerated ? L("matériel") : L("logiciel"), v.decodeTimeMs))
         lines.append(L("Flux reçu %ld×%ld • %@", v.width, v.height, v.colorDescription.isEmpty ? "—" : v.colorDescription))
         if metal {

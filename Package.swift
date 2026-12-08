@@ -65,6 +65,11 @@ let package = Package(
             name: "DualStreamKitTests",
             dependencies: ["DualStreamKit", "DualStreamCrypto"],
             path: "Tests/DualStreamKitTests"
+        ),
+        .testTarget(
+            name: "DualStreamAppTests",
+            dependencies: ["DualStream"],
+            path: "Tests/DualStreamAppTests"
         )
     ]
 )
