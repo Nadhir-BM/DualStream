@@ -1,7 +1,7 @@
 {
   "tag_name": "v1.0.6",
-  "name": "DualStream v1.0.6",
-  "body": "Performance and stability pass (GPU memory released after each session, honest game/generated/dropped frame counters, sleep fix) and PS4 Remote Play over the Internet through PSN: the account's main PS4 is woken and reached the way the official app does, with a fallback to its public address.",
+  "name": "DualStream v1.0.6 (build 30)",
+  "body": "Build 30: clearer errors when a PS4 cannot be reached over the Internet (PSN reason + which router ports to open), and updates now detect a newer build of the same version. Performance and stability pass (GPU memory released after each session, honest game/generated/dropped frame counters, sleep fix) and PS4 Remote Play over the Internet through PSN: the account's main PS4 is woken and reached the way the official app does, with a fallback to its public address.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {

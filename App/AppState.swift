@@ -82,6 +82,10 @@ public final class AppState: ObservableObject {
     /// PS4 reached through PSN that also has a public address (port forwarding): if PSN cannot
     /// reach it (not the account's main PS4, unsupported NAT…), try that address once.
     private var directFallbackCardID: String?
+    /// Card whose session currently targets its public address (port forwarding), so a failure can explain the router setup.
+    private var directPublicAttemptCardID: String?
+    /// Why PSN could not reach the PS4 before the public-address fallback, shown if that fallback fails too.
+    private var psnFailureDetail: String?
     private var lastNetworkSignature: String?
     private var lastAppliedIconID: Int = -1
     private var cancellables = Set<AnyCancellable>()
@@ -879,6 +883,18 @@ public final class AppState: ObservableObject {
     }
 
     /// A public (non-RFC 1918) address saved for this console, usable with port forwarding.
+    /// Explains a failed connection to a console's public address: the router is not forwarding
+    /// Remote Play ports, or the console is off. Includes why PSN failed first, when it was tried.
+    static func publicAddressFailureMessage(directError: String, psnReason: String?) -> String {
+        var lines: [String] = []
+        if let psnReason, !psnReason.isEmpty {
+            lines.append(L("Via PSN : %@", psnReason))
+        }
+        lines.append(L("Via l'adresse publique : %@", directError))
+        lines.append(L("La box de la PS4 ne laisse pas passer Remote Play, ou la PS4 est éteinte. Depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » (ou redirigez TCP 9295, UDP 9295-9297 et 987 vers la PS4), et laissez-la en mode repos avec « Rester connecté à Internet » activé."))
+        return lines.joined(separator: "\n")
+    }
+
     private func hasPublicHost(_ card: ConsoleCardModel) -> Bool {
         let host = card.hostAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         return !host.isEmpty && !Self.isPrivateIPv4(host)
@@ -929,6 +945,8 @@ public final class AppState: ObservableObject {
 
         disconnect(enterStandby: false)
         directFallbackCardID = nil
+        psnFailureDetail = nil
+        directPublicAttemptCardID = hasPublicHost(card) ? card.id : nil
         startSession(card: card, paired: paired, internetTarget: nil)
     }
 
@@ -941,6 +959,8 @@ public final class AppState: ObservableObject {
         }
         disconnect(enterStandby: false)
         directFallbackCardID = (!card.isPS5 && card.isPaired && hasPublicHost(card)) ? card.id : nil
+        directPublicAttemptCardID = nil
+        psnFailureDetail = nil
         activeConsoleName = card.name
         lastError = nil
         isConnecting = true
@@ -1336,19 +1356,29 @@ public final class AppState: ObservableObject {
                let card = consoleCards.first(where: { $0.id == fallbackID }), let paired = card.pairedConsole {
                 // PSN could not reach this PS4: try its public address (port forwarding) once.
                 directFallbackCardID = nil
-                telemetryLogger.warning("PS4 via PSN impossible (\(detail ?? reason.localizedSummary)) : essai par l'adresse publique", subsystem: "Session")
+                let psnReason = (detail?.isEmpty == false) ? detail! : reason.localizedSummary
+                telemetryLogger.warning("PS4 via PSN impossible (\(psnReason)) : essai par l'adresse publique", subsystem: "Session")
                 disconnect(enterStandby: false)
+                psnFailureDetail = psnReason
+                directPublicAttemptCardID = card.id
                 statusMessage = L("PSN n'a pas pu joindre la PS4, essai par son adresse publique…")
                 startSession(card: card, paired: paired, internetTarget: nil)
                 return
             }
             directFallbackCardID = nil
-            let msg: String
+            let publicAttemptFailed = directPublicAttemptCardID != nil && !isStreaming && reason.isUnexpectedError
+            let psnReason = psnFailureDetail
+            directPublicAttemptCardID = nil
+            psnFailureDetail = nil
+            var msg: String
             switch reason {
             case .remotePlayAlreadyInUse, .remotePlayCrashedOnConsole, .pairingFailed, .protocolVersionMismatch:
                 msg = (detail?.isEmpty == false) ? detail! : reason.localizedSummary
             default:
                 msg = detail?.isEmpty == false ? "\(reason.localizedSummary) (\(detail!))" : reason.localizedSummary
+            }
+            if publicAttemptFailed {
+                msg = Self.publicAddressFailureMessage(directError: msg, psnReason: psnReason)
             }
             if reason.isUnexpectedError {
                 lastError = msg

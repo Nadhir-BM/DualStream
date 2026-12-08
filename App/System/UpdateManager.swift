@@ -184,6 +184,22 @@ public final class UpdateManager: NSObject, ObservableObject {
         return false
     }
 
+    public nonisolated static func isSameVersion(_ a: String, _ b: String) -> Bool {
+        !isRemoteVersionNewer(a, than: b) && !isRemoteVersionNewer(b, than: a)
+    }
+
+    /// A release republished under the same version carries its build in its name, e.g. "DualStream v1.0.6 (build 30)".
+    public nonisolated static func remoteBuild(fromReleaseName name: String?) -> Int? {
+        guard let name,
+              let range = name.range(of: #"build\s*(\d+)"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        return Int(name[range].filter(\.isNumber))
+    }
+
+    public nonisolated static func isRemoteBuildNewer(releaseName: String?, than localBuild: Int) -> Bool {
+        guard let remote = remoteBuild(fromReleaseName: releaseName) else { return false }
+        return remote > localBuild
+    }
+
     // MARK: - Vérification des mises à jour
 
     public func checkForUpdates(manual: Bool = false) {
@@ -385,6 +401,8 @@ public final class UpdateManager: NSObject, ObservableObject {
             self.pendingAssetExtension = detectedExt
 
             let isNewer = Self.isRemoteVersionNewer(cleanRemoteVersion, than: currentVersion)
+                || (Self.isSameVersion(cleanRemoteVersion, currentVersion)
+                    && Self.isRemoteBuildNewer(releaseName: json["name"] as? String, than: currentAppBuild))
 
             lastChecked = Date()
 
@@ -419,6 +437,10 @@ public final class UpdateManager: NSObject, ObservableObject {
 
     public var currentAppVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    }
+
+    public var currentAppBuild: Int {
+        Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
     }
 
     // MARK: - Téléchargement et installation
