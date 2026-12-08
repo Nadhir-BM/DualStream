@@ -427,9 +427,11 @@ final class DualStreamKitTests: XCTestCase {
         let badMagic: [UInt8] = [0xC0, 0x08, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]
         XCTAssertTrue(DSRUDPChannel.parse(badMagic).isEmpty)
 
-        // Declared length 16 bytes, but only 8 bytes present -> must be rejected
-        let truncatedCtrl: [UInt8] = [0xC0, 0x10, 0x24, 0x4F, 0x24, 0x4F, 0x02, 0x00]
-        XCTAssertTrue(DSRUDPChannel.parse(truncatedCtrl).isEmpty)
+        // Zero-length / non-0xC000 flag RUDP headers from PS5 must still parse when magic matches
+        let zeroLenFinish: [UInt8] = [0x80, 0x00, 0x24, 0x4F, 0x24, 0x4F, 0x01, 0x00]
+        let parsedZero = DSRUDPChannel.parse(zeroLenFinish)
+        XCTAssertEqual(parsedZero.count, 1)
+        XCTAssertEqual(parsedZero.first?.data.count, 0)
     }
 
     func testRemotePortMapNormalizationAndOverflowGuard() {

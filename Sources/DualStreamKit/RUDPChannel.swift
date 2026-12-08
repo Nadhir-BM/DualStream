@@ -79,7 +79,6 @@ final class DSRUDPChannel: @unchecked Sendable {
         var offset = 0
         while bytes.count - offset >= 8 {
             let sizeHeader = UInt16(bytes[offset]) << 8 | UInt16(bytes[offset + 1])
-            guard (sizeHeader & 0xC000) == 0xC000 else { break }
             let magic = (UInt32(bytes[offset + 2]) << 24)
                 | (UInt32(bytes[offset + 3]) << 16)
                 | (UInt32(bytes[offset + 4]) << 8)
@@ -87,10 +86,8 @@ final class DSRUDPChannel: @unchecked Sendable {
             guard magic == constant else { break }
 
             let length = Int(sizeHeader & 0x0FFF)
-            guard length >= 8 else { break }
-            let dataSize = length - 8
             let remaining = bytes.count - offset - 8
-            guard dataSize <= remaining else { break }
+            let dataSize = length > 8 ? min(length - 8, remaining) : 0
 
             let type = UInt16(bytes[offset + 6]) << 8 | UInt16(bytes[offset + 7])
             let start = offset + 8

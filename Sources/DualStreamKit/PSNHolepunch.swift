@@ -832,15 +832,19 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         }
         if oldFD >= 0 { Darwin.close(oldFD) }
 
-        // Prefer dual-stack AF_INET6 (IPV6_V6ONLY=0) so IPv4, Dual-Stack, and IPv6-only NAT64
-        // (4G/5G hotspots) all work seamlessly on a single socket. Fall back to AF_INET if needed.
-        var isV6Socket = true
-        var fd = Darwin.socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
-        if fd >= 0 {
-            var zero: Int32 = 0
-            if setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, socklen_t(MemoryLayout<Int32>.size)) != 0 {
-                Darwin.close(fd)
-                fd = -1
+        // Use native AF_INET whenever IPv4 routing is available (matching official Remote Play / PS5 expectations);
+        // only fall back to dual-stack AF_INET6 (IPV6_V6ONLY=0 + NAT64) on IPv6-only networks.
+        let detectedIPv4 = Self.primaryLocalIPv4()
+        var isV6Socket = (detectedIPv4 == nil)
+        var fd: Int32 = -1
+        if isV6Socket {
+            fd = Darwin.socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
+            if fd >= 0 {
+                var zero: Int32 = 0
+                if setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, socklen_t(MemoryLayout<Int32>.size)) != 0 {
+                    Darwin.close(fd)
+                    fd = -1
+                }
             }
         }
         if fd < 0 {
@@ -887,7 +891,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             localPort = UInt16(bigEndian: addr.sin_port)
         }
 
-        let localIP = Self.primaryLocalIPv4() ?? "0.0.0.0"
+        let localIP = detectedIPv4 ?? "0.0.0.0"
         let alreadyClosed = stateLock.withLock { () -> Bool in
             if _closed { return true }
             _offerSocket = fd

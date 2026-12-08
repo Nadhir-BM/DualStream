@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.4",
-  "name": "DualStream v1.0.4",
-  "body": "Compatibilité réseau universelle (IPv4, Dual-Stack, IPv6/NAT64 4G/5G, VPN et box CGNAT/Freebox) • Correction du blocage après réveil PS5 / PlayStation Portal (attente intelligente jusqu'à 45 s et code d'erreur précis) • Stabilisation complète vidéo Metal, audio Bluetooth/AirPods, manettes DualSense et mises à jour automatiques. / Universal network compatibility (IPv4, Dual-Stack, IPv6/NAT64 cellular hotspots, VPNs, CGNAT/Freebox) • Fixed PS5 wake-up after PlayStation Portal sessions (45s smart retry & accurate error reporting) • Full stability & dead-code cleanup across Metal video, Bluetooth audio, DualSense haptics, and auto-updates.",
+  "tag_name": "v1.0.5",
+  "name": "DualStream v1.0.5",
+  "body": "Restores Remote Play over Internet (PSN hole punching) by using native IPv4 sockets when available with automatic IPv6/NAT64 fallback, and fixing RUDP packet parsing for console control frames.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.4.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.4.dmg"
+      "name": "DualStream-v1.0.5.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.5.dmg"
     },
     {
-      "name": "DualStream-v1.0.4.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.4.zip"
+      "name": "DualStream-v1.0.5.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.5.zip"
     }
   ]
 }
