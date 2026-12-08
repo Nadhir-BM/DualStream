@@ -3,14 +3,8 @@ import Darwin
 import Security
 
 // MARK: - PSN "Remote Play over Internet" (UDP hole punching through PSN)
-//
-// Port of chiaki-ng lib/src/remote/holepunch.c. The console and the client are both behind NAT:
-// PSN's session manager relays connection offers (candidate addresses) between them over a
-// push-notification WebSocket, then both sides send small binary REQ/RESP packets to each other's
-// candidates until one pair gets through ("hole punch"). Two holes are punched: one for the
-// control connection (RUDP) and one for the Takion stream.
 
-public enum DSHolepunchPort: Sendable {
+enum DSHolepunchPort: Sendable {
     case control
     case data
 }
@@ -36,7 +30,6 @@ struct DSPSNConnectionRequest: Sendable {
 struct DSPSNSessionMessage: Sendable {
     var action: String
     var reqID: Int
-    var error: Int
     var connRequest: DSPSNConnectionRequest?
 }
 
@@ -44,7 +37,6 @@ private struct DSPSNNotification {
     enum Kind: String {
         case sessionCreated = "psn:sessionManager:sys:remotePlaySession:created"
         case memberCreated = "psn:sessionManager:sys:rps:members:created"
-        case memberDeleted = "psn:sessionManager:sys:rps:members:deleted"
         case customData1Updated = "psn:sessionManager:sys:rps:customData1:updated"
         case sessionMessageCreated = "psn:sessionManager:sys:rps:sessionMessage:created"
         case sessionDeleted = "psn:sessionManager:sys:remotePlaySession:deleted"
@@ -53,14 +45,13 @@ private struct DSPSNNotification {
     let json: [String: Any]
 }
 
-public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
     private static let sessionTimeout: TimeInterval = 30
     private static let msgTypeRequest: UInt32 = 0x0600_0000
     private static let msgTypeResponse: UInt32 = 0x0700_0000
     private static let stunServers: [(String, UInt16)] = [
         ("stun.l.google.com", 19302), ("stun1.l.google.com", 19302), ("stun.moonlight-stream.org", 3478),
-        ("stun2.l.google.com", 19302), ("stun3.l.google.com", 19302), ("stun4.l.google.com", 19302),
-        ("stun.l.google.com", 19305), ("stun1.l.google.com", 19305)
+        ("stun2.l.google.com", 19302), ("stun3.l.google.com", 19302), ("stun4.l.google.com", 19302)
     ]
 
     private let accessToken: String
@@ -75,31 +66,35 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
     private let hashedIDLocal: Data = DSPSNHolepunchSession.randomBytes(20)
     private var hashedIDConsole = Data(count: 20)
     private var localReqID = 1
-    private var sessionID = ""
-    private var accountID: Int64 = 0
 
-    /// Regist material used by the PSN regist (`chiaki_rpcrypt_init_regist_psn`).
-    public let data1: Data = DSPSNHolepunchSession.randomBytes(16)
-    public let data2: Data = DSPSNHolepunchSession.randomBytes(16)
-    public private(set) var customData1 = Data(count: 16)
-    public private(set) var clientLocalIP = "10.0.2.15"
+    private let stateLock = DSUnfairLock()
+    private var _sessionID = ""
+    private var _accountID: Int64 = 0
+    private var _customData1 = Data(count: 16)
+    private var _clientLocalIP = "10.0.2.15"
+    private var _consoleAddress = ""
+    private var _controlPort: UInt16 = 0
+    private var _offerSocket: Int32 = -1
+    private var _urlSession: URLSession?
+    private var _webSocket: URLSessionWebSocketTask?
+    private var _pingTimer: DispatchSourceTimer?
+    private var _activeHTTPTask: URLSessionDataTask?
+    private var _closed = false
 
-    /// Console address/port selected for the control connection (used in HTTP `Host:` headers).
-    public private(set) var consoleAddress = ""
-    public private(set) var controlPort: UInt16 = 0
-    public private(set) var controlSocket: Int32 = -1
-    public private(set) var dataSocket: Int32 = -1
+    /// Regist material used by the PSN registration (`DSHandshakeCipher.psnRegistration`).
+    let data1: Data = DSPSNHolepunchSession.randomBytes(16)
+    let data2: Data = DSPSNHolepunchSession.randomBytes(16)
+    var customData1: Data { stateLock.withLock { _customData1 } }
+    var clientLocalIP: String { stateLock.withLock { _clientLocalIP } }
+    var consoleAddress: String { stateLock.withLock { _consoleAddress } }
+    var controlPort: UInt16 { stateLock.withLock { _controlPort } }
 
     // STUN state
     private var stunPortIncrement: Int?
-    private var offerSocket: Int32 = -1
     private var ourOffer: DSPSNSessionMessage?
     private var localCandidates: [DSPSNCandidate] = []
 
     // WebSocket / notifications
-    private var urlSession: URLSession?
-    private var webSocket: URLSessionWebSocketTask?
-    private var pingTimer: DispatchSourceTimer?
     private let notifCondition = NSCondition()
     private var notifications: [DSPSNNotification] = []
     private var webSocketOpen = false
@@ -107,7 +102,7 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
     private var canceled = false
     private var autoAckOffers = false
 
-    public init(accessToken: String, consoleDUIDHex: String, isPS5: Bool, logger: DSTelemetryLogger?) {
+    init(accessToken: String, consoleDUIDHex: String, isPS5: Bool, logger: DSTelemetryLogger?) {
         self.accessToken = accessToken
         self.consoleDUIDHex = consoleDUIDHex.lowercased()
         self.isPS5 = isPS5
@@ -119,59 +114,121 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         close()
     }
 
-    // MARK: Public flow
+    // MARK: Flow
 
     /// Opens the PSN push WebSocket and creates the remote play session.
-    public func createSession() throws {
+    func createSession() throws {
         let fqdn = try fetchWebSocketFQDN()
         try openWebSocket(fqdn: fqdn)
 
-        let body = "{\"remotePlaySessions\":[{\"members\":[{\"accountId\":\"me\",\"deviceUniqueId\":\"me\",\"platform\":\"me\",\"pushContexts\":[{\"pushContextId\":\"\(pushContextID)\"}]}]}]}"
-        let (status, data) = try http("POST", "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions",
-                                      body: body, headers: ["Content-Type": "application/json; charset=utf-8"])
+        let bodyObj: [String: Any] = [
+            "remotePlaySessions": [[
+                "members": [[
+                    "accountId": "me",
+                    "deviceUniqueId": "me",
+                    "platform": "me",
+                    "pushContexts": [["pushContextId": pushContextID]]
+                ]]
+            ]]
+        ]
+        let bodyData = try JSONSerialization.data(withJSONObject: bodyObj)
+        let body = String(data: bodyData, encoding: .utf8) ?? "{}"
+
+        let (status, data) = try http(
+            "POST",
+            "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions",
+            body: body,
+            headers: ["Content-Type": "application/json; charset=utf-8"]
+        )
+        if status == 401 || status == 403 {
+            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+        }
         guard (200..<300).contains(status),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sessions = json["remotePlaySessions"] as? [[String: Any]],
               let first = sessions.first,
-              let sid = first["sessionId"] as? String else {
+              let sid = first["sessionId"] as? String, !sid.isEmpty else {
             throw DualStreamError.networkFailure("PSN a refusé la création de la session distante (HTTP \(status))")
         }
-        sessionID = sid
+
+        var parsedAccountID: Int64 = 0
         if let members = first["members"] as? [[String: Any]], let member = members.first {
             if let n = member["accountId"] as? NSNumber {
-                accountID = n.int64Value
+                parsedAccountID = n.int64Value
             } else if let s = member["accountId"] as? String, let v = Int64(s) {
-                accountID = v
+                parsedAccountID = v
             }
         }
-        guard accountID != 0 else {
+        guard parsedAccountID != 0 else {
             throw DualStreamError.networkFailure("Identifiant de compte PSN absent de la session")
+        }
+        stateLock.withLock {
+            _sessionID = sid
+            _accountID = parsedAccountID
         }
 
         var gotCreated = false, gotMember = false
         while !(gotCreated && gotMember) {
-            let notif = try waitForNotification([.sessionCreated, .memberCreated], timeout: Self.sessionTimeout,
-                                                what: "la création de la session PSN")
+            let notif = try waitForNotification(
+                [.sessionCreated, .memberCreated],
+                timeout: Self.sessionTimeout,
+                what: "la création de la session PSN"
+            )
             if notif.kind == .sessionCreated { gotCreated = true } else { gotMember = true }
         }
         logger?.log(.info, category: "Internet", "Session PSN créée")
     }
 
     /// Asks PSN to wake the console's remote play service and waits for it to join the session.
-    public func startSession() throws {
-        let payload = "{\\\"accountId\\\":\(accountID),\\\"roomId\\\":0,\\\"sessionId\\\":\\\"\(sessionID)\\\",\\\"clientType\\\":\\\"Windows\\\",\\\"data1\\\":\\\"\(data1.base64EncodedString())\\\",\\\"data2\\\":\\\"\(data2.base64EncodedString())\\\"}"
-        let body = "{\"commandDetail\":{\"commandType\":\"remotePlay\",\"duid\":\"\(consoleDUIDHex)\",\"messageDestination\":\"SQS\",\"parameters\":{\"initialParams\":\"\(payload)\"},\"platform\":\"\(isPS5 ? "PS5" : "PS4")\"}}"
-        let (status, _) = try http("POST", "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/commands",
-                                   body: body, headers: ["Content-Type": "application/json; charset=utf-8",
-                                                         "User-Agent": "RpNetHttpUtilImpl"])
+    func startSession() throws {
+        let (sid, accID) = stateLock.withLock { (_sessionID, _accountID) }
+        let innerDict: [String: Any] = [
+            "accountId": accID,
+            "roomId": 0,
+            "sessionId": sid,
+            "clientType": "Windows",
+            "data1": data1.base64EncodedString(),
+            "data2": data2.base64EncodedString()
+        ]
+        let innerData = try JSONSerialization.data(withJSONObject: innerDict)
+        let innerString = String(data: innerData, encoding: .utf8) ?? "{}"
+
+        let outerDict: [String: Any] = [
+            "commandDetail": [
+                "commandType": "remotePlay",
+                "duid": consoleDUIDHex,
+                "messageDestination": "SQS",
+                "parameters": ["initialParams": innerString],
+                "platform": isPS5 ? "PS5" : "PS4"
+            ]
+        ]
+        let bodyData = try JSONSerialization.data(withJSONObject: outerDict)
+        let body = String(data: bodyData, encoding: .utf8) ?? "{}"
+
+        let (status, _) = try http(
+            "POST",
+            "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/commands",
+            body: body,
+            headers: [
+                "Content-Type": "application/json; charset=utf-8",
+                "User-Agent": "RpNetHttpUtilImpl"
+            ]
+        )
+        if status == 401 || status == 403 {
+            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+        }
         guard (200..<300).contains(status) else {
-            throw DualStreamError.networkFailure("PSN n'a pas pu contacter la console (HTTP \(status)). Vérifiez que la PS5 est en mode repos avec « Rester connecté à Internet » activé.")
+            let consoleName = isPS5 ? "PS5" : "PS4"
+            throw DualStreamError.networkFailure("PSN n'a pas pu contacter la console (HTTP \(status)). Vérifiez que la \(consoleName) est en mode repos avec « Rester connecté à Internet » activé.")
         }
 
         var consoleJoined = false, gotCustomData = false
         while !(consoleJoined && gotCustomData) {
-            let notif = try waitForNotification([.memberCreated, .customData1Updated], timeout: Self.sessionTimeout,
-                                                what: "la réponse de la console")
+            let notif = try waitForNotification(
+                [.memberCreated, .customData1Updated],
+                timeout: Self.sessionTimeout,
+                what: "la réponse de la console"
+            )
             switch notif.kind {
             case .memberCreated:
                 let duid = ((((notif.json["body"] as? [String: Any])?["data"] as? [String: Any])?["members"] as? [[String: Any]])?.first?["deviceUniqueId"] as? String) ?? ""
@@ -183,7 +240,8 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
                       let round2 = Data(base64Encoded: round1String), round2.count >= 16 else {
                     throw DualStreamError.protocolError("customData1 PSN illisible")
                 }
-                customData1 = round2.prefix(16)
+                let cd1 = Data(round2.prefix(16))
+                stateLock.withLock { _customData1 = cd1 }
                 gotCustomData = true
             default:
                 break
@@ -194,14 +252,14 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
 
     /// Punches a UDP hole to the console and returns the connected socket.
     @discardableResult
-    public func punchHole(_ port: DSHolepunchPort) throws -> Int32 {
+    func punchHole(_ port: DSHolepunchPort) throws -> Int32 {
+        if port == .data {
+            setAutoAck(false, flushStaleOffers: true)
+        }
         try createOffer()
         defer {
             ourOffer = nil
             localCandidates = []
-        }
-        if port == .data {
-            setAutoAck(false)
         }
 
         // 1. Console OFFER (ACK it)
@@ -209,11 +267,11 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         guard let consoleReq = consoleOffer.connRequest else {
             throw DualStreamError.protocolError("Offre de connexion console vide")
         }
-        hashedIDConsole = consoleReq.localHashedID
+        hashedIDConsole = Data(consoleReq.localHashedID)
         sidConsole = UInt16(truncatingIfNeeded: consoleReq.sid)
         try sendSessionMessage(action: "RESULT", reqID: consoleOffer.reqID, connRequest: nil)
-        // Further OFFERs (repeats) are acknowledged automatically while this punch runs.
-        setAutoAck(true)
+        // Further duplicate OFFERs for this punch are acknowledged automatically AND dropped from the queue.
+        setAutoAck(true, flushStaleOffers: false)
 
         // 2. Our OFFER, wait for its ACK
         guard var offer = ourOffer else { throw DualStreamError.invalidState("Offre locale absente") }
@@ -233,8 +291,14 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
 
         // 4. ACCEPT exchange
         do {
-            let acceptReq = DSPSNConnectionRequest(sid: UInt32(sidLocal), peerSid: UInt32(sidConsole), skey: Data(count: 16),
-                                                   natType: 0, candidates: [selected], localHashedID: Data(count: 20))
+            let acceptReq = DSPSNConnectionRequest(
+                sid: UInt32(sidLocal),
+                peerSid: UInt32(sidConsole),
+                skey: Data(count: 16),
+                natType: 0,
+                candidates: [selected],
+                localHashedID: Data(count: 20)
+            )
             try sendSessionMessage(action: "ACCEPT", reqID: localReqID, connRequest: acceptReq)
             localReqID += 1
             let accept = try waitForSessionMessage(actions: ["ACCEPT"], timeout: Self.sessionTimeout)
@@ -249,57 +313,82 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         _ = fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) & ~O_NONBLOCK)
 
         if port == .control {
-            consoleAddress = selected.addr
-            controlPort = selected.port
-            controlSocket = sock
-            setAutoAck(false)
+            stateLock.withLock {
+                _consoleAddress = selected.addr
+                _controlPort = selected.port
+            }
+            setAutoAck(false, flushStaleOffers: true)
         } else {
-            dataSocket = sock
-            setAutoAck(true)
+            setAutoAck(true, flushStaleOffers: false)
         }
         logger?.log(.info, category: "Internet", "Trou UDP percé (\(port == .control ? "contrôle" : "flux")) vers \(selected.addr):\(selected.port)")
         return sock
     }
 
-    public func cancel() {
+    func cancel() {
         notifCondition.lock()
         canceled = true
         notifCondition.broadcast()
         notifCondition.unlock()
+        stateLock.withLock { _activeHTTPTask }?.cancel()
     }
 
     /// Deletes the PSN session and closes the WebSocket. Sockets handed out stay open.
-    public func close() {
+    func close() {
         cancel()
-        pingTimer?.cancel()
-        pingTimer = nil
-        if !sessionID.isEmpty {
-            let sid = sessionID
-            sessionID = ""
-            _ = try? http("DELETE", "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/\(sid)/members/me",
-                          body: nil, headers: [:], timeout: 3, sessionHeader: sid)
+        let (wasClosed, sid, timer, ws, session, offerFD) = stateLock.withLock {
+            () -> (Bool, String, DispatchSourceTimer?, URLSessionWebSocketTask?, URLSession?, Int32) in
+            let prev = _closed
+            _closed = true
+            let s = _sessionID; _sessionID = ""
+            let t = _pingTimer; _pingTimer = nil
+            let w = _webSocket; _webSocket = nil
+            let u = _urlSession; _urlSession = nil
+            let fd = _offerSocket; _offerSocket = -1
+            return (prev, s, t, w, u, fd)
         }
-        webSocket?.cancel(with: .normalClosure, reason: nil)
-        webSocket = nil
-        urlSession?.invalidateAndCancel()
-        urlSession = nil
-        if offerSocket >= 0 {
-            Darwin.close(offerSocket)
-            offerSocket = -1
+        if wasClosed { return }
+
+        timer?.cancel()
+        if offerFD >= 0 {
+            Darwin.close(offerFD)
         }
+        if !sid.isEmpty {
+            _ = try? http(
+                "DELETE",
+                "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/\(sid)/members/me",
+                body: nil,
+                headers: [:],
+                timeout: 3,
+                sessionHeader: sid,
+                allowWhenCanceled: true
+            )
+        }
+        ws?.cancel(with: .normalClosure, reason: nil)
+        session?.invalidateAndCancel()
     }
 
     // MARK: HTTP
 
     private func http(
-        _ method: String, _ urlString: String, body: String?, headers: [String: String],
-        timeout: TimeInterval = 10, sessionHeader: String? = nil
+        _ method: String,
+        _ urlString: String,
+        body: String?,
+        headers: [String: String],
+        timeout: TimeInterval = 10,
+        sessionHeader: String? = nil,
+        allowWhenCanceled: Bool = false
     ) throws -> (Int, Data) {
-        guard let url = URL(string: urlString) else { throw DualStreamError.invalidInput("URL PSN invalide") }
+        if !allowWhenCanceled && isCanceled() {
+            throw DualStreamError.canceled
+        }
+        guard let url = URL(string: urlString) else {
+            throw DualStreamError.invalidInput("URL PSN invalide")
+        }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        let sid = sessionHeader ?? sessionID
+        let sid = sessionHeader ?? stateLock.withLock { _sessionID }
         if !sid.isEmpty {
             req.setValue(sid, forHTTPHeaderField: "X-PSN-SESSION-MANAGER-SESSION-IDS")
         }
@@ -309,22 +398,42 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         let sem = DispatchSemaphore(value: 0)
         var result: (Int, Data)?
         var failure: Error?
-        URLSession.shared.dataTask(with: req) { data, response, error in
+        let task = URLSession.shared.dataTask(with: req) { data, response, error in
             if let error { failure = error }
             result = ((response as? HTTPURLResponse)?.statusCode ?? 0, data ?? Data())
             sem.signal()
-        }.resume()
-        sem.wait()
+        }
+        stateLock.withLock { _activeHTTPTask = task }
+        task.resume()
+        _ = sem.wait(timeout: .now() + timeout + 2)
+        stateLock.withLock {
+            if _activeHTTPTask === task { _activeHTTPTask = nil }
+        }
+
+        if !allowWhenCanceled && isCanceled() {
+            task.cancel()
+            throw DualStreamError.canceled
+        }
         if let failure {
+            if (failure as NSError).code == NSURLErrorCancelled && !allowWhenCanceled {
+                throw DualStreamError.canceled
+            }
             throw DualStreamError.networkFailure("Requête PSN échouée : \(failure.localizedDescription)")
         }
-        return result ?? (0, Data())
+        guard let result else {
+            task.cancel()
+            throw DualStreamError.timeout("Délai dépassé lors d'une requête PSN")
+        }
+        return result
     }
 
     private func fetchWebSocketFQDN() throws -> String {
         let (status, data) = try http(
-            "GET", "https://mobile-pushcl.np.communication.playstation.net/np/serveraddr?version=2.1&fields=keepAliveStatus&keepAliveStatusType=3",
-            body: nil, headers: [:])
+            "GET",
+            "https://mobile-pushcl.np.communication.playstation.net/np/serveraddr?version=2.1&fields=keepAliveStatus&keepAliveStatusType=3",
+            body: nil,
+            headers: [:]
+        )
         guard status == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let fqdn = json["fqdn"] as? String, !fqdn.isEmpty else {
@@ -359,10 +468,18 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: queue)
-        urlSession = session
         let task = session.webSocketTask(with: req)
         task.maximumMessageSize = 1 << 20
-        webSocket = task
+        let alreadyClosed = stateLock.withLock { () -> Bool in
+            if _closed { return true }
+            _urlSession = session
+            _webSocket = task
+            return false
+        }
+        if alreadyClosed {
+            session.invalidateAndCancel()
+            throw DualStreamError.canceled
+        }
         task.resume()
         receiveNext(task)
 
@@ -383,23 +500,30 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 5, repeating: 5)
         timer.setEventHandler { [weak self] in
-            self?.webSocket?.sendPing { _ in }
+            let ws = self?.stateLock.withLock { self?._webSocket }
+            ws?.sendPing { _ in }
         }
-        timer.resume()
-        pingTimer = timer
+        stateLock.withLock {
+            if _closed {
+                timer.cancel()
+            } else {
+                _pingTimer = timer
+                timer.resume()
+            }
+        }
     }
 
-    public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         notifCondition.lock()
         webSocketOpen = true
         notifCondition.broadcast()
         notifCondition.unlock()
     }
 
-    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         notifCondition.lock()
-        if !webSocketOpen {
-            webSocketFailed = error?.localizedDescription ?? "fermée"
+        if webSocketFailed == nil {
+            webSocketFailed = error?.localizedDescription ?? "Connexion WebSocket fermée"
         }
         notifCondition.broadcast()
         notifCondition.unlock()
@@ -411,7 +535,9 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
             switch result {
             case .failure(let error):
                 self.notifCondition.lock()
-                if !self.webSocketOpen { self.webSocketFailed = error.localizedDescription }
+                if self.webSocketFailed == nil {
+                    self.webSocketFailed = error.localizedDescription
+                }
                 self.notifCondition.broadcast()
                 self.notifCondition.unlock()
             case .success(let message):
@@ -440,11 +566,14 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     try? self?.sendSessionMessage(action: "RESULT", reqID: msg.reqID, connRequest: nil)
                 }
+                // Drop retransmitted control OFFERs so they don't poison the upcoming data punch!
+                return
             }
         }
         if kind == .sessionDeleted {
+            let currentSID = stateLock.withLock { _sessionID }
             let deletedID = ((json["body"] as? [String: Any])?["data"] as? [String: Any])?["sessionId"] as? String
-            if let deletedID, !sessionID.isEmpty, deletedID != sessionID { return }
+            if let deletedID, !currentSID.isEmpty, deletedID != currentSID { return }
             logger?.log(.info, category: "Internet", "Session PSN supprimée par le serveur")
         }
         notifCondition.lock()
@@ -453,9 +582,16 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         notifCondition.unlock()
     }
 
-    private func setAutoAck(_ enabled: Bool) {
+    private func setAutoAck(_ enabled: Bool, flushStaleOffers: Bool) {
         notifCondition.lock()
         autoAckOffers = enabled
+        if flushStaleOffers {
+            notifications.removeAll { notif in
+                guard notif.kind == .sessionMessageCreated,
+                      let msg = Self.parseSessionMessage(notif.json) else { return false }
+                return msg.action == "OFFER"
+            }
+        }
         notifCondition.unlock()
     }
 
@@ -470,6 +606,9 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
             }
             if notifications.contains(where: { $0.kind == .sessionDeleted }) {
                 throw DualStreamError.disconnected("La session PSN a été fermée par le serveur")
+            }
+            if let wsErr = webSocketFailed {
+                throw DualStreamError.networkFailure("Notifications PSN interrompues : \(wsErr)")
             }
             if !notifCondition.wait(until: deadline) {
                 throw DualStreamError.timeout("Délai dépassé en attendant \(what)")
@@ -497,13 +636,15 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         guard let payload = (((json["body"] as? [String: Any])?["data"] as? [String: Any])?["sessionMessage"] as? [String: Any])?["payload"] as? String,
               let bodyRange = payload.range(of: "body=") else { return nil }
         var body = String(payload[bodyRange.upperBound...])
-        // The console omits the value of "localPeerAddr" when empty, which is invalid JSON.
         body = body.replacingOccurrences(of: "\"localPeerAddr\":,", with: "\"localPeerAddr\":{},")
         body = body.replacingOccurrences(of: "\"localPeerAddr\":}", with: "\"localPeerAddr\":{}}")
         guard let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
               let action = obj["action"] as? String else { return nil }
-        var msg = DSPSNSessionMessage(action: action, reqID: (obj["reqId"] as? NSNumber)?.intValue ?? 0,
-                                      error: (obj["error"] as? NSNumber)?.intValue ?? 0, connRequest: nil)
+        var msg = DSPSNSessionMessage(
+            action: action,
+            reqID: (obj["reqId"] as? NSNumber)?.intValue ?? 0,
+            connRequest: nil
+        )
         if let cr = obj["connRequest"] as? [String: Any], !cr.isEmpty {
             var candidates: [DSPSNCandidate] = []
             for c in (cr["candidate"] as? [[String: Any]]) ?? [] {
@@ -513,7 +654,8 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
                     addr: (c["addr"] as? String) ?? "",
                     mappedAddr: (c["mappedAddr"] as? String) ?? "",
                     port: UInt16(truncatingIfNeeded: (c["port"] as? NSNumber)?.intValue ?? 0),
-                    mappedPort: UInt16(truncatingIfNeeded: (c["mappedPort"] as? NSNumber)?.intValue ?? 0)))
+                    mappedPort: UInt16(truncatingIfNeeded: (c["mappedPort"] as? NSNumber)?.intValue ?? 0)
+                ))
             }
             var hashed = Data(base64Encoded: (cr["localHashedId"] as? String) ?? "") ?? Data()
             if hashed.count < 20 { hashed.append(Data(count: 20 - hashed.count)) }
@@ -523,33 +665,71 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
                 skey: Data(base64Encoded: (cr["skey"] as? String) ?? "") ?? Data(count: 16),
                 natType: (cr["natType"] as? NSNumber)?.intValue ?? 0,
                 candidates: candidates,
-                localHashedID: hashed.prefix(20))
+                localHashedID: Data(hashed.prefix(20))
+            )
         }
         return msg
     }
 
-    /// Serializes a session message exactly like the official app (escaped JSON inside a string,
-    /// including the deliberately odd `localPeerAddr` / empty MAC fields).
-    private func serializeSessionMessage(action: String, reqID: Int, connRequest: DSPSNConnectionRequest?) -> String {
+    private static func escapeJSON(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        for ch in s {
+            switch ch {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            default: out.append(ch)
+            }
+        }
+        return out
+    }
+
+    /// Serializes a session message in the exact inner JSON format expected by PlayStation Remote Play.
+    private func serializeSessionMessage(action: String, reqID: Int, accountID: Int64, connRequest: DSPSNConnectionRequest?) -> String {
         let connJSON: String
         if let cr = connRequest {
             let candidates = cr.candidates.map { c in
-                "{\\\"type\\\":\\\"\(c.kind.rawValue)\\\",\\\"addr\\\":\\\"\(c.addr)\\\",\\\"mappedAddr\\\":\\\"\(c.mappedAddr)\\\",\\\"port\\\":\(c.port),\\\"mappedPort\\\":\(c.mappedPort)}"
+                "{\"type\":\"\(Self.escapeJSON(c.kind.rawValue))\",\"addr\":\"\(Self.escapeJSON(c.addr))\",\"mappedAddr\":\"\(Self.escapeJSON(c.mappedAddr))\",\"port\":\(c.port),\"mappedPort\":\(c.mappedPort)}"
             }.joined(separator: ",")
             let hashed = cr.localHashedID.allSatisfy { $0 == 0 } ? "" : cr.localHashedID.base64EncodedString()
-            let peer = "{\\\"accountId\\\":\\\"\(accountID)\\\",\\\"platform\\\":\\\"REMOTE_PLAY\\\"}"
-            connJSON = "{\\\"sid\\\":\(cr.sid),\\\"peerSid\\\":\(cr.peerSid),\\\"skey\\\":\\\"\(cr.skey.base64EncodedString())\\\",\\\"natType\\\":\(cr.natType),\\\"candidate\\\":[\(candidates)],\\\"defaultRouteMacAddr\\\":\\\"\\\",\\\"localPeerAddr\\\":\(peer),\\\"localHashedId\\\":\\\"\(hashed)\\\"}"
+            let peer = "{\"accountId\":\"\(accountID)\",\"platform\":\"REMOTE_PLAY\"}"
+            connJSON = "{\"sid\":\(cr.sid),\"peerSid\":\(cr.peerSid),\"skey\":\"\(cr.skey.base64EncodedString())\",\"natType\":\(cr.natType),\"candidate\":[\(candidates)],\"defaultRouteMacAddr\":\"\",\"localPeerAddr\":\(peer),\"localHashedId\":\"\(hashed)\"}"
         } else {
             connJSON = "{}"
         }
-        return "{\\\"action\\\":\\\"\(action)\\\",\\\"reqId\\\":\(reqID),\\\"error\\\":0,\\\"connRequest\\\":\(connJSON)}"
+        return "{\"action\":\"\(Self.escapeJSON(action))\",\"reqId\":\(reqID),\"error\":0,\"connRequest\":\(connJSON)}"
     }
 
     private func sendSessionMessage(action: String, reqID: Int, connRequest: DSPSNConnectionRequest?) throws {
-        let body = serializeSessionMessage(action: action, reqID: reqID, connRequest: connRequest)
-        let envelope = "{\"channel\":\"remote_play:1\",\"payload\":\"ver=1.0, type=text, body=\(body)\",\"to\":[{\"accountId\":\"\(accountID)\",\"deviceUniqueId\":\"\(consoleDUIDHex)\",\"platform\":\"\(isPS5 ? "PS5" : "PS4")\"}]}"
-        let (status, _) = try http("POST", "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/\(sessionID)/sessionMessage",
-                                   body: envelope, headers: ["Content-Type": "application/json; charset=utf-8"])
+        let (sid, accID) = stateLock.withLock { (_sessionID, _accountID) }
+        guard !sid.isEmpty else {
+            throw DualStreamError.invalidState("Session PSN fermée")
+        }
+        let body = serializeSessionMessage(action: action, reqID: reqID, accountID: accID, connRequest: connRequest)
+        let envelopeObj: [String: Any] = [
+            "channel": "remote_play:1",
+            "payload": "ver=1.0, type=text, body=\(body)",
+            "to": [[
+                "accountId": "\(accID)",
+                "deviceUniqueId": consoleDUIDHex,
+                "platform": isPS5 ? "PS5" : "PS4"
+            ]]
+        ]
+        let envelopeData = try JSONSerialization.data(withJSONObject: envelopeObj)
+        let envelope = String(data: envelopeData, encoding: .utf8) ?? "{}"
+
+        let (status, _) = try http(
+            "POST",
+            "https://web.np.playstation.com/api/sessionManager/v1/remotePlaySessions/\(sid)/sessionMessage",
+            body: envelope,
+            headers: ["Content-Type": "application/json; charset=utf-8"]
+        )
+        if status == 401 || status == 403 {
+            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+        }
         guard (200..<300).contains(status) else {
             throw DualStreamError.networkFailure("Message de session PSN refusé (HTTP \(status))")
         }
@@ -557,43 +737,177 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
 
     // MARK: Offer / STUN
 
-    private func createOffer() throws {
-        if offerSocket >= 0 {
-            Darwin.close(offerSocket)
-            offerSocket = -1
+    private static func makeDualStackAddress(from sa: UnsafePointer<sockaddr>, portOverride: UInt16? = nil) -> sockaddr_storage? {
+        var storage = sockaddr_storage()
+        if sa.pointee.sa_family == sa_family_t(AF_INET) {
+            let sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+            var sin6 = sockaddr_in6()
+            sin6.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+            sin6.sin6_family = sa_family_t(AF_INET6)
+            sin6.sin6_port = portOverride?.bigEndian ?? sin.sin_port
+            sin6.sin6_addr.__u6_addr.__u6_addr8.10 = 0xFF
+            sin6.sin6_addr.__u6_addr.__u6_addr8.11 = 0xFF
+            let ipBytes = withUnsafeBytes(of: sin.sin_addr.s_addr) { Array($0) }
+            sin6.sin6_addr.__u6_addr.__u6_addr8.12 = ipBytes[0]
+            sin6.sin6_addr.__u6_addr.__u6_addr8.13 = ipBytes[1]
+            sin6.sin6_addr.__u6_addr.__u6_addr8.14 = ipBytes[2]
+            sin6.sin6_addr.__u6_addr.__u6_addr8.15 = ipBytes[3]
+            memcpy(&storage, &sin6, MemoryLayout<sockaddr_in6>.size)
+            return storage
+        } else if sa.pointee.sa_family == sa_family_t(AF_INET6) {
+            var sin6 = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+            if let portOverride { sin6.sin6_port = portOverride.bigEndian }
+            memcpy(&storage, &sin6, MemoryLayout<sockaddr_in6>.size)
+            return storage
         }
-        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        return nil
+    }
+
+    private static func resolveDualStackTargets(host: String, port: UInt16, socketIsV6: Bool) -> [sockaddr_storage] {
+        var hints = addrinfo()
+        hints.ai_family = socketIsV6 ? AF_UNSPEC : AF_INET
+        hints.ai_socktype = SOCK_DGRAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &res) == 0, let head = res else { return [] }
+        defer { freeaddrinfo(head) }
+
+        var list: [sockaddr_storage] = []
+        var cur: UnsafeMutablePointer<addrinfo>? = head
+        while let info = cur {
+            if let addr = info.pointee.ai_addr {
+                if socketIsV6 {
+                    if let mapped = makeDualStackAddress(from: addr, portOverride: port) {
+                        list.append(mapped)
+                    }
+                } else if addr.pointee.sa_family == sa_family_t(AF_INET) {
+                    var storage = sockaddr_storage()
+                    memcpy(&storage, addr, MemoryLayout<sockaddr_in>.size)
+                    list.append(storage)
+                }
+            }
+            cur = info.pointee.ai_next
+        }
+        return list
+    }
+
+    private static func addressLength(_ storage: sockaddr_storage) -> socklen_t {
+        storage.ss_family == sa_family_t(AF_INET6)
+            ? socklen_t(MemoryLayout<sockaddr_in6>.size)
+            : socklen_t(MemoryLayout<sockaddr_in>.size)
+    }
+
+    private static func extractIPAndPort(from storage: inout sockaddr_storage) -> (String, UInt16) {
+        if storage.ss_family == sa_family_t(AF_INET6) {
+            return withUnsafeMutablePointer(to: &storage) {
+                $0.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { sin6 in
+                    let port = UInt16(bigEndian: sin6.pointee.sin6_port)
+                    let bytes = withUnsafeBytes(of: &sin6.pointee.sin6_addr) { Array($0) }
+                    let isV4Mapped = bytes.count == 16
+                        && bytes[0..<10].allSatisfy { $0 == 0 }
+                        && bytes[10] == 0xFF && bytes[11] == 0xFF
+                    if isV4Mapped {
+                        return ("\(bytes[12]).\(bytes[13]).\(bytes[14]).\(bytes[15])", port)
+                    }
+                    var buf = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+                    inet_ntop(AF_INET6, &sin6.pointee.sin6_addr, &buf, socklen_t(INET6_ADDRSTRLEN))
+                    return (String(cString: buf), port)
+                }
+            }
+        }
+        return withUnsafeMutablePointer(to: &storage) {
+            $0.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { sin in
+                let port = UInt16(bigEndian: sin.pointee.sin_port)
+                var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                inet_ntop(AF_INET, &sin.pointee.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN))
+                return (String(cString: buf), port)
+            }
+        }
+    }
+
+    private func createOffer() throws {
+        let oldFD = stateLock.withLock { () -> Int32 in
+            let prev = _offerSocket
+            _offerSocket = -1
+            return prev
+        }
+        if oldFD >= 0 { Darwin.close(oldFD) }
+
+        // Prefer dual-stack AF_INET6 (IPV6_V6ONLY=0) so IPv4, Dual-Stack, and IPv6-only NAT64
+        // (4G/5G hotspots) all work seamlessly on a single socket. Fall back to AF_INET if needed.
+        var isV6Socket = true
+        var fd = Darwin.socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
+        if fd >= 0 {
+            var zero: Int32 = 0
+            if setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, socklen_t(MemoryLayout<Int32>.size)) != 0 {
+                Darwin.close(fd)
+                fd = -1
+            }
+        }
+        if fd < 0 {
+            isV6Socket = false
+            fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        }
         guard fd >= 0 else { throw DualStreamError.networkFailure("Socket UDP indisponible") }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        guard bound == 0 else {
-            Darwin.close(fd)
-            throw DualStreamError.networkFailure("Impossible de réserver un port UDP local")
-        }
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
-        }
-        let localPort = UInt16(bigEndian: addr.sin_port)
-        offerSocket = fd
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
 
-        clientLocalIP = Self.primaryLocalIPv4() ?? "10.0.2.15"
-        let local = DSPSNCandidate(kind: .local, addr: clientLocalIP, mappedAddr: "0.0.0.0", port: localPort, mappedPort: 0)
+        let localPort: UInt16
+        if isV6Socket {
+            var addr6 = sockaddr_in6()
+            addr6.sin6_family = sa_family_t(AF_INET6)
+            addr6.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+            let bound = withUnsafePointer(to: &addr6) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) }
+            }
+            guard bound == 0 else {
+                Darwin.close(fd)
+                throw DualStreamError.networkFailure("Impossible de réserver un port UDP local")
+            }
+            var len = socklen_t(MemoryLayout<sockaddr_in6>.size)
+            _ = withUnsafeMutablePointer(to: &addr6) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+            }
+            localPort = UInt16(bigEndian: addr6.sin6_port)
+        } else {
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            let bound = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            guard bound == 0 else {
+                Darwin.close(fd)
+                throw DualStreamError.networkFailure("Impossible de réserver un port UDP local")
+            }
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+            }
+            localPort = UInt16(bigEndian: addr.sin_port)
+        }
+
+        let localIP = Self.primaryLocalIPv4() ?? "0.0.0.0"
+        let alreadyClosed = stateLock.withLock { () -> Bool in
+            if _closed { return true }
+            _offerSocket = fd
+            _clientLocalIP = localIP
+            return false
+        }
+        if alreadyClosed {
+            Darwin.close(fd)
+            throw DualStreamError.canceled
+        }
+
+        let local = DSPSNCandidate(kind: .local, addr: localIP, mappedAddr: "0.0.0.0", port: localPort, mappedPort: 0)
         var candidates: [DSPSNCandidate] = []
         var stunCandidate: DSPSNCandidate?
 
-        if let (extAddr, extPort) = stunExternalAddress(fd: fd) {
+        if let (extAddr, extPort) = stunExternalAddress(fd: fd, isV6Socket: isV6Socket) {
             let stun = DSPSNCandidate(kind: .stun, addr: extAddr, mappedAddr: "0.0.0.0", port: extPort, mappedPort: 0)
             let staticCand = DSPSNCandidate(kind: .staticAddress, addr: extAddr, mappedAddr: "0.0.0.0", port: localPort, mappedPort: 0)
             let increment = stunPortIncrement ?? 0
             if increment != 0 {
-                // Sequential port allocation: also advertise the next ports the NAT may hand out.
                 var port = Int(extPort)
                 for _ in 0..<8 {
                     candidates.append(DSPSNCandidate(kind: .stun, addr: extAddr, mappedAddr: "0.0.0.0", port: UInt16(clamping: port), mappedPort: 0))
@@ -611,26 +925,31 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
             stunCandidate = candidates[0]
             logger?.log(.info, category: "Internet", "Adresse publique \(extAddr):\(extPort) (port local \(localPort), incrément \(increment))")
         } else {
-            let staticCand = DSPSNCandidate(kind: .staticAddress, addr: clientLocalIP, mappedAddr: "0.0.0.0", port: localPort, mappedPort: 0)
+            let staticCand = DSPSNCandidate(kind: .staticAddress, addr: localIP, mappedAddr: "0.0.0.0", port: localPort, mappedPort: 0)
             candidates = [staticCand, local]
             logger?.log(.info, category: "Internet", "STUN indisponible : seule l'adresse locale sera proposée")
         }
 
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
         localCandidates = [local, stunCandidate ?? candidates[0]]
-        let req = DSPSNConnectionRequest(sid: UInt32(sidLocal), peerSid: UInt32(sidConsole), skey: Data(count: 16),
-                                         natType: 2, candidates: candidates, localHashedID: hashedIDLocal)
-        ourOffer = DSPSNSessionMessage(action: "OFFER", reqID: localReqID, error: 0, connRequest: req)
+        let req = DSPSNConnectionRequest(
+            sid: UInt32(sidLocal),
+            peerSid: UInt32(sidConsole),
+            skey: Data(count: 16),
+            natType: 2,
+            candidates: candidates,
+            localHashedID: hashedIDLocal
+        )
+        ourOffer = DSPSNSessionMessage(action: "OFFER", reqID: localReqID, connRequest: req)
         localReqID += 1
     }
 
-    /// Returns the public address of `fd` as seen by STUN. The first call also measures how the
-    /// NAT allocates ports (same port for every destination, or +N per new destination).
-    private func stunExternalAddress(fd: Int32) -> (String, UInt16)? {
+    private func stunExternalAddress(fd: Int32, isV6Socket: Bool) -> (String, UInt16)? {
         var results: [(String, UInt16)] = []
         let wanted = stunPortIncrement == nil ? 3 : 1
         for (host, port) in Self.stunServers {
-            if let r = Self.stunRequest(fd: fd, host: host, port: port, timeoutMs: 1500) {
+            if isCanceled() { return nil }
+            if let r = Self.stunRequest(fd: fd, host: host, port: port, timeoutMs: 700, isV6Socket: isV6Socket) {
                 results.append(r)
                 if results.count >= wanted { break }
             }
@@ -650,25 +969,35 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         return last
     }
 
-    static func stunRequest(fd: Int32, host: String, port: UInt16, timeoutMs: Int32) -> (String, UInt16)? {
-        var hints = addrinfo()
-        hints.ai_family = AF_INET
-        hints.ai_socktype = SOCK_DGRAM
-        var res: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(host, String(port), &hints, &res) == 0, let info = res else { return nil }
-        defer { freeaddrinfo(res) }
+    static func stunRequest(fd: Int32, host: String, port: UInt16, timeoutMs: Int32, isV6Socket: Bool = false) -> (String, UInt16)? {
+        guard fd >= 0 else { return nil }
+        let targets = resolveDualStackTargets(host: host, port: port, socketIsV6: isV6Socket)
+        guard !targets.isEmpty else { return nil }
 
         var request = [UInt8](repeating: 0, count: 20)
         request[1] = 0x01
         request[4] = 0x21; request[5] = 0x12; request[6] = 0xA4; request[7] = 0x42
         let tid = randomBytes(12)
-        for i in 0..<12 { request[8 + i] = tid[i] }
-        guard Darwin.sendto(fd, request, request.count, 0, info.pointee.ai_addr, info.pointee.ai_addrlen) == request.count else { return nil }
+        for i in 0..<12 { request[8 + i] = tid[tid.startIndex + i] }
 
-        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+        var anySent = false
+        for target in targets {
+            let targetLen = addressLength(target)
+            let sent = withUnsafePointer(to: target) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.sendto(fd, request, request.count, 0, $0, targetLen)
+                }
+            }
+            if sent == request.count { anySent = true }
+        }
+        guard anySent else { return nil }
+
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ UInt64(max(1, timeoutMs)) * 1_000_000
         var buf = [UInt8](repeating: 0, count: 1024)
-        while DispatchTime.now().uptimeNanoseconds < deadline {
-            let left = Int32((deadline - DispatchTime.now().uptimeNanoseconds) / 1_000_000)
+        while true {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline else { break }
+            let left = Int32((deadline - now) / 1_000_000)
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             guard Darwin.poll(&pfd, 1, max(1, left)) > 0 else { continue }
             let n = Darwin.recv(fd, &buf, buf.count, 0)
@@ -698,18 +1027,18 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
     private func makeRequest(id: Data) -> [UInt8] {
         var buf = [UInt8](repeating: 0, count: 88)
         Self.putBE32(&buf, 0, Self.msgTypeRequest)
-        for i in 0..<20 { buf[0x04 + i] = hashedIDLocal[i] }
+        for i in 0..<20 { buf[0x04 + i] = hashedIDLocal[hashedIDLocal.startIndex + i] }
         for i in 0..<20 { buf[0x24 + i] = hashedIDConsole[hashedIDConsole.startIndex + i] }
         Self.putBE16(&buf, 0x44, sidLocal)
         Self.putBE16(&buf, 0x46, sidConsole)
-        for i in 0..<5 { buf[0x4B + i] = id[i] }
+        for i in 0..<min(5, id.count) { buf[0x4B + i] = id[id.startIndex + i] }
         return buf
     }
 
     private func makeResponse(to request: [UInt8], candidate: DSPSNCandidate) -> [UInt8] {
         var buf = [UInt8](repeating: 0, count: 88)
         Self.putBE32(&buf, 0, Self.msgTypeResponse)
-        for i in 0..<20 { buf[0x04 + i] = hashedIDLocal[i] }
+        for i in 0..<20 { buf[0x04 + i] = hashedIDLocal[hashedIDLocal.startIndex + i] }
         for i in 0..<20 { buf[0x24 + i] = hashedIDConsole[hashedIDConsole.startIndex + i] }
         Self.putBE16(&buf, 0x44, sidLocal)
         Self.putBE16(&buf, 0x46, sidConsole)
@@ -728,28 +1057,35 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
     }
 
     private func checkCandidates(_ consoleCandidates: [DSPSNCandidate]) throws -> (Int32, DSPSNCandidate) {
-        let fd = offerSocket
+        let fd = stateLock.withLock { _offerSocket }
         guard fd >= 0 else { throw DualStreamError.invalidState("Socket d'offre absent") }
 
-        struct Target { var candidate: DSPSNCandidate; var addr: sockaddr_in; var responses: Int }
+        var localSock = sockaddr_storage()
+        var localSockLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        _ = withUnsafeMutablePointer(to: &localSock) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &localSockLen) }
+        }
+        let socketIsV6 = (localSock.ss_family == sa_family_t(AF_INET6))
+
+        struct Target { var candidate: DSPSNCandidate; var addr: sockaddr_storage; var responses: Int }
         var targets: [Target] = []
         for c in consoleCandidates {
-            var sin = sockaddr_in()
-            sin.sin_family = sa_family_t(AF_INET)
-            sin.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            sin.sin_port = c.port.bigEndian
-            guard inet_pton(AF_INET, c.addr, &sin.sin_addr) == 1 else { continue }
-            targets.append(Target(candidate: c, addr: sin, responses: 0))
+            for resolved in Self.resolveDualStackTargets(host: c.addr, port: c.port, socketIsV6: socketIsV6) {
+                targets.append(Target(candidate: c, addr: resolved, responses: 0))
+            }
         }
-        guard !targets.isEmpty else { throw DualStreamError.protocolError("Aucun candidat IPv4 côté console") }
+        guard !targets.isEmpty else { throw DualStreamError.protocolError("Aucun candidat joignable côté console") }
 
         let requestID = Self.randomBytes(5)
         let request = makeRequest(id: requestID)
-        func send(_ bytes: [UInt8], to addr: sockaddr_in) {
+        func send(_ bytes: [UInt8], to addr: sockaddr_storage) {
+            let activeFD = stateLock.withLock { _offerSocket }
+            guard activeFD >= 0 else { return }
             var a = addr
+            let addrLen = Self.addressLength(a)
             _ = withUnsafePointer(to: &a) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.sendto(fd, bytes, bytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    Darwin.sendto(activeFD, bytes, bytes.count, 0, $0, addrLen)
                 }
             }
         }
@@ -762,7 +1098,10 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
         let overallDeadline = Date().addingTimeInterval(20)
         while Date() < overallDeadline {
             if isCanceled() { throw DualStreamError.canceled }
-            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let activeFD = stateLock.withLock { _offerSocket }
+            guard activeFD >= 0 else { throw DualStreamError.canceled }
+
+            var pfd = pollfd(fd: activeFD, events: Int16(POLLIN), revents: 0)
             let rc = Darwin.poll(&pfd, 1, 500)
             if rc == 0 {
                 tries += 1
@@ -772,22 +1111,21 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
             }
             if rc < 0 { if errno == EINTR { continue }; break }
 
-            var from = sockaddr_in()
-            var fromLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            var from = sockaddr_storage()
+            var fromLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
             let n = withUnsafeMutablePointer(to: &from) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.recvfrom(fd, &buf, buf.count, 0, $0, &fromLen) }
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.recvfrom(activeFD, &buf, buf.count, 0, $0, &fromLen) }
             }
             guard n == 88 else { continue }
-            var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            inet_ntop(AF_INET, &from.sin_addr, &ipBuf, socklen_t(INET_ADDRSTRLEN))
-            let fromIP = String(cString: ipBuf)
-            let fromPort = UInt16(bigEndian: from.sin_port)
+            let (fromIP, fromPort) = Self.extractIPAndPort(from: &from)
 
             var index = targets.firstIndex { $0.candidate.addr == fromIP && $0.candidate.port == fromPort }
             if index == nil {
-                // Peer reached us from an address it did not advertise (port-rewriting NAT).
-                targets.append(Target(candidate: DSPSNCandidate(kind: .derived, addr: fromIP, mappedAddr: "0.0.0.0",
-                                                                port: fromPort, mappedPort: 0), addr: from, responses: 0))
+                targets.append(Target(
+                    candidate: DSPSNCandidate(kind: .derived, addr: fromIP, mappedAddr: "0.0.0.0", port: fromPort, mappedPort: 0),
+                    addr: from,
+                    responses: 0
+                ))
                 index = targets.count - 1
             }
             guard let i = index else { continue }
@@ -802,27 +1140,41 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
             receivedResponse = true
             targets[i].responses += 1
 
-            // Selected: connect the socket to this console address.
-            var target = targets[i].addr
-            let connected = withUnsafePointer(to: &target) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            let handedOutFD: Int32 = try stateLock.withLock {
+                guard !_closed, _offerSocket == activeFD else {
+                    throw DualStreamError.canceled
+                }
+                var target = targets[i].addr
+                let targetLen = Self.addressLength(target)
+                let connected = withUnsafePointer(to: &target) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        Darwin.connect(activeFD, $0, targetLen)
+                    }
+                }
+                guard connected == 0 else {
+                    throw DualStreamError.networkFailure("Connexion UDP au candidat console impossible")
+                }
+                _offerSocket = -1
+                return activeFD
             }
-            guard connected == 0 else { throw DualStreamError.networkFailure("Connexion UDP au candidat console impossible") }
-            offerSocket = -1
+
             var selected = targets[i].candidate
-            if !receiveRequestsAndRespond(sock: fd, candidate: selected, timeoutMs: 1000) && !respondedToConsole {
+            if !receiveRequestsAndRespond(sock: handedOutFD, candidate: selected, timeoutMs: 1000) && !respondedToConsole {
                 logger?.log(.debug, category: "Internet", "La console n'a pas renvoyé de requête de confirmation")
             }
-            let isPrivate = selected.addr.hasPrefix("10.") || selected.addr.hasPrefix("192.168.")
-                || (selected.addr.hasPrefix("172.") && (16...31).contains(Int(selected.addr.split(separator: ".")[1]) ?? 0))
+            let localIP = clientLocalIP
+            let parts = selected.addr.split(separator: ".")
+            let isPrivate = selected.addr.hasPrefix("10.")
+                || selected.addr.hasPrefix("192.168.")
+                || (selected.addr.hasPrefix("172.") && parts.count >= 2 && (16...31).contains(Int(parts[1]) ?? 0))
             if selected.kind == .local || (selected.kind == .derived && isPrivate) {
-                selected.mappedAddr = localCandidates.first?.addr ?? clientLocalIP
+                selected.mappedAddr = localCandidates.first?.addr ?? localIP
                 selected.mappedPort = localCandidates.first?.port ?? 0
             } else {
-                selected.mappedAddr = localCandidates.last?.addr ?? clientLocalIP
+                selected.mappedAddr = localCandidates.last?.addr ?? localIP
                 selected.mappedPort = localCandidates.last?.port ?? 0
             }
-            return (fd, selected)
+            return (handedOutFD, selected)
         }
         throw DualStreamError.timeout("La console est injoignable depuis ce réseau (perçage NAT impossible)")
     }
@@ -832,7 +1184,7 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
     private func receiveRequestsAndRespond(sock: Int32, candidate: DSPSNCandidate, timeoutMs: Int32) -> Bool {
         var received = false
         var buf = [UInt8](repeating: 0, count: 1500)
-        while true {
+        while !isCanceled() {
             var pfd = pollfd(fd: sock, events: Int16(POLLIN), revents: 0)
             guard Darwin.poll(&pfd, 1, timeoutMs) > 0 else { return received }
             let n = Darwin.recv(sock, &buf, buf.count, 0)
@@ -844,6 +1196,7 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
             let resp = makeResponse(to: Array(buf[0..<88]), candidate: candidate)
             _ = Darwin.send(sock, resp, resp.count, 0)
         }
+        return received
     }
 
     private func isCanceled() -> Bool {
@@ -855,9 +1208,12 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
     // MARK: Helpers
 
     static func randomBytes(_ count: Int) -> Data {
-        var d = Data(count: count)
-        _ = d.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }
-        return d
+        guard count > 0 else { return Data() }
+        var bytes = [UInt8](repeating: 0, count: count)
+        if SecRandomCopyBytes(kSecRandomDefault, count, &bytes) != errSecSuccess {
+            for i in 0..<count { bytes[i] = UInt8.random(in: 0...255) }
+        }
+        return Data(bytes)
     }
 
     private static func putBE32(_ buf: inout [UInt8], _ off: Int, _ v: UInt32) {
@@ -894,8 +1250,9 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
     }
 
     /// Largest UDP payload that crosses the local uplink without fragmentation (ICMP probe with
-    /// the Don't-Fragment bit). Mobile hotspots often carry less than Ethernet's 1472 bytes.
-    public static func probeUDPPayloadLimit(host: String = "1.1.1.1") -> Int? {
+    /// the Don't-Fragment bit). Returns `nil` when outbound ICMP is filtered so callers fall back
+    /// to standard Internet MTU rather than unnecessarily throttling packets.
+    static func probeUDPPayloadLimit(host: String = "1.1.1.1") -> Int? {
         let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)
         guard fd >= 0 else { return nil }
         defer { Darwin.close(fd) }
@@ -925,13 +1282,14 @@ public final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate,
             }
             guard sent == packet.count else { return false }
             var buf = [UInt8](repeating: 0, count: 2048)
-            let deadline = DispatchTime.now().uptimeNanoseconds + 700_000_000
-            while DispatchTime.now().uptimeNanoseconds < deadline {
+            let deadline = DispatchTime.now().uptimeNanoseconds &+ 350_000_000
+            while true {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now < deadline else { break }
                 var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                guard Darwin.poll(&pfd, 1, 200) > 0 else { continue }
+                guard Darwin.poll(&pfd, 1, 150) > 0 else { continue }
                 let n = Darwin.recv(fd, &buf, buf.count, 0)
                 guard n > 0 else { continue }
-                // macOS ICMP datagram sockets deliver the IP header too.
                 let ihl = (buf[0] >> 4) == 4 ? Int(buf[0] & 0x0F) * 4 : 0
                 if n >= ihl + 8, buf[ihl] == 0, buf[ihl + 6] == UInt8(seq >> 8), buf[ihl + 7] == UInt8(seq & 0xFF) {
                     return true

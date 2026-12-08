@@ -19,8 +19,8 @@ OUTPUT_DMG="$DIST_DIR/DualStream-v${APP_VER}.dmg"
 OUTPUT_ZIP="$DIST_DIR/DualStream-v${APP_VER}.zip"
 
 echo "1. Génération de l'icône moderne DualStream (AppIcon.icns)..."
-swiftc -module-cache-path /tmp/clang-module-cache "$PROJECT_DIR/Scripts/generate_app_icon.swift" -o /tmp/gen_dualstream_icon
-/tmp/gen_dualstream_icon "$ICON_ICNS" /tmp/dualstream_transparent_icon.png
+swiftc -module-cache-path /tmp/clang-module-cache "$PROJECT_DIR/Scripts/generate_icon_models.swift" -o /tmp/gen_dualstream_icon
+/tmp/gen_dualstream_icon --apply 1
 
 echo "2. Génération du fond Liquid Glass Retina (640x440 @2x)..."
 swiftc -module-cache-path /tmp/clang-module-cache "$PROJECT_DIR/Scripts/generate_dmg_background.swift" -o /tmp/gen_dualstream_dmg_bg
@@ -32,7 +32,8 @@ xcodebuild -project "$PROJECT_DIR/DualStream.xcodeproj" \
            -configuration Release \
            -derivedDataPath /tmp/DualStream_DerivedData \
            CLANG_MODULE_CACHE_PATH=/tmp/clang-module-cache \
-           SWIFT_MODULE_CACHE_PATH=/tmp/swift-module-cache \
+           SWIFT_MODULECACHE_PATH=/tmp/swift-module-cache \
+           OTHER_SWIFT_FLAGS="-disable-sandbox" \
            CODE_SIGN_IDENTITY="-" \
            build -quiet
 
@@ -41,7 +42,7 @@ BUILT_APP="/tmp/DualStream_DerivedData/Build/Products/Release/DualStream.app"
 echo "3. Préparation du dossier source DMG..."
 rm -rf "$TEMP_DMG_SOURCE" && mkdir -p "$TEMP_DMG_SOURCE"
 ditto "$BUILT_APP" "$TEMP_DMG_SOURCE/DualStream.app"
-codesign --force --deep --sign - --identifier "com.nadhir.dualstream" "$TEMP_DMG_SOURCE/DualStream.app"
+codesign --force --deep --sign - --entitlements "$PROJECT_DIR/App/DualStream.entitlements" --identifier "com.nadhir.dualstream" "$TEMP_DMG_SOURCE/DualStream.app"
 
 mkdir -p "$DIST_DIR"
 rm -rf "$DIST_DIR/DualStream.app"

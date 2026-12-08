@@ -1,7 +1,6 @@
 import Foundation
 import CryptoKit
 import CommonCrypto
-import os
 import DualStreamCrypto
 
 // MARK: - Firmware Lookup Tables (Decoded Once on First Access)
@@ -286,8 +285,7 @@ private enum HandshakeKeyTables {
 
 public final class DSHandshakeCipher: @unchecked Sendable {
     public let platform: DSConsolePlatform
-    public let cipherKey: [UInt8]     // 16 bytes
-    public let seedVector: [UInt8]    // 16 bytes
+    private let seedVector: [UInt8]    // 16 bytes
 
     private var ecbCryptor: CCCryptorRef?
     private let lock = DSUnfairLock()
@@ -297,7 +295,6 @@ public final class DSHandshakeCipher: @unchecked Sendable {
             throw DualStreamError.cryptoFailure("Invalid 128-bit handshake key dimensions")
         }
         self.platform = platform
-        self.cipherKey = cipherKey
         self.seedVector = seedVector
 
         var ref: CCCryptorRef?
@@ -454,7 +451,7 @@ public final class DSHandshakeCipher: @unchecked Sendable {
         return Data(out)
     }
 
-    public func deriveIV(counter: UInt64) -> [UInt8] {
+    private func deriveIV(counter: UInt64) -> [UInt8] {
         var msg = [UInt8](repeating: 0, count: 24)
         for i in 0..<16 { msg[i] = seedVector[i] }
         var be = counter.bigEndian
@@ -579,13 +576,9 @@ public final class DSKeyPositionTracker: @unchecked Sendable {
 // MARK: - Real-Time Takion Stream Cipher (Hardware AES-128-CTR + 16-Byte Nonce GMAC)
 
 public final class DSStreamCipher: @unchecked Sendable {
-    public static let blockSize = 16
-    public static let gmacTagLength = 4
     private static let gmacKeyRefreshStride: UInt64 = 45_000
     private static let gmacKeyRefreshIVStep: UInt64 = 44_910
 
-    public let streamIndex: UInt8
-    private let keyBase: [UInt8]          // 16 bytes
     private let ivBase: [UInt8]           // 16 bytes
     private let gmacBaseKey: [UInt8]      // 16 bytes
 
@@ -599,7 +592,6 @@ public final class DSStreamCipher: @unchecked Sendable {
         guard handshakeKey.count >= 16, sharedSecret.count == 32 else {
             throw DualStreamError.cryptoFailure("Invalid Takion stream key material lengths")
         }
-        self.streamIndex = streamIndex
 
         var kdfInput = [UInt8]()
         kdfInput.reserveCapacity(21)
@@ -615,7 +607,6 @@ public final class DSStreamCipher: @unchecked Sendable {
         let derivedKeyBase = Array(masterBytes[0..<16])
         let derivedIVBase = Array(masterBytes[16..<32])
 
-        self.keyBase = derivedKeyBase
         self.ivBase = derivedIVBase
 
         let initialGMAC = Self.deriveGMACKeyBytes(
@@ -657,17 +648,20 @@ public final class DSStreamCipher: @unchecked Sendable {
         base: [UInt8],
         increment: UInt64
     ) {
-        var carry = increment
+        var rem = increment
+        var carry: UInt16 = 0
         var i = 0
-        repeat {
-            let sum = UInt64(base[i]) &+ (carry & 0xFF)
-            let fullSum = UInt64(base[i]) &+ carry
-            _ = sum
-            dst[i] = UInt8(truncatingIfNeeded: fullSum)
-            carry = fullSum >> 8
+        while i < 16 {
+            let addByte = UInt16(rem & 0xFF)
+            rem >>= 8
+            let sum = UInt16(base[i]) &+ addByte &+ carry
+            dst[i] = UInt8(truncatingIfNeeded: sum)
+            carry = sum >> 8
             i += 1
-        } while i < 16 && carry != 0
-
+            if rem == 0 && carry == 0 {
+                break
+            }
+        }
         while i < 16 {
             dst[i] = base[i]
             i += 1
@@ -682,8 +676,9 @@ public final class DSStreamCipher: @unchecked Sendable {
         var seed = [UInt8](repeating: 0, count: 32)
         for i in 0..<16 { seed[i] = baseKey[i] }
         seed.withUnsafeMutableBufferPointer { ptr in
+            guard let base = ptr.baseAddress else { return }
             addLittleEndianCounter(
-                into: ptr.baseAddress! + 16,
+                into: base + 16,
                 base: ivBase,
                 increment: index &* gmacKeyRefreshIVStep
             )
@@ -780,7 +775,10 @@ public final class DSStreamCipher: @unchecked Sendable {
         // IV built on the stack (no heap array per packet).
         var ivTuple: (UInt64, UInt64) = (0, 0)
         let nonce: AES.GCM.Nonce = try withUnsafeMutableBytes(of: &ivTuple) { raw in
-            let p = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            guard let base = raw.baseAddress else {
+                throw DualStreamError.cryptoFailure("IV buffer unavailable")
+            }
+            let p = base.assumingMemoryBound(to: UInt8.self)
             Self.addLittleEndianCounter(into: p, base: ivBase, increment: keyPosition >> 4)
             return try AES.GCM.Nonce(data: UnsafeRawBufferPointer(raw))
         }
@@ -834,7 +832,7 @@ public final class DSECDHKeyAgreement: Sendable {
     public static let privateKeyLength = 32
     public static let uncompressedPublicKeyLength = 65
 
-    public let privateKey: Data
+    private let privateKey: Data
     public let localPublicKey: Data
 
     public init() throws {
@@ -845,22 +843,6 @@ public final class DSECDHKeyAgreement: Sendable {
             throw DualStreamError.cryptoFailure("Failed to generate secp256k1 keypair")
         }
         self.privateKey = Data(priv)
-        self.localPublicKey = Data(pub)
-    }
-
-    public init(privateKey: Data) throws {
-        guard privateKey.count == Self.privateKeyLength else {
-            throw DualStreamError.cryptoFailure("Invalid secp256k1 private key length")
-        }
-        var pub = [UInt8](repeating: 0, count: Self.uncompressedPublicKeyLength)
-        let rc = privateKey.withUnsafeBytes { privRaw -> Int32 in
-            guard let p = privRaw.bindMemory(to: UInt8.self).baseAddress else { return -1 }
-            return ds_secp256k1_public_from_private(p, &pub)
-        }
-        guard rc == 0 else {
-            throw DualStreamError.cryptoFailure("Invalid secp256k1 scalar")
-        }
-        self.privateKey = privateKey
         self.localPublicKey = Data(pub)
     }
 

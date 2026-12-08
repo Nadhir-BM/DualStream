@@ -196,8 +196,6 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
         self.strongPacing = strongPacing
     }
 
-    public var needsMetalPipeline: Bool { upscaler != .off || frameGeneration != .off }
-
     /// Displayed frames per received frame, bounded by the technology and by the screen.
     public func frameMultiplier(streamFPS: Int, screenMaxFPS: Int) -> Int {
         guard frameGeneration != .off, streamFPS > 0 else { return 1 }
@@ -932,15 +930,9 @@ public final class MetalImagePipeline: @unchecked Sendable {
 
 // MARK: - Frame generation engines
 
-/// A displayable frame: either the decoded pixel buffer or a GPU texture produced by an interpolator.
-public enum EnhancedFrame {
-    case pixelBuffer(CVPixelBuffer)
-    case texture(MTLTexture)
-}
-
 protocol FrameGenerator: AnyObject {
     /// Produces `count` frames between `previous` and `current` (evenly spaced), or nil if it cannot.
-    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, count: Int, completion: @escaping ([EnhancedFrame]?) -> Void)
+    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, count: Int, completion: @escaping ([CVPixelBuffer]?) -> Void)
 }
 
 /// Apple VideoToolbox low-latency frame interpolation (macOS 26+).
@@ -984,7 +976,7 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
         return out
     }
 
-    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, count: Int, completion: @escaping ([EnhancedFrame]?) -> Void) {
+    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, count: Int, completion: @escaping ([CVPixelBuffer]?) -> Void) {
         guard count == self.count, let pool = destinationPool,
               let prevC = compatible(previous), let curC = compatible(current),
               let prevFrame = VTFrameProcessorFrame(buffer: prevC, presentationTimeStamp: CMTime(value: 0, timescale: 1000)),
@@ -1012,7 +1004,7 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
             return
         }
         processor.process(parameters: params) { _, error in
-            completion(error == nil ? destBuffers.map { EnhancedFrame.pixelBuffer($0) } : nil)
+            completion(error == nil ? destBuffers : nil)
         }
     }
 }
@@ -1020,7 +1012,7 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
 /// A frame waiting in the jitter buffer, with the time its data was complete (for latency) and whether
 /// it is a decoded frame (false = interpolated by frame generation).
 struct PacedFrame {
-    let frame: EnhancedFrame
+    let pixelBuffer: CVPixelBuffer
     let receivedAt: CFTimeInterval
     let isSource: Bool
 }
@@ -1063,7 +1055,6 @@ struct FramePacer<Payload> {
     var coverage: Double = 0.99
     /// Upper bound of the playout delay (low-latency mode keeps it near one frame).
     var maxDelay: CFTimeInterval = 0.12
-    private(set) var lateGroups = 0
     private var lastSlot: CFTimeInterval?
     /// Recent margins (time to spare before the refresh a group is shown at).
     private var margins: [CFTimeInterval] = []
@@ -1081,7 +1072,6 @@ struct FramePacer<Payload> {
         margins.removeAll()
         groupsSinceReset = 0
         groupsSinceEvaluation = 0
-        lateGroups = 0
     }
 
     /// First presentation time at or after `t`.
@@ -1120,7 +1110,6 @@ struct FramePacer<Payload> {
         // Spare time before the display-link callback that prepares the refresh this frame belongs to.
         let margin = vsync(after: firstDue) - leadTime - now
         groupsSinceReset += 1
-        if margin < 0 { lateGroups += 1 }
         if groupsSinceReset <= 12 {
             // Start-up: converge quickly, but never chase a single stall (Wi-Fi / AWDL hop).
             if margin < 0.0005, margin > -2 * nominalInterval {
@@ -1184,8 +1173,22 @@ struct FramePacer<Payload> {
 /// paced by a CAMetalDisplayLink and a jitter buffer.
 public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     public let pipeline: MetalImagePipeline
-    public private(set) var settings = FrameEnhancementSettings()
-    public var displayMode: VideoDisplayMode = .fit
+    private var _settings = FrameEnhancementSettings()
+    public var settings: FrameEnhancementSettings {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return _settings
+    }
+    private var _displayMode: VideoDisplayMode = .fit
+    public var displayMode: VideoDisplayMode {
+        get { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return _displayMode }
+        set {
+            os_unfair_lock_lock(lock)
+            let changed = (_displayMode != newValue)
+            _displayMode = newValue
+            if changed { needsRedraw = true }
+            os_unfair_lock_unlock(lock)
+        }
+    }
 
     /// Heap-allocated so its address is stable (a Swift `var` passed with `&` may be a temporary copy).
     private let lock: UnsafeMutablePointer<os_unfair_lock_s> = {
@@ -1196,6 +1199,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     private weak var layer: CAMetalLayer?
     private var displayLink: CAMetalDisplayLink?
     private var linkThread: Thread?
+    private var linkRunLoop: CFRunLoop?
 
     private var pacer = FramePacer<PacedFrame>(nominalInterval: 1.0 / 60.0)
     private var lastShown: PacedFrame?
@@ -1234,14 +1238,18 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     private var presentedInWindow = 0
     private var windowStart = CACurrentMediaTime()
-    public private(set) var presentedFPS: Double = 0
-    public private(set) var activeMultiplier: Int = 1
-    /// In-between frames produced since the last reset (diagnostics).
-    public private(set) var generatedFrameCount = 0
-    public var streamFPS: Int = 60 {
-        didSet {
+    private var _presentedFPS: Double = 0
+    public var presentedFPS: Double {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return _presentedFPS
+    }
+    private var _streamFPS: Int = 60
+    public var streamFPS: Int {
+        get { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return _streamFPS }
+        set {
             os_unfair_lock_lock(lock)
-            pacer.nominalInterval = 1.0 / Double(max(streamFPS, 1))
+            _streamFPS = newValue
+            pacer.nominalInterval = 1.0 / Double(max(newValue, 1))
             applyPacingLimitsLocked()
             os_unfair_lock_unlock(lock)
         }
@@ -1250,21 +1258,27 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     /// Jitter-buffer limits. Low latency still needs ~1.5 source frames of room (more with frame
     /// generation): a tighter cap turns every network hiccup into a repeated frame (stutter).
     private func applyPacingLimitsLocked() {
-        if settings.lowLatency {
+        if _settings.lowLatency {
             pacer.coverage = 0.985
             pacer.maxDelay = 0.03 + 1.5 * pacer.nominalInterval
         } else {
-            pacer.coverage = settings.strongPacing ? 0.995 : 0.97
+            pacer.coverage = _settings.strongPacing ? 0.995 : 0.97
             pacer.maxDelay = 0.12
         }
     }
-    public var screenMaxFPS: Int = 60
 
-    /// Current playout delay of the jitter buffer, in milliseconds (diagnostics).
-    public var pacingDelayMs: Double {
-        os_unfair_lock_lock(lock)
-        defer { os_unfair_lock_unlock(lock) }
-        return pacer.delay * 1000
+    private var _screenMaxFPS: Int = 60
+    public var screenMaxFPS: Int {
+        get { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return _screenMaxFPS }
+        set {
+            os_unfair_lock_lock(lock)
+            let changed = (_screenMaxFPS != newValue)
+            _screenMaxFPS = newValue
+            os_unfair_lock_unlock(lock)
+            if changed {
+                updateDisplayLinkRate()
+            }
+        }
     }
 
     public init?(pipeline: MetalImagePipeline? = MetalImagePipeline()) {
@@ -1275,14 +1289,21 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     public func configure(_ newSettings: FrameEnhancementSettings) {
         os_unfair_lock_lock(lock)
-        settings = newSettings
+        _settings = newSettings
+        needsRedraw = true
         applyPacingLimitsLocked()
         os_unfair_lock_unlock(lock)
         updateDisplayLinkRate()
     }
 
     public func attach(layer: CAMetalLayer) {
-        if self.layer === layer { return }
+        os_unfair_lock_lock(lock)
+        let alreadyAttached = (self.layer === layer && displayLink != nil)
+        os_unfair_lock_unlock(lock)
+        if alreadyAttached { return }
+
+        teardownDisplayLink()
+
         layer.device = pipeline.device
         // 10-bit drawable + an explicit colour space: the stream is BT.709/sRGB, and without a colour
         // space Core Animation shows the values as-is on Display P3 screens (oversaturated picture).
@@ -1292,8 +1313,36 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         layer.framebufferOnly = true
         layer.isOpaque = true
         layer.maximumDrawableCount = 3
+
+        os_unfair_lock_lock(lock)
         self.layer = layer
+        os_unfair_lock_unlock(lock)
+
         startDisplayLink(layer: layer)
+    }
+
+    public func stopDisplayLink() {
+        teardownDisplayLink()
+        os_unfair_lock_lock(lock)
+        self.layer = nil
+        os_unfair_lock_unlock(lock)
+    }
+
+    private func teardownDisplayLink() {
+        os_unfair_lock_lock(lock)
+        let link = displayLink
+        let thread = linkThread
+        let rl = linkRunLoop
+        displayLink = nil
+        linkThread = nil
+        linkRunLoop = nil
+        os_unfair_lock_unlock(lock)
+
+        thread?.cancel()
+        link?.invalidate()
+        if let rl {
+            CFRunLoopStop(rl)
+        }
     }
 
     public func setNeedsRedraw() {
@@ -1305,13 +1354,15 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     public func reset() {
         os_unfair_lock_lock(lock)
         pacer.reset()
-        pacer.nominalInterval = 1.0 / Double(max(streamFPS, 1))
+        pacer.nominalInterval = 1.0 / Double(max(_streamFPS, 1))
         lastShown = nil
         processedBuffer = nil
         processedTexture = nil
         processedSettings = nil
         emaGPUms = 0
         emaLatencyMs = 0
+        _presentedFPS = 0
+        presentedInWindow = 0
         diagnosticsState = PresenterDiagnostics()
         pipeline.resetTemporalHistory()
         previousSource = nil
@@ -1320,7 +1371,6 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         generationDisabledUntil = 0
         multiplierCap = .max
         disableCount = 0
-        generatedFrameCount = 0
         epoch &+= 1
         var old = generator
         generator = nil
@@ -1334,45 +1384,58 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     }
 
     deinit {
-        displayLink?.invalidate()
-        linkThread?.cancel()
+        teardownDisplayLink()
+        lock.deinitialize(count: 1)
         lock.deallocate()
     }
 
     // MARK: Display link
 
     private func startDisplayLink(layer: CAMetalLayer) {
-        displayLink?.invalidate()
         let link = CAMetalDisplayLink(metalLayer: layer)
         link.delegate = self
         // One frame of latency instead of the default two: rendering a video frame (conversion,
         // upscaling, draw) takes a few ms, so the extra refresh of queueing is pure lag.
         // Falls back to 2 automatically if presentations start missing their refresh.
         link.preferredFrameLatency = 1
+        os_unfair_lock_lock(lock)
         latePresentations = 0
         checkedPresentations = 0
         displayLink = link
+        os_unfair_lock_unlock(lock)
         updateDisplayLinkRate()
-        let thread = Thread { [weak link] in
-            guard let link else { return }
+        let thread = Thread { [weak self, weak link] in
+            guard let self, let link else { return }
+            let currentRL = CFRunLoopGetCurrent()
+            os_unfair_lock_lock(self.lock)
+            let isCurrentLink = (self.displayLink === link && !Thread.current.isCancelled)
+            if isCurrentLink {
+                self.linkRunLoop = currentRL
+            }
+            os_unfair_lock_unlock(self.lock)
+            guard isCurrentLink else { return }
+
             link.add(to: .current, forMode: .default)
             while !Thread.current.isCancelled {
-                RunLoop.current.run(mode: .default, before: .distantFuture)
+                let ran = RunLoop.current.run(mode: .default, before: .distantFuture)
+                if !ran { break }
             }
         }
         thread.name = "com.nadhir.dualstream.present"
         thread.qualityOfService = .userInteractive
-        linkThread?.cancel()
+        os_unfair_lock_lock(lock)
         linkThread = thread
+        os_unfair_lock_unlock(lock)
         thread.start()
     }
 
     private func updateDisplayLinkRate() {
-        guard let link = displayLink else { return }
         os_unfair_lock_lock(lock)
-        let s = settings
-        let maxFPS = Float(max(screenMaxFPS, 30))
+        let link = displayLink
+        let s = _settings
+        let maxFPS = Float(max(_screenMaxFPS, 30))
         os_unfair_lock_unlock(lock)
+        guard let link else { return }
         let target = Float(s.targetDisplayFPS > 0 ? min(Float(s.targetDisplayFPS), maxFPS) : maxFPS)
         link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, target), maximum: target, preferred: target)
     }
@@ -1397,18 +1460,16 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         if chosen == nil && needsRedraw { chosen = lastShown }
         if let chosen { lastShown = chosen }
         needsRedraw = false
-        let s = settings
-        let mode = displayMode
-        os_unfair_lock_unlock(lock)
-
-        os_unfair_lock_lock(lock)
+        let s = _settings
+        let mode = _displayMode
         let raiseLatency = needsHigherFrameLatency
         needsHigherFrameLatency = false
+        let period = pacer.refreshPeriod
         os_unfair_lock_unlock(lock)
+
         if raiseLatency { link.preferredFrameLatency = 2 }
         guard let frame = chosen else { return }
         let checkLateness = link.preferredFrameLatency < 2
-        let period = pacer.refreshPeriod
         let measureLatency = fresh && frame.isSource
         let receivedAt = frame.receivedAt
         if checkLateness || measureLatency {
@@ -1436,12 +1497,14 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         }
         render(frame, drawable: update.drawable, settings: s, mode: mode)
 
+        os_unfair_lock_lock(lock)
         presentedInWindow += 1
         if now - windowStart >= 1.0 {
-            presentedFPS = Double(presentedInWindow) / (now - windowStart)
+            _presentedFPS = Double(presentedInWindow) / (now - windowStart)
             presentedInWindow = 0
             windowStart = now
         }
+        os_unfair_lock_unlock(lock)
     }
 
     private func render(_ paced: PacedFrame, drawable: CAMetalDrawable, settings s: FrameEnhancementSettings, mode: VideoDisplayMode) {
@@ -1451,28 +1514,23 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         let targetSize = (target.width, target.height)
         var display: MTLTexture
         var sourceSize: (Int, Int)
+        let pb = paced.pixelBuffer
 
-        if case .pixelBuffer(let pb) = paced.frame, pb === processedBuffer, let cached = processedTexture,
+        if pb === processedBuffer, let cached = processedTexture,
            processedSettings == s, processedTarget == targetSize {
             // Same frame shown again (resize, repeated refresh): no conversion / filtering / upscaling.
             display = cached
             sourceSize = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
             keep = [pb]
         } else {
-            let source: MTLTexture
-            switch paced.frame {
-            case .texture(let t):
-                source = t
-            case .pixelBuffer(let pb):
-                let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
-                if workingTexture?.width != w || workingTexture?.height != h {
-                    workingTexture = pipeline.makeTexture(width: w, height: h)
-                    pipeline.resetTemporalHistory()
-                }
-                guard let work = workingTexture, let k = pipeline.encodeConversion(pb, into: work, commandBuffer: cb) else { return }
-                keep = k + [pb]
-                source = work
+            let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
+            if workingTexture?.width != w || workingTexture?.height != h {
+                workingTexture = pipeline.makeTexture(width: w, height: h)
+                pipeline.resetTemporalHistory()
             }
+            guard let work = workingTexture, let k = pipeline.encodeConversion(pb, into: work, commandBuffer: cb) else { return }
+            keep = k + [pb]
+            let source = work
             sourceSize = (source.width, source.height)
             var image = pipeline.encodeArtifactReduction(source, level: s.artifactReduction, commandBuffer: cb)
             // Temporal filtering only on decoded frames: interpolated frames would feed it twice.
@@ -1485,12 +1543,10 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
             let vp = Self.viewport(source: sourceSize, target: targetSize, mode: mode)
             let up = s.upscaleTarget(source: sourceSize, viewport: (Int(vp.width.rounded()), Int(vp.height.rounded())))
             display = pipeline.encodeUpscale(image, upscaler: s.upscaler, width: up.0, height: up.1, sharpness: s.sharpness, commandBuffer: cb)
-            if case .pixelBuffer(let pb) = paced.frame {
-                processedBuffer = pb
-                processedTexture = display
-                processedSettings = s
-                processedTarget = targetSize
-            }
+            processedBuffer = pb
+            processedTexture = display
+            processedSettings = s
+            processedTarget = targetSize
             pipeline.flushTextureCacheIfNeeded()
         }
 
@@ -1524,7 +1580,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         os_unfair_lock_lock(lock)
         defer { os_unfair_lock_unlock(lock) }
         var d = diagnosticsState
-        d.presentedFPS = presentedFPS
+        d.presentedFPS = _presentedFPS
         d.gpuMs = emaGPUms
         d.latencyMs = emaLatencyMs
         d.jitterBufferMs = pacer.delay * 1000
@@ -1557,12 +1613,12 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
         let (previousSlot, currentSlot) = pacer.slot(forArrival: now, slots: slots)
-        let s = settings
+        let s = _settings
         let previous = previousSource
         previousSource = pixelBuffer
         let interval = pacer.nominalInterval
         let jobEpoch = epoch
-        var multiplier = min(s.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: screenMaxFPS), multiplierCap)
+        var multiplier = min(s.frameMultiplier(streamFPS: _streamFPS, screenMaxFPS: _screenMaxFPS), multiplierCap)
         // Jobs run one after the other, so each must fit in a source interval. Too slow on this Mac:
         // generate fewer frames; at ×2 already, pause generation (longer each time, so it doesn't flicker on/off).
         if multiplier > 1 && generationSamples >= 8 && emaGenerationTime > interval * 0.9 {
@@ -1577,7 +1633,6 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
             generationSamples = 0
         }
         if now < generationDisabledUntil { multiplier = 1 }
-        activeMultiplier = multiplier
         let sameSize = previous.map {
             CVPixelBufferGetWidth($0) == CVPixelBufferGetWidth(pixelBuffer)
                 && CVPixelBufferGetHeight($0) == CVPixelBufferGetHeight(pixelBuffer)
@@ -1586,7 +1641,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         let shouldGenerate = multiplier > 1 && sameSize && pendingJobs < 2
         let throughQueue = s.frameGeneration != .off
         if !throughQueue {
-            pacer.enqueue([PacedFrame(frame: .pixelBuffer(pixelBuffer), receivedAt: arrival, isSource: true)], previous: previousSlot, current: currentSlot, now: now)
+            pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true)], previous: previousSlot, current: currentSlot, now: now)
             os_unfair_lock_unlock(lock)
             return
         }
@@ -1597,7 +1652,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         // Every frame goes through this serial queue while generation is on, so the order is kept.
         generationQueue.async { [weak self] in
             guard let self else { return }
-            var frames: [EnhancedFrame] = []
+            var interpolated: [CVPixelBuffer] = []
             if shouldGenerate, let previous,
                let gen = self.generator(for: mode, width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer), count: multiplier - 1) {
                 let startedAt = CACurrentMediaTime()
@@ -1606,13 +1661,12 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
                     box.set(result)
                 }
                 if box.wait(timeout: 0.25), let result = box.frames, !result.isEmpty {
-                    frames = result
-                    self.recordGeneration(time: CACurrentMediaTime() - startedAt, count: result.count)
+                    interpolated = result
+                    self.recordGeneration(time: CACurrentMediaTime() - startedAt)
                 }
             }
-            frames.append(.pixelBuffer(pixelBuffer))
-            var paced = frames.dropLast().map { PacedFrame(frame: $0, receivedAt: arrival, isSource: false) }
-            paced.append(PacedFrame(frame: .pixelBuffer(pixelBuffer), receivedAt: arrival, isSource: true))
+            var paced = interpolated.map { PacedFrame(pixelBuffer: $0, receivedAt: arrival, isSource: false) }
+            paced.append(PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true))
             os_unfair_lock_lock(self.lock)
             self.pendingJobs -= 1
             if jobEpoch == self.epoch {
@@ -1622,9 +1676,8 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         }
     }
 
-    private func recordGeneration(time: CFTimeInterval, count: Int) {
+    private func recordGeneration(time: CFTimeInterval) {
         os_unfair_lock_lock(lock)
-        generatedFrameCount += count
         // The first runs include model warm-up (much slower): don't judge speed on them.
         generationSamples += 1
         if generationSamples > 3 {
@@ -1668,14 +1721,14 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 private final class GenerationResult: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
     private let lock = NSLock()
-    private var stored: [EnhancedFrame]?
+    private var stored: [CVPixelBuffer]?
 
-    var frames: [EnhancedFrame]? {
+    var frames: [CVPixelBuffer]? {
         lock.lock(); defer { lock.unlock() }
         return stored
     }
 
-    func set(_ frames: [EnhancedFrame]?) {
+    func set(_ frames: [CVPixelBuffer]?) {
         lock.lock()
         stored = frames
         lock.unlock()
@@ -1731,10 +1784,6 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private let globalCosts: MTLBuffer
     private let globalVector: MTLBuffer
     private let globalCoarseVector: MTLBuffer
-    /// GPU time of the last generation, in seconds (diagnostics).
-    private(set) var lastGPUTime: CFTimeInterval = 0
-    /// Last global (camera) motion, in 1/8-level pixels (diagnostics).
-    var lastGlobalMotion: SIMD2<Float> { globalVector.contents().load(as: SIMD2<Float>.self) }
 
     init?(width: Int, height: Int, count: Int) {
         guard width >= 64, height >= 64, count >= 1,
@@ -1749,8 +1798,10 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
               let gCost = make("dsFlowGlobalCost"), let gPick = make("dsFlowGlobalPick"),
               let gCosts = device.makeBuffer(length: 4 * 64 * 64, options: .storageModePrivate),
               let gVec = device.makeBuffer(length: 8, options: .storageModeShared),
-              let gCoarse = device.makeBuffer(length: 8, options: .storageModePrivate),
+              let gCoarse = device.makeBuffer(length: 8, options: .storageModeShared),
               let queue = device.makeCommandQueue() else { return nil }
+        memset(gVec.contents(), 0, 8)
+        memset(gCoarse.contents(), 0, 8)
         self.images = images
         self.device = device
         self.queue = queue
@@ -1810,7 +1861,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         if outputPool == nil { return nil }
     }
 
-    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, count: Int, completion: @escaping ([EnhancedFrame]?) -> Void) {
+    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, count: Int, completion: @escaping ([CVPixelBuffer]?) -> Void) {
         guard count == self.count, CVPixelBufferGetWidth(current) == width, CVPixelBufferGetHeight(current) == height,
               let pool = outputPool, let cb = queue.makeCommandBuffer() else {
             completion(nil)
@@ -1917,10 +1968,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             outputs.append(pb)
         }
         enc.endEncoding()
-        cb.addCompletedHandler { [weak self] buffer in
+        cb.addCompletedHandler { buffer in
             _ = keep
-            self?.lastGPUTime = buffer.gpuEndTime - buffer.gpuStartTime
-            completion(buffer.status == .completed ? outputs.map { EnhancedFrame.pixelBuffer($0) } : nil)
+            completion(buffer.status == .completed ? outputs : nil)
         }
         cb.commit()
     }
@@ -1994,15 +2044,24 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                                  uint tid [[thread_index_in_threadgroup]],
                                  uint tcount [[threads_per_threadgroup]],
                                  ushort lane [[thread_index_in_simdgroup]],
-                                 ushort sg [[simdgroup_index_in_threadgroup]]) {
+                                 ushort sg [[simdgroup_index_in_threadgroup]],
+                                 ushort simdWidth [[threads_per_simdgroup]]) {
         constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
-        int side = 2 * range + 1;
-        float2 c0 = center[0] * centerScale;
-        float2 v = c0 + float2(float(int(cand) % side - range), float(int(cand) / side - range));
+        int r = max(range, 0);
+        int side = 2 * r + 1;
+        float2 rawC0 = center[0];
+        float2 c0 = (isfinite(rawC0.x) && isfinite(rawC0.y)) ? (rawC0 * centerScale) : float2(0.0);
+        float2 v = c0 + float2(float(int(cand) % side - r), float(int(cand) / side - r));
         float2 h = 0.5 * v;
         uint w = prevL.get_width(), hgt = prevL.get_height();
-        // Skip a margin so that clamped borders do not bias the result.
-        uint m = uint(ceil(max(abs(c0.x), abs(c0.y)) * 0.5)) + uint(range) + 1;
+        // Skip a margin so that clamped borders do not bias the result, clamped safely to avoid uint underflow.
+        uint rawM = uint(ceil(min(max(abs(c0.x), abs(c0.y)), 4096.0) * 0.5)) + uint(r) + 1;
+        uint maxMargin = (min(w, hgt) > 2) ? ((min(w, hgt) - 2) / 2) : 0;
+        uint m = min(rawM, maxMargin);
+        if (w <= 2 * m || hgt <= 2 * m) {
+            if (tid == 0) costs[cand] = 0.0;
+            return;
+        }
         uint iw = w - 2 * m, ih = hgt - 2 * m;
         float sum = 0.0;
         for (uint i = tid; i < iw * ih; i += tcount) {
@@ -2010,12 +2069,14 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             sum += abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r);
         }
         sum = simd_sum(sum);
-        threadgroup float partial[32];
-        if (lane == 0) partial[sg] = sum;
+        threadgroup float partial[64];
+        if (lane == 0 && sg < 64) partial[sg] = sum;
         threadgroup_barrier(mem_flags::mem_threadgroup);
         if (tid == 0) {
             float total = 0.0;
-            for (uint k = 0; k < (tcount + 31) / 32; k++) total += partial[k];
+            uint sw = max(uint(simdWidth), 1u);
+            uint sgCount = min(64u, (tcount + sw - 1) / sw);
+            for (uint k = 0; k < sgCount; k++) total += partial[k];
             costs[cand] = total / float(iw * ih);
         }
     }

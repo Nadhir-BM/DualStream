@@ -1,6 +1,5 @@
 import Foundation
 import Darwin
-import os
 import DualStreamCrypto
 
 // MARK: - Parsed Media Unit & Control Event Types
@@ -13,7 +12,6 @@ public enum DSTakionControlSubtype: UInt8, Sendable {
 }
 
 public struct DSTakionMediaUnit {
-    public var packetIndex: UInt16
     public var frameIndex: UInt16
     public var unitIndex: UInt16
     public var unitsInFrameTotal: UInt16
@@ -21,13 +19,33 @@ public struct DSTakionMediaUnit {
     public var codec: UInt8
     public var isVideo: Bool
     public var isHaptics: Bool
-    public var hasNALUInfo: Bool
-    public var wordAt0x18: UInt16
     public var adaptiveStreamIndex: UInt8
-    public var byteAt0x2C: UInt8
-    public var keyPosition: UInt64
     public var payloadPtr: UnsafePointer<UInt8>
     public var payloadCount: Int
+
+    public init(
+        frameIndex: UInt16,
+        unitIndex: UInt16,
+        unitsInFrameTotal: UInt16,
+        unitsInFrameFEC: UInt16,
+        codec: UInt8,
+        isVideo: Bool,
+        isHaptics: Bool,
+        adaptiveStreamIndex: UInt8,
+        payloadPtr: UnsafePointer<UInt8>,
+        payloadCount: Int
+    ) {
+        self.frameIndex = frameIndex
+        self.unitIndex = unitIndex
+        self.unitsInFrameTotal = unitsInFrameTotal
+        self.unitsInFrameFEC = unitsInFrameFEC
+        self.codec = codec
+        self.isVideo = isVideo
+        self.isHaptics = isHaptics
+        self.adaptiveStreamIndex = adaptiveStreamIndex
+        self.payloadPtr = payloadPtr
+        self.payloadCount = payloadCount
+    }
 
     @inline(__always)
     public var audioUnitSize: Int { Int(unitsInFrameFEC >> 8) }
@@ -43,7 +61,6 @@ public enum DSTakionEvent {
     case connected
     case disconnected
     case controlData(subtype: DSTakionControlSubtype, payload: Data)
-    case dataAck(seqNum: UInt32)
 }
 
 // MARK: - Gamepad Wire Serialization (Takion v9 & v12)
@@ -57,6 +74,7 @@ public enum DSGamepadWireFormatter {
 
     @inline(__always)
     private static func quantizeSensor(_ value: Float, minVal: Float, maxVal: Float) -> UInt16 {
+        guard value.isFinite else { return 32768 }
         let clamped = min(max(value, minVal), maxVal)
         let norm = (clamped - minVal) / (maxVal - minVal)
         return UInt16(clamping: Int((norm * 65535.0).rounded()))
@@ -64,7 +82,12 @@ public enum DSGamepadWireFormatter {
 
     @inline(__always)
     private static func compressQuaternion(x: Float, y: Float, z: Float, w: Float) -> UInt32 {
-        let q: [Float] = [x, y, z, w]
+        let q: [Float] = [
+            x.isFinite ? x : 0,
+            y.isFinite ? y : 0,
+            z.isFinite ? z : 0,
+            w.isFinite ? w : 1
+        ]
         var largestIdx = 0
         for i in 1..<4 where abs(q[i]) > abs(q[largestIdx]) {
             largestIdx = i
@@ -202,7 +225,6 @@ public final class DSTakionTransport: @unchecked Sendable {
         case feedbackHistory = 1
         case video = 2
         case audio = 3
-        case handshake = 4
         case congestion = 5
         case feedbackState = 6
     }
@@ -220,10 +242,16 @@ public final class DSTakionTransport: @unchecked Sendable {
         var seqNum: UInt32
         var packetBytes: [UInt8]
         var lastSentMonotonicNs: UInt64
+        var tries: Int
     }
 
-    private struct InboundControlEntry {
+    private struct InboundControlChunk {
         var seqNum: UInt32
+        var chunkFlags: UInt8
+        var rawBody: Data
+    }
+
+    private struct AssembledControlMessage {
         var subtype: UInt8
         var payload: Data
     }
@@ -240,11 +268,17 @@ public final class DSTakionTransport: @unchecked Sendable {
     private static let outboundStreamCount: UInt16 = 0x0064
     private static let inboundStreamCount: UInt16 = 0x0064
     private static let controlRetransmitNs: UInt64 = 150_000_000
+    private static let maxControlRetries = 24
+    private static let maxControlQueueSize = 64
+    private static let maxFragmentedControlBytes = 262_144
 
     private var socketFD: Int32 = -1
+    private var pendingAdoptedSocket: Int32 = -1
     private var wakePipeReadFD: Int32 = -1
     private var wakePipeWriteFD: Int32 = -1
     private var receiveThread: Thread?
+    private let rxExitSemaphore = DispatchSemaphore(value: 0)
+    private var rxLoopStarted = false
 
     private let stateLock = DSUnfairLock()
     private var isStopping: Bool = false
@@ -259,7 +293,9 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     private var outboundRetransmitQueue: [OutboundControlEntry] = []
     private var expectedRemoteSeqNum: UInt32 = 0
-    private var inboundControlReorder: [UInt32: InboundControlEntry] = [:]
+    private var inboundControlReorder: [UInt32: InboundControlChunk] = [:]
+    private var assemblingControlSubtype: UInt8?
+    private var assemblingControlPayload = Data()
     private var postponedEncryptedDatagrams: [[UInt8]] = []
 
     // Sliding 256-packet congestion loss tracker (zero heap allocations)
@@ -275,8 +311,6 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     /// Human-readable reason of the last `.disconnected` event (shown to the user).
     public private(set) var lastDisconnectReason: String = "Flux UDP Takion interrompu"
-    /// Already-connected UDP socket (hole punched over the Internet) to use instead of a new one.
-    private let adoptedSocket: Int32?
 
     // Hot-path callbacks
     public var onEvent: ((DSTakionEvent) -> Void)?
@@ -292,7 +326,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         logger: DSTelemetryLogger? = nil,
         adoptedSocket: Int32? = nil
     ) {
-        self.adoptedSocket = adoptedSocket
+        self.pendingAdoptedSocket = adoptedSocket ?? -1
         self.protocolVersion = protocolVersion
         self.hostAddress = hostAddress
         self.port = port
@@ -300,8 +334,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         self.dontFragment = dontFragment
         self.logger = logger
 
-        var randTag = UInt32.random(in: 1...UInt32.max)
-        if randTag == 0 { randTag = 0x4823_91A7 }
+        let randTag = UInt32.random(in: 1...UInt32.max)
         self.localTag = randTag
         self.nextLocalSeqNum = randTag
     }
@@ -315,18 +348,26 @@ public final class DSTakionTransport: @unchecked Sendable {
     public func connect() throws {
         var fds: [Int32] = [-1, -1]
         guard Darwin.pipe(&fds) == 0 else {
+            close()
             throw DualStreamError.networkFailure("Unable to create wake pipe")
         }
-        wakePipeReadFD = fds[0]
-        wakePipeWriteFD = fds[1]
-        _ = fcntl(wakePipeReadFD, F_SETFL, O_NONBLOCK)
-        _ = fcntl(wakePipeWriteFD, F_SETFL, O_NONBLOCK)
+        stateLock.withLock {
+            wakePipeReadFD = fds[0]
+            wakePipeWriteFD = fds[1]
+        }
+        _ = fcntl(fds[0], F_SETFL, O_NONBLOCK)
+        _ = fcntl(fds[1], F_SETFL, O_NONBLOCK)
 
-        if let adopted = adoptedSocket {
-            socketFD = adopted
+        let adopted = stateLock.withLock { () -> Int32 in
+            let fd = pendingAdoptedSocket
+            pendingAdoptedSocket = -1
+            if fd >= 0 { socketFD = fd }
+            return fd
+        }
+
+        if adopted >= 0 {
             ds_tune_realtime_udp_socket(adopted, dontFragment)
-            // Drop hole-punch packets still queued on the socket (chiaki-ng
-            // takion_read_extra_sock_messages).
+            // Drop hole-punch packets still queued on the socket.
             var scratch = [UInt8](repeating: 0, count: 1500)
             while true {
                 var pfd = pollfd(fd: adopted, events: Int16(POLLIN), revents: 0)
@@ -342,7 +383,10 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
         thread.name = "com.nadhir.dualstream.takion.rx"
         thread.qualityOfService = .userInteractive
-        self.receiveThread = thread
+        stateLock.withLock {
+            self.receiveThread = thread
+            self.rxLoopStarted = true
+        }
         thread.start()
     }
 
@@ -356,55 +400,71 @@ public final class DSTakionTransport: @unchecked Sendable {
         let portString = String(port)
         let gaiErr = getaddrinfo(hostAddress, portString, &hints, &resPtr)
         guard gaiErr == 0, let firstAddr = resPtr else {
-            closePipes()
+            close()
             throw DualStreamError.networkFailure("Cannot resolve \(hostAddress):\(port)")
         }
         defer { freeaddrinfo(resPtr) }
 
         let fd = Darwin.socket(firstAddr.pointee.ai_family, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else {
-            closePipes()
+            close()
             throw DualStreamError.networkFailure("Cannot allocate UDP socket")
         }
-        socketFD = fd
 
-        // Apply 6 MB kernel SO_RCVBUF, 1 MB SO_SNDBUF, WMM Voice QoS & IPTOS_LOWDELAY
         ds_tune_realtime_udp_socket(fd, dontFragment)
 
         if Darwin.connect(fd, firstAddr.pointee.ai_addr, firstAddr.pointee.ai_addrlen) < 0 {
             let errCode = errno
+            Darwin.close(fd)
             close()
             throw DualStreamError.networkFailure("UDP connect failed (errno \(errCode))")
+        }
+
+        let shouldCloseImmediately = stateLock.withLock { () -> Bool in
+            if isStopping {
+                return true
+            }
+            socketFD = fd
+            return false
+        }
+        if shouldCloseImmediately {
+            Darwin.close(fd)
+            throw DualStreamError.canceled
         }
     }
 
     public func close() {
-        stateLock.lock()
-        let alreadyStopping = isStopping
-        isStopping = true
-        stateLock.unlock()
+        let (alreadyStopping, pipeWrite, rxThread, started) = stateLock.withLock {
+            () -> (Bool, Int32, Thread?, Bool) in
+            let was = isStopping
+            isStopping = true
+            outboundRetransmitQueue.removeAll()
+            return (was, wakePipeWriteFD, receiveThread, rxLoopStarted)
+        }
 
-        if !alreadyStopping && wakePipeWriteFD >= 0 {
+        if !alreadyStopping && pipeWrite >= 0 {
             var b: UInt8 = 1
-            _ = Darwin.write(wakePipeWriteFD, &b, 1)
+            _ = Darwin.write(pipeWrite, &b, 1)
         }
 
-        if socketFD >= 0 {
-            Darwin.close(socketFD)
-            socketFD = -1
+        if !alreadyStopping, started, let rxThread, Thread.current !== rxThread {
+            _ = rxExitSemaphore.wait(timeout: .now() + .milliseconds(150))
         }
-        closePipes()
-    }
 
-    private func closePipes() {
-        if wakePipeReadFD >= 0 {
-            Darwin.close(wakePipeReadFD)
-            wakePipeReadFD = -1
+        let (sockToClose, unadoptedToClose, readPipeToClose, writePipeToClose) = stateLock.withLock {
+            () -> (Int32, Int32, Int32, Int32) in
+            let s = socketFD; socketFD = -1
+            let a = pendingAdoptedSocket; pendingAdoptedSocket = -1
+            let r = wakePipeReadFD; wakePipeReadFD = -1
+            let w = wakePipeWriteFD; wakePipeWriteFD = -1
+            receiveThread = nil
+            return (s, a, r, w)
         }
-        if wakePipeWriteFD >= 0 {
-            Darwin.close(wakePipeWriteFD)
-            wakePipeWriteFD = -1
-        }
+
+        if sockToClose >= 0 { Darwin.close(sockToClose) }
+        if unadoptedToClose >= 0 && unadoptedToClose != sockToClose { Darwin.close(unadoptedToClose) }
+        if readPipeToClose >= 0 { Darwin.close(readPipeToClose) }
+        if writePipeToClose >= 0 { Darwin.close(writePipeToClose) }
     }
 
     /// Installs negotiated ECDH AES-CTR/GMAC stream ciphers immediately after `BANG` verification.
@@ -430,13 +490,7 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     // MARK: - Congestion Window Snapshot
 
-    public func drainCongestionCounters() -> (received: UInt16, lost: UInt16) {
-        let c = drainCongestionCountersWithBytes()
-        return (c.received, c.lost)
-    }
-
-    /// Same as `drainCongestionCounters` plus the number of media bytes received in the interval
-    /// (used for the live bitrate readout).
+    /// Drains received/lost packet counts plus total media bytes received in the interval.
     public func drainCongestionCountersWithBytes() -> (received: UInt16, lost: UInt16, bytes: UInt64) {
         congestionLock.lock()
         let rx = UInt16(clamping: intervalReceivedCount)
@@ -449,9 +503,8 @@ public final class DSTakionTransport: @unchecked Sendable {
         return (rx, lost, bytes)
     }
 
-    /// Caps the loss ratio we *report* to the console. The PlayStation lowers its bitrate (and
-    /// therefore image quality) aggressively as soon as it sees loss; small Wi-Fi loss is fully
-    /// absorbed by FEC, so reporting it raw only degrades the stream. Same strategy as chiaki-ng.
+    /// Caps the loss ratio we *report* to the console so minor FEC-absorbed Wi-Fi loss doesn't
+    /// trigger aggressive bitrate drops.
     public static func cappedLossForReport(received: UInt16, lost: UInt16, maxRatio: Double) -> UInt16 {
         guard lost > 0, maxRatio >= 0 else { return lost }
         let total = Double(received) + Double(lost)
@@ -465,7 +518,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         congestionLock.lock()
         defer { congestionLock.unlock() }
 
-        intervalReceivedBytes &+= UInt64(byteCount)
+        intervalReceivedBytes &+= UInt64(max(0, byteCount))
 
         if !packetWindowInitialized {
             packetWindowInitialized = true
@@ -478,7 +531,6 @@ public final class DSTakionTransport: @unchecked Sendable {
         if DSSeq16.greaterThan(seq, highestVideoPacketSeq) {
             let delta = Int(seq &- highestVideoPacketSeq)
             if delta >= 256 {
-                // Count unset bits in existing 256-slot window as lost, plus any skipped beyond 256
                 let setCount = slidingReceivedBitmap.0.nonzeroBitCount
                     + slidingReceivedBitmap.1.nonzeroBitCount
                     + slidingReceivedBitmap.2.nonzeroBitCount
@@ -537,10 +589,9 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     @discardableResult
     public func sendRawDatagram(_ ptr: UnsafeRawPointer, count: Int) -> Bool {
-        let fd = socketFD
-        guard fd >= 0 else { return false }
-        let sent = Darwin.send(fd, ptr, count, 0)
-        return sent == count
+        let fd = stateLock.withLock { isStopping ? -1 : socketFD }
+        guard fd >= 0, count > 0 else { return false }
+        return Darwin.send(fd, ptr, count, 0) == count
     }
 
     @inline(__always)
@@ -564,12 +615,13 @@ public final class DSTakionTransport: @unchecked Sendable {
         chunkFlags: UInt8,
         payloadDataSize: Int
     ) {
+        let clampedSize = min(max(payloadDataSize, 0), 65_531)
         UnsafeMutableRawPointer(dst + 0).storeBytes(of: tag.bigEndian, as: UInt32.self)
         UnsafeMutableRawPointer(dst + 4).storeBytes(of: UInt32(0), as: UInt32.self) // GMAC slot
         UnsafeMutableRawPointer(dst + 8).storeBytes(of: UInt32(truncatingIfNeeded: keyPos).bigEndian, as: UInt32.self)
         dst[12] = chunkType.rawValue
         dst[13] = chunkFlags
-        UnsafeMutableRawPointer(dst + 14).storeBytes(of: UInt16(payloadDataSize + 4).bigEndian, as: UInt16.self)
+        UnsafeMutableRawPointer(dst + 14).storeBytes(of: UInt16(clampedSize + 4).bigEndian, as: UInt16.self)
     }
 
     private func applyControlOrCongestionMAC(
@@ -616,18 +668,18 @@ public final class DSTakionTransport: @unchecked Sendable {
         isContinuation: Bool = false
     ) throws -> UInt32 {
         let headerExtra = isContinuation ? 8 : 9
+        guard headerExtra + payload.count <= 65_531 else {
+            throw DualStreamError.invalidInput("Control chunk payload exceeds Takion 64 KB limit")
+        }
         let packetSize = 1 + 16 + headerExtra + payload.count
         var packet = [UInt8](repeating: 0, count: packetSize)
 
         let (keyPos, cipher) = reserveLocalKeyPosition(advancingBy: payload.count)
-        let seq: UInt32
-        let tag: UInt32
-
-        stateLock.lock()
-        seq = nextLocalSeqNum
-        nextLocalSeqNum &+= 1
-        tag = remoteTag
-        stateLock.unlock()
+        let (seq, tag) = stateLock.withLock { () -> (UInt32, UInt32) in
+            let s = nextLocalSeqNum
+            nextLocalSeqNum &+= 1
+            return (s, remoteTag)
+        }
 
         try packet.withUnsafeMutableBufferPointer { buf in
             guard let base = buf.baseAddress else { return }
@@ -647,7 +699,9 @@ public final class DSTakionTransport: @unchecked Sendable {
             if !isContinuation {
                 pl[8] = 0 // Protobuf subtype
             }
-            _ = payload.copyBytes(to: UnsafeMutableBufferPointer(start: pl + headerExtra, count: payload.count))
+            if !payload.isEmpty {
+                _ = payload.copyBytes(to: UnsafeMutableBufferPointer(start: pl + headerExtra, count: payload.count))
+            }
 
             try applyControlOrCongestionMAC(
                 buffer: base,
@@ -658,14 +712,16 @@ public final class DSTakionTransport: @unchecked Sendable {
             _ = sendRawDatagram(base, count: packetSize)
         }
 
-        let nowNs = DispatchTime.now().uptimeNanoseconds
-        stateLock.lock()
-        if !isStopping {
+        stateLock.withLock {
+            guard !isStopping else { return }
+            let nowNs = DispatchTime.now().uptimeNanoseconds
             outboundRetransmitQueue.append(
-                OutboundControlEntry(seqNum: seq, packetBytes: packet, lastSentMonotonicNs: nowNs)
+                OutboundControlEntry(seqNum: seq, packetBytes: packet, lastSentMonotonicNs: nowNs, tries: 0)
             )
+            if outboundRetransmitQueue.count > Self.maxControlQueueSize {
+                outboundRetransmitQueue.removeFirst(outboundRetransmitQueue.count - Self.maxControlQueueSize)
+            }
         }
-        stateLock.unlock()
 
         return seq
     }
@@ -685,7 +741,9 @@ public final class DSTakionTransport: @unchecked Sendable {
             let remaining = data.count - offset
             let isLast = (remaining + overhead) <= usableMTU
             let chunkLen = isLast ? remaining : (usableMTU - overhead)
-            let slice = data.subdata(in: offset..<(offset + chunkLen))
+            let startIdx = data.index(data.startIndex, offsetBy: offset)
+            let endIdx = data.index(startIdx, offsetBy: chunkLen)
+            let slice = data.subdata(in: startIdx..<endIdx)
             _ = try sendControlData(
                 channel: channel,
                 payload: slice,
@@ -721,7 +779,7 @@ public final class DSTakionTransport: @unchecked Sendable {
             let (keyPos, cipher) = reserveLocalKeyPosition(advancingBy: payloadLen + 16)
             if let cipher {
                 try cipher.transformInPlace(
-                    keyPosition: keyPos + 16,
+                    keyPosition: keyPos &+ 16,
                     buffer: base + 12,
                     count: payloadLen
                 )
@@ -763,7 +821,7 @@ public final class DSTakionTransport: @unchecked Sendable {
             let (keyPos, cipher) = reserveLocalKeyPosition(advancingBy: payloadLen + 16)
             if let cipher {
                 try cipher.transformInPlace(
-                    keyPosition: keyPos + 16,
+                    keyPosition: keyPos &+ 16,
                     buffer: base + 12,
                     count: payloadLen
                 )
@@ -803,38 +861,6 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
     }
 
-    /// Sends Takion v7 probe packet (used by `PathMTUProber` on UDP 9297).
-    public func sendV7ProbeFrame(
-        packetIndex: UInt16,
-        frameIndex: UInt16,
-        unitIndex: UInt16,
-        totalUnits: UInt16,
-        payloadByte: UInt8,
-        totalDatagramSize: Int
-    ) -> Bool {
-        let headerSize = 0x18 // 0x12 base + 0x03 video + 0x03 nalu_info
-        guard totalDatagramSize >= headerSize else { return false }
-
-        var sentOK = false
-        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: totalDatagramSize) { buf in
-            guard let base = buf.baseAddress else { return }
-            memset(base, Int32(payloadByte), totalDatagramSize)
-            base[0] = PacketBaseType.video.rawValue | 0x10
-            UnsafeMutableRawPointer(base + 1).storeBytes(of: packetIndex.bigEndian, as: UInt16.self)
-            UnsafeMutableRawPointer(base + 3).storeBytes(of: frameIndex.bigEndian, as: UInt16.self)
-            let packedUnits: UInt32 = (UInt32(0) & 0x3FF)
-                | ((UInt32(totalUnits &- 1) & 0x7FF) << 10)
-                | ((UInt32(unitIndex) & 0xFFFF) << 21)
-            UnsafeMutableRawPointer(base + 5).storeBytes(of: packedUnits.bigEndian, as: UInt32.self)
-            base[9] = 0xFF
-            UnsafeMutableRawPointer(base + 10).storeBytes(of: UInt32(0), as: UInt32.self)
-            UnsafeMutableRawPointer(base + 14).storeBytes(of: UInt32(0), as: UInt32.self)
-            memset(base + 18, 0, 6)
-            sentOK = sendRawDatagram(base, count: totalDatagramSize)
-        }
-        return sentOK
-    }
-
     /// Encrypts, authenticates, and sends an outbound Opus microphone packet (3-frame redundancy).
     public func sendMicrophonePacket(
         frameIndex: UInt16,
@@ -857,14 +883,14 @@ public final class DSTakionTransport: @unchecked Sendable {
             UnsafeMutableRawPointer(base + 14).storeBytes(of: UInt32(0), as: UInt32.self)
             base[18] = 0
             if isPS5 { base[19] = 0 }
-            if let src = threeFramesPayload.baseAddress {
+            if payloadLen > 0, let src = threeFramesPayload.baseAddress {
                 memcpy(base + headerLen, src, payloadLen)
             }
 
             let (keyPos, cipher) = reserveLocalKeyPosition(advancingBy: payloadLen + 16)
             if let cipher {
                 try cipher.transformInPlace(
-                    keyPosition: keyPos + 16,
+                    keyPosition: keyPos &+ 16,
                     buffer: base + headerLen,
                     count: payloadLen
                 )
@@ -886,9 +912,7 @@ public final class DSTakionTransport: @unchecked Sendable {
     private func sendDataAck(cumulativeSeq: UInt32) {
         var buf = [UInt8](repeating: 0, count: 29) // 1 + 16 + 12
         let (keyPos, cipher) = reserveLocalKeyPosition(advancingBy: 32)
-        stateLock.lock()
-        let tag = remoteTag
-        stateLock.unlock()
+        let tag = stateLock.withLock { remoteTag }
 
         buf.withUnsafeMutableBufferPointer { ptr in
             guard let base = ptr.baseAddress else { return }
@@ -913,12 +937,14 @@ public final class DSTakionTransport: @unchecked Sendable {
     // MARK: - Handshake & Real-Time Receive Loop
 
     private func runReceiveLoop() {
-        // Elevate receive thread to Mach THREAD_TIME_CONSTRAINT_POLICY so macOS wakes us within < 200 us of NIC RX
+        defer { rxExitSemaphore.signal() }
         ds_elevate_realtime_thread("com.nadhir.dualstream.takion.rx")
 
         guard performHandshake() else {
-            lastDisconnectReason = "la console n'a pas accepté la connexion du flux vidéo (port \(port))"
-            onEvent?(.disconnected)
+            if !stateLock.withLock({ isStopping }) {
+                lastDisconnectReason = "la console n'a pas accepté la connexion du flux vidéo (port \(port))"
+                onEvent?(.disconnected)
+            }
             return
         }
 
@@ -928,17 +954,11 @@ public final class DSTakionTransport: @unchecked Sendable {
         var rxBuffer = [UInt8](repeating: 0, count: 2048)
 
         while true {
-            stateLock.lock()
-            let stopping = isStopping
-            stateLock.unlock()
-            if stopping { break }
+            if stateLock.withLock({ isStopping }) { break }
 
             let ready = waitReadable(timeoutMs: 2)
             if ready < 0 {
-                stateLock.lock()
-                let stoppingNow = isStopping
-                stateLock.unlock()
-                if !stoppingNow {
+                if !stateLock.withLock({ isStopping }) {
                     lastDisconnectReason = "le socket réseau du flux a été fermé par macOS"
                     logger?.log(.error, category: "Takion", "Boucle de réception arrêtée : socket invalide")
                 }
@@ -946,13 +966,15 @@ public final class DSTakionTransport: @unchecked Sendable {
             }
 
             if ready > 0 {
-                // Drain entire kernel UDP socket burst without re-entering poll()
+                let activeSock = stateLock.withLock { isStopping ? -1 : socketFD }
+                if activeSock < 0 { break }
+
                 var drainedInBurst = 0
                 rxBuffer.withUnsafeMutableBufferPointer { bufPtr in
                     guard let base = bufPtr.baseAddress else { return }
                     while drainedInBurst < 128 {
                         let flags: Int32 = drainedInBurst == 0 ? 0 : MSG_DONTWAIT
-                        let n = Darwin.recv(socketFD, base, bufPtr.count, flags)
+                        let n = Darwin.recv(activeSock, base, bufPtr.count, flags)
                         if n > 0 {
                             drainedInBurst += 1
                             handleIncomingDatagram(base, count: n)
@@ -962,11 +984,7 @@ public final class DSTakionTransport: @unchecked Sendable {
                     }
                 }
                 if drainedInBurst == 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR {
-                    // Check if wake pipe fired
-                    stateLock.lock()
-                    let stopNow = isStopping
-                    stateLock.unlock()
-                    if stopNow { break }
+                    if stateLock.withLock({ isStopping }) { break }
                 }
             }
 
@@ -996,19 +1014,17 @@ public final class DSTakionTransport: @unchecked Sendable {
     }
 
     private func waitReadable(timeoutMs: Int32) -> Int32 {
-        let sock = socketFD
-        let pipeFD = wakePipeReadFD
-        guard sock >= 0 else { return -1 }
+        let (sock, pipeFD, stopping) = stateLock.withLock { (socketFD, wakePipeReadFD, isStopping) }
+        guard !stopping, sock >= 0 else { return -1 }
 
         var pfds = (
             pollfd(fd: sock, events: Int16(POLLIN), revents: 0),
             pollfd(fd: pipeFD, events: Int16(POLLIN), revents: 0)
         )
         let nfds: nfds_t = pipeFD >= 0 ? 2 : 1
-        // Pointer to the WHOLE tuple storage: `withUnsafeMutablePointer(to: &pfds.0)` may hand poll()
-        // a temporary copy of the first element only, so the kernel would read garbage for the second.
-        let rc = withUnsafeMutableBytes(of: &pfds) { raw in
-            Darwin.poll(raw.baseAddress!.assumingMemoryBound(to: pollfd.self), nfds, timeoutMs)
+        let rc = withUnsafeMutableBytes(of: &pfds) { raw -> Int32 in
+            guard let base = raw.baseAddress else { return -1 }
+            return Darwin.poll(base.assumingMemoryBound(to: pollfd.self), nfds, timeoutMs)
         }
         if rc < 0 {
             return errno == EINTR ? 0 : -1
@@ -1023,9 +1039,6 @@ public final class DSTakionTransport: @unchecked Sendable {
             return 1
         }
         if (pfds.0.revents & Int16(POLLERR | POLLHUP)) != 0 {
-            // A pending socket error on a connected UDP socket is usually an ICMP message
-            // (port unreachable while the console opens its stream port, Wi-Fi hiccup…).
-            // Read it to clear it and keep going instead of tearing the stream down.
             var soError: Int32 = 0
             var len = socklen_t(MemoryLayout<Int32>.size)
             _ = getsockopt(sock, SOL_SOCKET, SO_ERROR, &soError, &len)
@@ -1060,17 +1073,23 @@ public final class DSTakionTransport: @unchecked Sendable {
         var gotInitAck = false
         var rx = [UInt8](repeating: 0, count: 512)
 
-        // The console can take a few seconds to open its stream port after the control session
-        // (especially right after waking up): keep knocking for ~12 s.
         for attempt in 0..<8 where !gotInitAck {
+            if stateLock.withLock({ isStopping }) { return false }
             if attempt > 0 {
                 logger?.log(.info, category: "Takion", "Connexion au flux : nouvelle tentative \(attempt + 1)/8")
             }
-            let sentInit = initPacket.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: initPacket.count) }
+            let sentInit = initPacket.withUnsafeBytes { raw -> Bool in
+                guard let base = raw.baseAddress else { return false }
+                return sendRawDatagram(base, count: initPacket.count)
+            }
             let readyInit = waitReadable(timeoutMs: 1500)
             logger?.log(.debug, category: "Takion", "[\(port)] INIT #\(attempt + 1) envoyé=\(sentInit) attente=\(readyInit) errno=\(errno)")
-            if readyInit <= 0 { continue }
-            let n = rx.withUnsafeMutableBytes { Darwin.recv(socketFD, $0.baseAddress, $0.count, 0) }
+            if readyInit < 0 { return false }
+            if readyInit == 0 { continue }
+
+            let activeSock = stateLock.withLock { isStopping ? -1 : socketFD }
+            guard activeSock >= 0 else { return false }
+            let n = rx.withUnsafeMutableBytes { Darwin.recv(activeSock, $0.baseAddress, $0.count, 0) }
             logger?.log(.debug, category: "Takion", "[\(port)] reçu \(n) octets : \(Self.hexPrefix(rx, n))")
             guard n >= 1 + 16 + 48 else { continue }
             guard rx[0] == PacketBaseType.control.rawValue else { continue }
@@ -1085,10 +1104,10 @@ public final class DSTakionTransport: @unchecked Sendable {
             let peerTag = rx.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 17, as: UInt32.self).bigEndian }
             guard peerTag != 0 else { continue }
 
-            stateLock.lock()
-            remoteTag = peerTag
-            expectedRemoteSeqNum = peerTag
-            stateLock.unlock()
+            stateLock.withLock {
+                remoteTag = peerTag
+                expectedRemoteSeqNum = peerTag
+            }
 
             for i in 0..<32 { cookie[i] = rx[33 + i] }
             gotInitAck = true
@@ -1099,13 +1118,14 @@ public final class DSTakionTransport: @unchecked Sendable {
             return false
         }
 
+        let negotiatedRemoteTag = stateLock.withLock { remoteTag }
         var cookiePacket = [UInt8](repeating: 0, count: 49) // 1 + 16 + 32
         cookiePacket.withUnsafeMutableBufferPointer { ptr in
             guard let base = ptr.baseAddress else { return }
             base[0] = PacketBaseType.control.rawValue
             writeControlHeader(
                 into: base + 1,
-                tag: remoteTag,
+                tag: negotiatedRemoteTag,
                 keyPos: 0,
                 chunkType: .cookie,
                 chunkFlags: 0,
@@ -1115,13 +1135,23 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         for _ in 0..<4 {
-            let sentCookie = cookiePacket.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: cookiePacket.count) }
-            let deadline = DispatchTime.now().uptimeNanoseconds + 1_500_000_000
-            while DispatchTime.now().uptimeNanoseconds < deadline {
+            if stateLock.withLock({ isStopping }) { return false }
+            let sentCookie = cookiePacket.withUnsafeBytes { raw -> Bool in
+                guard let base = raw.baseAddress else { return false }
+                return sendRawDatagram(base, count: cookiePacket.count)
+            }
+            let deadline = DispatchTime.now().uptimeNanoseconds &+ 1_500_000_000
+            while true {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now < deadline else { break }
                 let readyCookie = waitReadable(timeoutMs: 400)
                 logger?.log(.debug, category: "Takion", "[\(port)] COOKIE envoyé=\(sentCookie) attente=\(readyCookie) errno=\(errno)")
-                if readyCookie <= 0 { break }
-                let n = rx.withUnsafeMutableBytes { Darwin.recv(socketFD, $0.baseAddress, $0.count, 0) }
+                if readyCookie < 0 { return false }
+                if readyCookie == 0 { break }
+
+                let activeSock = stateLock.withLock { isStopping ? -1 : socketFD }
+                guard activeSock >= 0 else { return false }
+                let n = rx.withUnsafeMutableBytes { Darwin.recv(activeSock, $0.baseAddress, $0.count, 0) }
                 logger?.log(.debug, category: "Takion", "[\(port)] reçu \(n) octets : \(Self.hexPrefix(rx, n))")
                 guard n >= 17 else { continue }
                 guard rx[0] == PacketBaseType.control.rawValue else { continue }
@@ -1142,20 +1172,27 @@ public final class DSTakionTransport: @unchecked Sendable {
     }
 
     private func retransmitPendingControlPacketsIfNeeded() {
-        let nowNs = DispatchTime.now().uptimeNanoseconds
-        var toResend: [[UInt8]] = []
-
-        stateLock.lock()
-        for i in outboundRetransmitQueue.indices {
-            if nowNs - outboundRetransmitQueue[i].lastSentMonotonicNs >= Self.controlRetransmitNs {
-                outboundRetransmitQueue[i].lastSentMonotonicNs = nowNs
-                toResend.append(outboundRetransmitQueue[i].packetBytes)
+        let toResend: [[UInt8]] = stateLock.withLock {
+            guard !isStopping, !outboundRetransmitQueue.isEmpty else { return [] }
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            outboundRetransmitQueue.removeAll { $0.tries >= Self.maxControlRetries }
+            var batch: [[UInt8]] = []
+            for i in outboundRetransmitQueue.indices {
+                let lastSent = outboundRetransmitQueue[i].lastSentMonotonicNs
+                if nowNs >= lastSent && (nowNs - lastSent) >= Self.controlRetransmitNs {
+                    outboundRetransmitQueue[i].lastSentMonotonicNs = nowNs
+                    outboundRetransmitQueue[i].tries += 1
+                    batch.append(outboundRetransmitQueue[i].packetBytes)
+                }
             }
+            return batch
         }
-        stateLock.unlock()
 
         for pkt in toResend {
-            _ = pkt.withUnsafeBytes { sendRawDatagram($0.baseAddress!, count: pkt.count) }
+            _ = pkt.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return false }
+                return sendRawDatagram(base, count: pkt.count)
+            }
         }
     }
 
@@ -1213,11 +1250,12 @@ public final class DSTakionTransport: @unchecked Sendable {
 
             var expectedTag: (UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0)
             let macOK: Bool = (try? withUnsafeMutableBytes(of: &expectedTag) { tagBuf in
+                guard let tagPtr = tagBuf.bindMemory(to: UInt8.self).baseAddress else { return }
                 try cipher.computeGMAC(
                     keyPosition: verifiedKeyPos,
                     buffer: base,
                     count: count,
-                    tagOut: tagBuf.bindMemory(to: UInt8.self).baseAddress!
+                    tagOut: tagPtr
                 )
             }) != nil
 
@@ -1230,8 +1268,6 @@ public final class DSTakionTransport: @unchecked Sendable {
                   expectedTag.1 == receivedTag.1,
                   expectedTag.2 == receivedTag.2,
                   expectedTag.3 == receivedTag.3 else {
-                // Rate-limited: logging every bad packet floods the UI thread exactly when the
-                // network is already struggling.
                 gmacFailuresSinceLastLog &+= 1
                 let nowNs = DispatchTime.now().uptimeNanoseconds
                 if nowNs &- lastGMACLogNs >= 1_000_000_000 {
@@ -1247,7 +1283,7 @@ public final class DSTakionTransport: @unchecked Sendable {
 
         switch baseTypeRaw {
         case PacketBaseType.control.rawValue:
-            handleControlDatagram(base, count: count)
+            handleControlDatagram(base, count: count, authenticated: cipher != nil)
         case PacketBaseType.video.rawValue, PacketBaseType.audio.rawValue:
             handleMediaDatagram(base, count: count, cipher: cipher, preverifiedKeyPos: verifiedKeyPos)
         default:
@@ -1255,7 +1291,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
     }
 
-    private func handleControlDatagram(_ base: UnsafeMutablePointer<UInt8>, count: Int) {
+    private func handleControlDatagram(_ base: UnsafeMutablePointer<UInt8>, count: Int, authenticated: Bool) {
         guard count >= 17 else { return }
         let msg = base + 1
         let msgLen = count - 1
@@ -1263,10 +1299,13 @@ public final class DSTakionTransport: @unchecked Sendable {
         let tag = UnsafeRawPointer(msg + 0).loadUnaligned(as: UInt32.self).bigEndian
         guard tag == localTag else { return }
 
-        let low32 = UnsafeRawPointer(msg + 8).loadUnaligned(as: UInt32.self).bigEndian
-        _ = remoteKeyTracker.resolve(low32: low32, commit: true)
+        if !authenticated && !expectCrypto {
+            let low32 = UnsafeRawPointer(msg + 8).loadUnaligned(as: UInt32.self).bigEndian
+            _ = remoteKeyTracker.resolve(low32: low32, commit: true)
+        }
 
         let chunkType = msg[12]
+        let chunkFlags = msg[13]
         let chunkSize = Int(UnsafeRawPointer(msg + 14).loadUnaligned(as: UInt16.self).bigEndian)
         guard msgLen == chunkSize + 12, chunkSize >= 4 else { return }
 
@@ -1274,27 +1313,50 @@ public final class DSTakionTransport: @unchecked Sendable {
         let payloadPtr = msg + 16
 
         if chunkType == ChunkType.data.rawValue {
-            guard payloadLen >= 9 else { return }
+            guard payloadLen >= 8 else { return }
             let seqNum = UnsafeRawPointer(payloadPtr + 0).loadUnaligned(as: UInt32.self).bigEndian
-            let subtype = payloadPtr[8]
-            let body = Data(bytes: payloadPtr + 9, count: payloadLen - 9)
+            let rawBody = Data(bytes: payloadPtr + 8, count: payloadLen - 8)
 
-            var readyEvents: [InboundControlEntry] = []
+            var readyMessages: [AssembledControlMessage] = []
             var ackToSend: UInt32?
 
             stateLock.lock()
             if DSSeq32.greaterOrEqual(seqNum, expectedRemoteSeqNum) {
                 let dist = seqNum &- expectedRemoteSeqNum
-                if dist < 32 {
-                    inboundControlReorder[seqNum] = InboundControlEntry(
+                if dist < 64 {
+                    inboundControlReorder[seqNum] = InboundControlChunk(
                         seqNum: seqNum,
-                        subtype: subtype,
-                        payload: body
+                        chunkFlags: chunkFlags,
+                        rawBody: rawBody
                     )
                     while let next = inboundControlReorder.removeValue(forKey: expectedRemoteSeqNum) {
-                        readyEvents.append(next)
                         ackToSend = expectedRemoteSeqNum
                         expectedRemoteSeqNum &+= 1
+
+                        let isEndOfMessage = (next.chunkFlags & 1) != 0
+                        if let activeSubtype = assemblingControlSubtype {
+                            if assemblingControlPayload.count + next.rawBody.count <= Self.maxFragmentedControlBytes {
+                                assemblingControlPayload.append(next.rawBody)
+                                if isEndOfMessage {
+                                    readyMessages.append(
+                                        AssembledControlMessage(subtype: activeSubtype, payload: assemblingControlPayload)
+                                    )
+                                    assemblingControlSubtype = nil
+                                    assemblingControlPayload.removeAll(keepingCapacity: false)
+                                }
+                            } else {
+                                assemblingControlSubtype = nil
+                                assemblingControlPayload.removeAll(keepingCapacity: false)
+                            }
+                        } else if let firstByte = next.rawBody.first {
+                            let rest = Data(next.rawBody.dropFirst())
+                            if isEndOfMessage {
+                                readyMessages.append(AssembledControlMessage(subtype: firstByte, payload: rest))
+                            } else {
+                                assemblingControlSubtype = firstByte
+                                assemblingControlPayload = rest
+                            }
+                        }
                     }
                 }
             } else {
@@ -1307,7 +1369,7 @@ public final class DSTakionTransport: @unchecked Sendable {
                 sendDataAck(cumulativeSeq: ackSeq)
             }
 
-            for item in readyEvents {
+            for item in readyMessages {
                 if let knownSubtype = DSTakionControlSubtype(rawValue: item.subtype) {
                     onEvent?(.controlData(subtype: knownSubtype, payload: item.payload))
                 }
@@ -1318,19 +1380,10 @@ public final class DSTakionTransport: @unchecked Sendable {
             let gapBlocks = Int(UnsafeRawPointer(payloadPtr + 8).loadUnaligned(as: UInt16.self).bigEndian)
             guard payloadLen == 12 + gapBlocks * 4 else { return }
 
-            var ackedSeqs: [UInt32] = []
-            stateLock.lock()
-            outboundRetransmitQueue.removeAll { entry in
-                if DSSeq32.lessOrEqual(entry.seqNum, cumulativeAck) {
-                    ackedSeqs.append(entry.seqNum)
-                    return true
+            stateLock.withLock {
+                outboundRetransmitQueue.removeAll { entry in
+                    DSSeq32.lessOrEqual(entry.seqNum, cumulativeAck)
                 }
-                return false
-            }
-            stateLock.unlock()
-
-            for s in ackedSeqs {
-                onEvent?(.dataAck(seqNum: s))
             }
         }
     }
@@ -1341,54 +1394,10 @@ public final class DSTakionTransport: @unchecked Sendable {
         cipher: DSStreamCipher?,
         preverifiedKeyPos: UInt64
     ) {
+        // Takion v9 (PS4) and v12 (PS5)
         let baseTypeRaw = base[0] & 0x0F
         let isVideo = (baseTypeRaw == PacketBaseType.video.rawValue)
         let hasNALUInfo = ((base[0] >> 4) & 1) != 0
-
-        if protocolVersion == 7 {
-            var headerSize = 0x12
-            if isVideo { headerSize += 3 }
-            if hasNALUInfo { headerSize += 3 }
-            guard count >= headerSize else { return }
-
-            let pktIdx = UnsafeRawPointer(base + 1).loadUnaligned(as: UInt16.self).bigEndian
-            let frmIdx = UnsafeRawPointer(base + 3).loadUnaligned(as: UInt16.self).bigEndian
-            let dword2 = UnsafeRawPointer(base + 5).loadUnaligned(as: UInt32.self).bigEndian
-            let unitIdx = UInt16((dword2 >> 21) & 0x7FF)
-            let totalUnits = UInt16(((dword2 >> 10) & 0x7FF) + 1)
-            let fecUnits = UInt16(dword2 & 0x3FF)
-            let codec = base[9]
-            let keyPos = UInt64(UnsafeRawPointer(base + 14).loadUnaligned(as: UInt32.self).bigEndian)
-
-            var word18: UInt16 = 0
-            var adaptiveIdx: UInt8 = 0
-            if isVideo {
-                word18 = UnsafeRawPointer(base + 18).loadUnaligned(as: UInt16.self).bigEndian
-                adaptiveIdx = base[20] >> 5
-            }
-
-            let unit = DSTakionMediaUnit(
-                packetIndex: pktIdx,
-                frameIndex: frmIdx,
-                unitIndex: unitIdx,
-                unitsInFrameTotal: totalUnits,
-                unitsInFrameFEC: fecUnits,
-                codec: codec,
-                isVideo: isVideo,
-                isHaptics: false,
-                hasNALUInfo: hasNALUInfo,
-                wordAt0x18: word18,
-                adaptiveStreamIndex: adaptiveIdx,
-                byteAt0x2C: 0,
-                keyPosition: keyPos,
-                payloadPtr: UnsafePointer(base + headerSize),
-                payloadCount: count - headerSize
-            )
-            onMediaUnit?(unit)
-            return
-        }
-
-        // Takion v9 (PS4) and v12 (PS5)
         let isV12 = (protocolVersion >= 12)
         let minAVHeaderAfterType = isV12 ? (isVideo ? 0x17 : 0x13) : (isVideo ? 0x17 : 0x12)
         guard count - 1 >= minAVHeaderAfterType + 1 else { return }
@@ -1421,16 +1430,13 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         var cursor = 1 + 0x11
-        var word18: UInt16 = 0
         var adaptiveIdx: UInt8 = 0
-        var byte2C: UInt8 = 0
         var isHaptics = false
 
         if isVideo {
-            word18 = UnsafeRawPointer(base + cursor).loadUnaligned(as: UInt16.self).bigEndian
+            guard cursor + 4 <= count else { return }
             adaptiveIdx = base[cursor + 2] >> 5
-            cursor += 3
-            byte2C = base[cursor]
+            cursor += 4
         } else {
             cursor += 1
         }
@@ -1440,6 +1446,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         if isV12 && !isVideo {
+            guard cursor < count else { return }
             isHaptics = (base[cursor] == 0x02)
             cursor += 1
         }
@@ -1452,7 +1459,7 @@ public final class DSTakionTransport: @unchecked Sendable {
         if let cipher, payloadLen > 0 {
             do {
                 try cipher.transformInPlace(
-                    keyPosition: keyPos + 16,
+                    keyPosition: keyPos &+ 16,
                     buffer: payloadStart,
                     count: payloadLen
                 )
@@ -1466,7 +1473,6 @@ public final class DSTakionTransport: @unchecked Sendable {
         }
 
         let unit = DSTakionMediaUnit(
-            packetIndex: pktIdx,
             frameIndex: frmIdx,
             unitIndex: unitIdx,
             unitsInFrameTotal: totalUnits,
@@ -1474,11 +1480,7 @@ public final class DSTakionTransport: @unchecked Sendable {
             codec: codec,
             isVideo: isVideo,
             isHaptics: isHaptics,
-            hasNALUInfo: hasNALUInfo,
-            wordAt0x18: word18,
             adaptiveStreamIndex: adaptiveIdx,
-            byteAt0x2C: byte2C,
-            keyPosition: keyPos,
             payloadPtr: UnsafePointer(payloadStart),
             payloadCount: payloadLen
         )

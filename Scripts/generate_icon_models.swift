@@ -870,24 +870,32 @@ if let applyIdx = args.firstIndex(of: "--apply"), applyIdx + 1 < args.count,
 
     if let png512 = cache[512] {
         try png512.write(to: URL(fileURLWithPath: "docs/icon.png"))
+        try png512.write(to: URL(fileURLWithPath: "App/Resources/AppIcon-\(chosen).png"))
     }
     print("Modèle PS Portal 3D #\(chosen) appliqué à App/Resources/AppIcon.icns et docs/icon.png")
 } else {
     let docsIconsDir = URL(fileURLWithPath: "docs/icons")
-    let artifactDir = URL(fileURLWithPath: "/Users/nadhir/.gemini/antigravity/brain/c1239b0b-1ae5-4b0d-8b11-084dea7a50db")
+    let appResDir = URL(fileURLWithPath: "App/Resources")
     try fm.createDirectory(at: docsIconsDir, withIntermediateDirectories: true)
-    try fm.createDirectory(at: artifactDir, withIntermediateDirectories: true)
+    try fm.createDirectory(at: appResDir, withIntermediateDirectories: true)
+
+    let outputDir = URL(fileURLWithPath: "/tmp/dualstream-icons")
+    try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
     var previewReps: [Int: NSBitmapImageRep] = [:]
     for item in candidates {
         let rep1024 = renderIconModel(item.number, size: 1024)
-        let data = try pngData(for: rep1024)
-        try data.write(to: docsIconsDir.appendingPathComponent("icon-\(item.number).png"))
-        try data.write(to: artifactDir.appendingPathComponent("icon-\(item.number).png"))
+        let data1024 = try pngData(for: rep1024)
+        try data1024.write(to: docsIconsDir.appendingPathComponent("icon-\(item.number).png"))
+        try data1024.write(to: outputDir.appendingPathComponent("icon-\(item.number).png"))
+
+        let rep512 = renderIconModel(item.number, size: 512)
+        try pngData(for: rep512).write(to: appResDir.appendingPathComponent("AppIcon-\(item.number).png"))
+
         previewReps[item.number] = rep1024
     }
 
-    let gridPath = artifactDir.appendingPathComponent("icons-grid-preview.png").path
+    let gridPath = outputDir.appendingPathComponent("icons-grid-preview.png").path
     try generateGridPreview(icons: previewReps, outputPath: gridPath)
     print("6 modèles PS Portal 3D générés et galerie mise à jour : \(gridPath)")
 }

@@ -15,20 +15,27 @@ public struct DSInternetTarget: Sendable {
 }
 
 /// A console reached over the Internet: PSN session + punched control socket running RUDP.
-/// Port of the chiaki-ng flow (streamsession.cpp + session.c + regist.c PSN branches).
 final class DSInternetConnection: @unchecked Sendable {
-    private static let modernClientType = "dabfa2ec873de5839bee8d3f4c0239c4282c07c25c6077a2931afcf0adc0d34f"
-
     let holepunch: DSPSNHolepunchSession
-    private(set) var rudp: DSRUDPChannel?
+
+    private let lock = DSUnfairLock()
+    private var _rudp: DSRUDPChannel?
+    private var _isClosed = false
+    private var _registKey = Data(count: 16)
+    private var _morningKey = Data(count: 16)
+    private var _udpPayloadLimit: Int?
+    private var _autoPairedConsole: DSPairedConsole?
+    private var _resolvedNickname: String?
+
     private let platform: DSConsolePlatform
     private let logger: DSTelemetryLogger?
 
-    /// Keys returned by the PSN registration (used for the session like LAN pairing keys).
-    private(set) var registKey = Data(count: 16)
-    private(set) var morningKey = Data(count: 16)
-    /// Largest UDP payload the local uplink carries without fragmentation.
-    private(set) var udpPayloadLimit: Int?
+    var rudp: DSRUDPChannel? { lock.withLock { _rudp } }
+    var registKey: Data { lock.withLock { _registKey } }
+    var morningKey: Data { lock.withLock { _morningKey } }
+    var udpPayloadLimit: Int? { lock.withLock { _udpPayloadLimit } }
+    var autoPairedConsole: DSPairedConsole? { lock.withLock { _autoPairedConsole } }
+    var resolvedNickname: String? { lock.withLock { _resolvedNickname } }
 
     var consoleAddress: String { holepunch.consoleAddress }
     var controlPort: UInt16 { holepunch.controlPort }
@@ -36,23 +43,37 @@ final class DSInternetConnection: @unchecked Sendable {
     init(target: DSInternetTarget, platform: DSConsolePlatform, logger: DSTelemetryLogger?) {
         self.platform = platform
         self.logger = logger
-        holepunch = DSPSNHolepunchSession(accessToken: target.accessToken, consoleDUIDHex: target.consoleDUIDHex,
-                                         isPS5: platform.isPS5, logger: logger)
+        self.holepunch = DSPSNHolepunchSession(
+            accessToken: target.accessToken,
+            consoleDUIDHex: target.consoleDUIDHex,
+            isPS5: platform.isPS5,
+            logger: logger
+        )
     }
 
     /// PSN session, control hole punch and PSN registration.
     func establish(accountIDBytes: Data) throws {
         logger?.log(.info, category: "Internet", "Connexion à la console via PSN…")
-        let mtuProbe = Thread { [weak self] in
-            self?.udpPayloadLimit = DSPSNHolepunchSession.probeUDPPayloadLimit()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let probed = DSPSNHolepunchSession.probeUDPPayloadLimit()
+            self?.lock.withLock {
+                self?._udpPayloadLimit = probed
+            }
         }
-        mtuProbe.start()
 
         try holepunch.createSession()
         try holepunch.startSession()
         let fd = try holepunch.punchHole(.control)
-        let channel = DSRUDPChannel(socketFD: fd, logger: logger)
-        rudp = channel
+
+        let channel: DSRUDPChannel = try lock.withLock {
+            if _isClosed {
+                Darwin.close(fd)
+                throw DualStreamError.canceled
+            }
+            let c = DSRUDPChannel(socketFD: fd)
+            _rudp = c
+            return c
+        }
         try register(rudp: channel, accountIDBytes: accountIDBytes)
     }
 
@@ -64,13 +85,19 @@ final class DSInternetConnection: @unchecked Sendable {
         let key1Off = Int(outer[0x00] >> 3)
         let seed = DSPSNHolepunchSession.randomBytes(16)
         let (cipher, token) = try DSHandshakeCipher.psnRegistration(
-            platform: platform, seedVector: seed, key0Offset: key0Off, key1Offset: key1Off,
-            customData1: holepunch.customData1, data1: holepunch.data1, data2: holepunch.data2)
+            platform: platform,
+            seedVector: seed,
+            key0Offset: key0Off,
+            key1Offset: key1Off,
+            customData1: holepunch.customData1,
+            data1: holepunch.data1,
+            data2: holepunch.data2
+        )
         for i in 0..<8 {
             outer[0xC7 + i] = token[token.startIndex + 8 + i]
             outer[0x191 + i] = token[token.startIndex + i]
         }
-        let inner = "Client-Type: \(Self.modernClientType)\r\nNp-AccountId: \(accountIDBytes.base64EncodedString())\r\n"
+        let inner = "Client-Type: \(DSConsolePairingClient.modernClientType)\r\nNp-AccountId: \(accountIDBytes.base64EncodedString())\r\n"
         var body = Data(outer)
         body.append(try cipher.encrypt(counter: 0, data: Data(inner.utf8)))
 
@@ -93,7 +120,8 @@ final class DSInternetConnection: @unchecked Sendable {
         }
         guard response.statusCode == 200 else {
             let reason = response.value(caseInsensitive: "RP-Application-Reason") ?? "\(response.statusCode)"
-            throw DualStreamError.handshakeFailed("La console a refusé la connexion PSN (code \(reason)). Vérifiez que la PS5 utilise le même compte PSN.")
+            let consoleLabel = platform.isPS5 ? "PS5" : "PS4"
+            throw DualStreamError.handshakeFailed("La console a refusé la connexion PSN (code \(reason)). Vérifiez que la \(consoleLabel) utilise le même compte PSN.")
         }
         let contentLength = Int(response.value(caseInsensitive: "Content-Length") ?? "") ?? rest.count
         guard contentLength > 0, rest.count >= contentLength else {
@@ -108,18 +136,40 @@ final class DSInternetConnection: @unchecked Sendable {
         }
         var padded = Data(count: 16)
         padded.replaceSubrange(0..<min(16, reg.count), with: reg.prefix(16))
-        registKey = padded
-        morningKey = morning
+
+        let macField = platform.isPS5 ? "PS5-Mac" : "PS4-Mac"
+        let nickField = platform.isPS5 ? "PS5-Nickname" : "PS4-Nickname"
+        let nickname = (kv[nickField] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var paired: DSPairedConsole?
+        if let macHex = kv[macField], let macData = Data(hexEncoded: macHex), macData.count == 6 {
+            paired = DSPairedConsole(
+                platform: platform,
+                serverMAC: macData,
+                serverNickname: nickname.isEmpty ? (platform.isPS5 ? "PlayStation 5" : "PlayStation 4") : nickname,
+                registKey: padded,
+                morningKey: morning
+            )
+        }
+
+        lock.withLock {
+            _registKey = padded
+            _morningKey = morning
+            _autoPairedConsole = paired
+            _resolvedNickname = nickname.isEmpty ? nil : nickname
+        }
         logger?.log(.info, category: "Internet", "Enregistrement PSN accepté par la console")
     }
 
     /// `/sess/init` over RUDP: returns the nonce, or the console's RP-Version on mismatch.
     func requestSessionNonce(platform: DSConsolePlatform) throws -> (nonce: Data?, response: DSWireHTTPMessage) {
-        guard let rudp else { throw DualStreamError.invalidState("Canal RUDP fermé") }
+        guard let rudp = self.rudp else { throw DualStreamError.invalidState("Canal RUDP fermé") }
         let path = platform.isPS5 ? "/sie/ps5/rp/sess/init" : "/sie/ps4/rp/sess/init"
-        let regHex = registKey.prefix(while: { $0 != 0 }).hexString
+        let regHex = self.registKey.prefix(while: { $0 != 0 }).hexLower
+        let hostField = consoleAddress.contains(":") && !consoleAddress.hasPrefix("[")
+            ? "[\(consoleAddress)]:\(controlPort)"
+            : "\(consoleAddress):\(controlPort)"
         let req = "GET \(path) HTTP/1.1\r\n"
-            + "Host: \(consoleAddress):\(controlPort)\r\n"
+            + "Host: \(hostField)\r\n"
             + "User-Agent: remoteplay Windows\r\n"
             + "Connection: close\r\n"
             + "Content-Length: 0\r\n"
@@ -140,7 +190,13 @@ final class DSInternetConnection: @unchecked Sendable {
 
     /// Second hole punch for the Takion stream.
     func punchDataHole() throws -> Int32 {
-        try holepunch.punchHole(.data)
+        let fd = try holepunch.punchHole(.data)
+        let closed = lock.withLock { _isClosed }
+        if closed {
+            Darwin.close(fd)
+            throw DualStreamError.canceled
+        }
+        return fd
     }
 
     func cancel() {
@@ -148,8 +204,13 @@ final class DSInternetConnection: @unchecked Sendable {
     }
 
     func close() {
+        let channelToClose = lock.withLock { () -> DSRUDPChannel? in
+            _isClosed = true
+            let c = _rudp
+            _rudp = nil
+            return c
+        }
         holepunch.close()
-        rudp?.close()
-        rudp = nil
+        channelToClose?.close()
     }
 }

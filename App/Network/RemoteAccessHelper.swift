@@ -13,9 +13,12 @@ enum RemoteAccessHelper {
         var forwardedPorts: [String] = []
         var routerName: String?
         var failure: String?
-        /// Ports published as 49295/49296/49297/49987 (box limited to high external ports).
+        /// Ports published shifted (e.g. 49295/49296/49297/49987) when box is limited to high external ports.
         var portsShifted = false
+        var portOffset: UInt16 = 0
     }
+
+    private static let socketQueue = DispatchQueue(label: "com.nadhir.dualstream.upnp-stun", qos: .utility, attributes: .concurrent)
 
     /// Ports PS4 Remote Play needs: control (TCP 9295), stream (UDP 9296/9297, 9295) and wake (UDP 987).
     static let ps4Ports: [(port: UInt16, proto: String)] = [
@@ -32,12 +35,14 @@ enum RemoteAccessHelper {
                 if ok { result.forwardedPorts.append("\(item.proto) \(item.port)") }
             }
             result.publicAddress = await externalAddress(gateway: gateway)
-            if result.forwardedPorts.isEmpty { result.failure = "la box a refusé l'ouverture des ports" }
+            if result.forwardedPorts.isEmpty { result.failure = L("la box a refusé l'ouverture des ports") }
         } else {
-            result.failure = "UPnP désactivé ou absent sur la box"
+            result.failure = L("UPnP désactivé ou absent sur la box")
         }
-        if result.publicAddress == nil || isPrivateOrCGNAT(result.publicAddress!) {
-            result.publicAddress = stunPublicAddress()
+        if let pub = result.publicAddress, !isPrivateOrCGNAT(pub) {
+            // Keep valid public IPv4 reported by UPnP
+        } else {
+            result.publicAddress = await stunPublicAddressAsync()
         }
         return result
     }
@@ -58,8 +63,14 @@ enum RemoteAccessHelper {
     }
 
     static func discoverGateway() async -> Gateway? {
-        guard let location = ssdpSearch() else { return nil }
-        guard let (data, _) = try? await URLSession.shared.data(from: location),
+        let location: URL? = await withCheckedContinuation { continuation in
+            socketQueue.async {
+                continuation.resume(returning: ssdpSearch())
+            }
+        }
+        guard let location else { return nil }
+        let req = URLRequest(url: location, timeoutInterval: 5)
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
               let xml = String(data: data, encoding: .utf8) else { return nil }
         let name = firstMatch(#"<friendlyName>(.*?)</friendlyName>"#, in: xml)
         // Look for a WANIPConnection / WANPPPConnection service and its control URL.
@@ -132,10 +143,22 @@ enum RemoteAccessHelper {
         return String(data: data, encoding: .utf8) ?? ""
     }
 
+    private static func xmlEscape(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
     static func addPortMapping(gateway: Gateway, port: UInt16, proto: String, internalClient: String, description: String) async -> Bool {
-        let args = "<NewRemoteHost></NewRemoteHost><NewExternalPort>\(port)</NewExternalPort><NewProtocol>\(proto)</NewProtocol>"
-            + "<NewInternalPort>\(port)</NewInternalPort><NewInternalClient>\(internalClient)</NewInternalClient>"
-            + "<NewEnabled>1</NewEnabled><NewPortMappingDescription>\(description)</NewPortMappingDescription>"
+        let safeProto = xmlEscape(proto)
+        let safeClient = xmlEscape(internalClient)
+        let safeDesc = xmlEscape(description)
+        let args = "<NewRemoteHost></NewRemoteHost><NewExternalPort>\(port)</NewExternalPort><NewProtocol>\(safeProto)</NewProtocol>"
+            + "<NewInternalPort>\(port)</NewInternalPort><NewInternalClient>\(safeClient)</NewInternalClient>"
+            + "<NewEnabled>1</NewEnabled><NewPortMappingDescription>\(safeDesc)</NewPortMappingDescription>"
             + "<NewLeaseDuration>0</NewLeaseDuration>"
         return await soap(gateway, action: "AddPortMapping", args: args) != nil
     }
@@ -146,6 +169,14 @@ enum RemoteAccessHelper {
     }
 
     // MARK: STUN (public address when UPnP is unavailable)
+
+    static func stunPublicAddressAsync() async -> String? {
+        await withCheckedContinuation { continuation in
+            socketQueue.async {
+                continuation.resume(returning: stunPublicAddress())
+            }
+        }
+    }
 
     static func stunPublicAddress() -> String? {
         for (host, port) in [("stun.l.google.com", "19302"), ("stun1.l.google.com", "19302")] {

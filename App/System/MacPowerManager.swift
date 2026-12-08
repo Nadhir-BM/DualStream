@@ -7,21 +7,27 @@ public final class MacPowerManager {
     private var sleepAssertionID: IOPMAssertionID = 0
     private var hasAssertion = false
     private var realtimeActivity: NSObjectProtocol?
+    private nonisolated(unsafe) var workspaceObservers: [NSObjectProtocol] = []
 
     public var onSystemWillSleep: (() -> Void)?
     public var onSystemDidWake: (() -> Void)?
 
     public init() {
         let nc = NSWorkspace.shared.notificationCenter
-        nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+        let sleepObs = nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.onSystemWillSleep?() }
         }
-        nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        let wakeObs = nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.onSystemDidWake?() }
         }
+        workspaceObservers = [sleepObs, wakeObs]
     }
 
     deinit {
+        let nc = NSWorkspace.shared.notificationCenter
+        for obs in workspaceObservers {
+            nc.removeObserver(obs)
+        }
         if hasAssertion {
             IOPMAssertionRelease(sleepAssertionID)
         }

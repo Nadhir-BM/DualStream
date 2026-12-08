@@ -1,5 +1,5 @@
 import Foundation
-import SwiftUI
+import Combine
 import DualStreamKit
 
 /// Languages offered in the app. French is the source language: its strings are the keys

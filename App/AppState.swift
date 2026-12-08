@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import AppKit
 import Combine
 import os
@@ -26,7 +25,6 @@ public final class AppState: ObservableObject {
     @Published public var cloudSyncError: String? = nil
     @Published public var consoleCards: [ConsoleCardModel] = []
     @Published public var activeConsoleName: String = ""
-    @Published public var activeHostAddress: String = ""
 
     @Published public var isConnecting: Bool = false
     @Published public var isStreaming: Bool = false
@@ -36,7 +34,6 @@ public final class AppState: ObservableObject {
     @Published public var videoStats = VideoStreamStats()
     @Published public var fecRecoveredFrames: UInt64 = 0
     @Published public var framesLostTotal: UInt64 = 0
-    @Published public var isWaitingForIDR: Bool = false
     @Published public var isAWDLRunning: Bool = false
     /// True once the user chose to keep AirDrop / AWDL off while DualStream runs.
     @Published public var isAWDLSuppressed: Bool = false
@@ -54,6 +51,8 @@ public final class AppState: ObservableObject {
     private var enhancedPresenter: MetalVideoPresenter?
     /// True when the Mac reaches the network over a cable (used by automatic quality).
     @Published public var isWiredNetwork: Bool = false
+    /// True when the Mac is on a metered / cellular / mobile hotspot connection.
+    @Published public var isExpensiveNetwork: Bool = false
     /// Card id of the console currently being woken up by "Jouer" (nil when idle).
     @Published public var wakingConsoleID: String? = nil
 
@@ -74,15 +73,12 @@ public final class AppState: ObservableObject {
     /// Log lines are buffered and flushed to SwiftUI at most 4×/s instead of re-rendering per line.
     private let pendingLogs = OSAllocatedUnfairLock(initialState: [DSLogRecord]())
     private var logFlushScheduled = OSAllocatedUnfairLock(initialState: false)
-    private var activeConsoleMAC: Data?
     private var telemetryTimer: Timer?
     private let pathMonitor = NWPathMonitor()
     private var wakeAndPlayTask: Task<Void, Never>?
     private var lastNetworkSignature: String?
+    private var lastAppliedIconID: Int = -1
     private var cancellables = Set<AnyCancellable>()
-
-    private var lastControllerState = DSGamepadState()
-    private var lastKeyboardState = DSGamepadState()
 
     public init() {
         let initialCodec = settings.preferences.localPS5Profile.codec
@@ -130,9 +126,16 @@ public final class AppState: ObservableObject {
         // the keyboard joins it from the main thread.
         controllerManager.router.setControllerMap(settings.preferences.controllerMap)
         controllerManager.lightBarOverride = settings.preferences.customLightBarColor
-        DSRemotePortMap.setShiftedHosts(Set(settings.preferences.manualEntries.filter { $0.portsShifted == true }.map(\.hostAddress)))
+        Self.syncPortMap(from: settings.preferences.manualEntries)
         keyboardMapper.onStateChanged = { [weak self] in
             Self.runOnMainNow { self?.pushCombinedGamepadState() }
+        }
+        keyboardMapper.onEscapePressed = {
+            Self.runOnMainNow {
+                if let fsWindow = NSApp.windows.first(where: { $0.styleMask.contains(.fullScreen) }) {
+                    fsWindow.toggleFullScreen(nil)
+                }
+            }
         }
 
         powerManager.onSystemWillSleep = { [weak self] in
@@ -140,6 +143,20 @@ public final class AppState: ObservableObject {
                 guard let self, self.isStreaming || self.isConnecting else { return }
                 self.disconnect(enterStandby: false)
             }
+        }
+        powerManager.onSystemDidWake = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isAWDLRunning = ds_is_awdl_interface_running()
+                self.beaconScanner?.setManualEndpoints(self.settings.preferences.manualEntries.map(\.hostAddress))
+                if self.settings.preferences.psnCredentials != nil {
+                    self.cloudSyncRetries = 0
+                    self.refreshPSNCloudConsoles()
+                }
+            }
+        }
+        updateManager.onBeforeTerminateForUpdate = { [weak self] in
+            self?.shutdownForTermination()
         }
 
         settings.objectWillChange
@@ -151,17 +168,21 @@ public final class AppState: ObservableObject {
         settings.$preferences
             .sink { [weak self] prefs in
                 guard let self else { return }
-                self.telemetryLogger.severityMask = self.settings.effectiveLogMask
+                // Note: `@Published` emits on `willSet`, so always read directly from `prefs` rather than `self.settings.preferences`.
+                self.telemetryLogger.severityMask = prefs.verboseLogging ? DSTelemetryLogger.verboseMask : DSTelemetryLogger.standardMask
                 self.audioEngine.setVolume(prefs.audioVolume)
                 self.audioEngine.setMuted(prefs.isAudioMuted)
                 self.isAudioMuted = prefs.isAudioMuted
                 self.keyboardMapper.keyMap = prefs.keyMap
                 self.controllerManager.router.setControllerMap(prefs.controllerMap)
                 self.controllerManager.lightBarOverride = prefs.customLightBarColor
-                DSRemotePortMap.setShiftedHosts(Set(prefs.manualEntries.filter { $0.portsShifted == true }.map(\.hostAddress)))
+                Self.syncPortMap(from: prefs.manualEntries)
                 self.beaconScanner?.setManualEndpoints(prefs.manualEntries.map(\.hostAddress))
                 self.applySelectedAppIcon(prefs.selectedAppIcon)
-                self.rebuildConsoleCards()
+                self.rebuildConsoleCards(using: prefs)
+                if self.isStreaming || self.isConnecting {
+                    self.powerManager.setPreventDisplaySleep(prefs.preventMacSleepDuringStream)
+                }
                 // Image options apply live: no reconnection needed (stream resolution / bitrate excepted).
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     presenter.displayMode = prefs.displayMode
@@ -173,11 +194,13 @@ public final class AppState: ObservableObject {
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let wired = path.usesInterfaceType(.wiredEthernet)
+            let expensive = path.isExpensive || path.usesInterfaceType(.cellular)
             let online = path.status == .satisfied
             let signature = path.availableInterfaces.map(\.name).joined(separator: ",")
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.isWiredNetwork != wired { self.isWiredNetwork = wired }
+                if self.isExpensiveNetwork != expensive { self.isExpensiveNetwork = expensive }
                 // New network (other place, hotspot…): refresh the PSN console list.
                 if online, signature != self.lastNetworkSignature {
                     let first = self.lastNetworkSignature == nil
@@ -199,14 +222,39 @@ public final class AppState: ObservableObject {
         }
     }
 
+    private static func syncPortMap(from entries: [ManualConsoleEntry]) {
+        let shifted = Set(entries.filter { $0.portsShifted == true }.map(\.hostAddress))
+        DSRemotePortMap.setShiftedHosts(shifted)
+        for entry in entries {
+            if entry.portsShifted == true {
+                DSRemotePortMap.setHostOffset(entry.portOffset ?? DSRemotePortMap.defaultOffset, for: entry.hostAddress)
+            } else {
+                DSRemotePortMap.setHostOffset(nil, for: entry.hostAddress)
+            }
+        }
+    }
+
     public func applySelectedAppIcon(_ iconID: Int) {
         let clamped = (1...6).contains(iconID) ? iconID : 1
+        guard clamped != lastAppliedIconID else { return }
         guard let url = Bundle.main.url(forResource: "AppIcon-\(clamped)", withExtension: "png"),
               let img = NSImage(contentsOf: url) else {
             return
         }
-        if NSApplication.shared.applicationIconImage != img {
-            NSApplication.shared.applicationIconImage = img
+        lastAppliedIconID = clamped
+        NSApplication.shared.applicationIconImage = img
+    }
+
+    /// Graceful synchronous teardown invoked when the application is quitting or installing an update.
+    public func shutdownForTermination() {
+        settings.flushPendingPersistence()
+        disconnect(enterStandby: false)
+        beaconScanner?.stop()
+        beaconScanner = nil
+        pathMonitor.cancel()
+        if isAWDLSuppressed {
+            awdlSuppressor.restore()
+            isAWDLSuppressed = false
         }
     }
 
@@ -276,10 +324,22 @@ public final class AppState: ObservableObject {
                     activeCreds = try await DSPSNCloudService.refreshCredentials(activeCreds)
                     await MainActor.run {
                         self.settings.preferences.psnCredentials = activeCreds
+                        self.settings.flushPendingPersistence()
                     }
                 }
 
-                let fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: activeCreds.accessToken)
+                let fetched: [DSCloudConsoleEntry]
+                do {
+                    fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: activeCreds.accessToken)
+                } catch DualStreamError.authenticationFailed {
+                    // Server revoked accessToken before local expiry: refresh once via refreshToken.
+                    activeCreds = try await DSPSNCloudService.refreshCredentials(activeCreds)
+                    await MainActor.run {
+                        self.settings.preferences.psnCredentials = activeCreds
+                        self.settings.flushPendingPersistence()
+                    }
+                    fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: activeCreds.accessToken)
+                }
                 await MainActor.run {
                     if fetched.isEmpty, !self.cloudConsoles.isEmpty {
                         // Transient empty answer: keep what we knew and try again shortly.
@@ -323,11 +383,6 @@ public final class AppState: ObservableObject {
         telemetryLogger.info("Recherche réseau LAN démarrée (UDP 987 / 9302)", subsystem: "Discovery")
     }
 
-    public func stopDiscovery() {
-        beaconScanner?.stop()
-        beaconScanner = nil
-    }
-
     public func wakeConsole(_ card: ConsoleCardModel) {
         guard let paired = card.pairedConsole else {
             lastError = L("Veuillez d'abord associer cette console avant de la réveiller.")
@@ -339,7 +394,7 @@ public final class AppState: ObservableObject {
         statusMessage = L("Envoi du signal de réveil à %@…", card.name)
         telemetryLogger.info("Envoi Wake-on-LAN vers \(host) (PS5=\(isPS5))", subsystem: "Discovery")
 
-        Task.detached(priority: .userInitiated) {
+        Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try DSConsoleBeaconScanner.sendWakeupSignal(
                     hostAddress: host,
@@ -347,27 +402,40 @@ public final class AppState: ObservableObject {
                     isPS5: isPS5
                 )
             } catch {
-                await MainActor.run { [weak self] in
-                    self?.lastError = L("Échec du réveil : %@", error.localizedDescription)
+                let errDesc = error.localizedDescription
+                Task { @MainActor [weak self] in
+                    self?.lastError = L("Échec du réveil : %@", errDesc)
                 }
             }
         }
     }
 
-    private func rebuildConsoleCards() {
+    private func rebuildConsoleCards(using explicitPrefs: SettingsStore.StoredPreferences? = nil) {
+        let prefs = explicitPrefs ?? settings.preferences
         var cards: [ConsoleCardModel] = []
         var matchedManualIDs = Set<UUID>()
         var matchedPairedMACs = Set<Data>()
         var matchedCloudIDs = Set<String>()
 
+        func findPaired(mac: Data?, nickname: String?) -> DSPairedConsole? {
+            if let mac, let hit = prefs.pairedConsoles.first(where: { $0.serverMAC == mac }) {
+                return hit
+            }
+            if let nickname, !nickname.isEmpty,
+               let hit = prefs.pairedConsoles.first(where: { $0.serverNickname.caseInsensitiveCompare(nickname) == .orderedSame }) {
+                return hit
+            }
+            return nil
+        }
+
         // 1. Consoles discovered on LAN (enriched with paired + manual + PSN Cloud metadata)
         for beacon in discoveredBeacons {
             let mac = beacon.macAddressBytes
-            let paired = settings.pairedConsole(forMAC: mac)
-                ?? settings.pairedConsole(forNickname: beacon.hostName)
+            let paired = findPaired(mac: mac, nickname: beacon.hostName)
             let effectiveMAC = mac ?? paired?.serverMAC
-            let manualMatch = settings.preferences.manualEntries.first {
-                $0.hostAddress == beacon.hostAddress || (effectiveMAC != nil && $0.registeredMAC == effectiveMAC)
+            let manualMatch = prefs.manualEntries.first {
+                $0.hostAddress.caseInsensitiveCompare(beacon.hostAddress) == .orderedSame
+                    || (effectiveMAC != nil && $0.registeredMAC == effectiveMAC)
             }
             let cloudMatch = cloudConsoles.first { cloud in
                 if let cMac = cloud.macAddressBytes, let eMac = effectiveMAC, cMac == eMac {
@@ -398,18 +466,16 @@ public final class AppState: ObservableObject {
                 isManual: manualMatch != nil,
                 manualEntryID: manualMatch?.id,
                 isAvailableOnLAN: true,
-                isCloudLinked: cloudMatch != nil,
-                cloudStatus: cloudMatch?.status
+                isCloudLinked: cloudMatch != nil
             ))
         }
 
         // 2. Consoles linked to the signed-in PSN account (visible even off-LAN)
         for cloud in cloudConsoles where !matchedCloudIDs.contains(cloud.id) {
             let cloudMAC = cloud.macAddressBytes
-            let paired = settings.pairedConsole(forMAC: cloudMAC)
-                ?? settings.pairedConsole(forNickname: cloud.name)
+            let paired = findPaired(mac: cloudMAC, nickname: cloud.name)
             let effectiveMAC = cloudMAC ?? paired?.serverMAC
-            let manualMatch = settings.preferences.manualEntries.first {
+            let manualMatch = prefs.manualEntries.first {
                 effectiveMAC != nil && $0.registeredMAC == effectiveMAC
             }
 
@@ -431,14 +497,13 @@ public final class AppState: ObservableObject {
                 isManual: manualMatch != nil,
                 manualEntryID: manualMatch?.id,
                 isAvailableOnLAN: false,
-                isCloudLinked: true,
-                cloudStatus: cloud.status
+                isCloudLinked: true
             ))
         }
 
         // 3. Manual endpoints not yet matched
-        for entry in settings.preferences.manualEntries where !matchedManualIDs.contains(entry.id) {
-            let paired = settings.pairedConsole(forMAC: entry.registeredMAC)
+        for entry in prefs.manualEntries where !matchedManualIDs.contains(entry.id) {
+            let paired = findPaired(mac: entry.registeredMAC, nickname: nil)
             if let paired { matchedPairedMACs.insert(paired.serverMAC) }
             let platform = paired?.platform ?? .ps5
             cards.append(ConsoleCardModel(
@@ -460,7 +525,7 @@ public final class AppState: ObservableObject {
         }
 
         // 4. Saved paired consoles (always preserved & visible even when offline or off-LAN)
-        for paired in settings.preferences.pairedConsoles where !matchedPairedMACs.contains(paired.serverMAC) {
+        for paired in prefs.pairedConsoles where !matchedPairedMACs.contains(paired.serverMAC) {
             cards.append(ConsoleCardModel(
                 id: "paired-\(paired.macAddressHex)",
                 hostAddress: "",
@@ -480,7 +545,7 @@ public final class AppState: ObservableObject {
         }
 
         // Last played console first, then consoles ready to play.
-        let lastMAC = settings.preferences.lastConsoleMAC
+        let lastMAC = prefs.lastConsoleMAC
         cards = cards.enumerated().sorted { lhs, rhs in
             let lLast = lastMAC != nil && lhs.element.pairedConsole?.serverMAC == lastMAC
             let rLast = lastMAC != nil && rhs.element.pairedConsole?.serverMAC == lastMAC
@@ -507,12 +572,14 @@ public final class AppState: ObservableObject {
                 continue
             }
             let host = card.hostAddress, name = paired.serverNickname, mac = paired.serverMAC
+            let cardSnapshot = card
             Task.detached(priority: .utility) { [weak self] in
                 let result = await RemoteAccessHelper.setUp(consoleAddress: host, label: name)
                 let reachable = await Self.probeRemote(result.publicAddress)
-                await MainActor.run {
-                    self?.applyRemoteAccessResult(result, name: name, mac: mac)
-                    if !reachable, result.forwardedPorts.isEmpty { self?.ps4NeedingRemoteSetup = card }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.applyRemoteAccessResult(result, name: name, mac: mac)
+                    if !reachable, result.forwardedPorts.isEmpty { self.ps4NeedingRemoteSetup = cardSnapshot }
                 }
             }
         }
@@ -520,8 +587,9 @@ public final class AppState: ObservableObject {
 
     /// True when the PS4 control port answers at the box's public address (works from inside
     /// the network on boxes that loop back, like the Freebox).
-    nonisolated static func probeRemote(_ publicAddress: String?, shifted: Bool = false) async -> Bool {
+    nonisolated static func probeRemote(_ publicAddress: String?, shifted: Bool = false, portOffset: UInt16 = 0) async -> Bool {
         guard let ip = publicAddress, !RemoteAccessHelper.isPrivateOrCGNAT(ip) else { return false }
+        let effectiveOffset: UInt16 = shifted ? (portOffset > 0 ? portOffset : DSRemotePortMap.defaultOffset) : 0
         return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .utility).async {
                 let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
@@ -529,9 +597,15 @@ public final class AppState: ObservableObject {
                 defer { close(fd) }
                 var addr = sockaddr_in()
                 addr.sin_family = sa_family_t(AF_INET)
-                addr.sin_port = in_port_t(shifted ? DSRemotePortMap.shifted(9295) : 9295).bigEndian
-                inet_pton(AF_INET, ip, &addr.sin_addr)
-                _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+                addr.sin_port = in_port_t(effectiveOffset > 0 ? DSRemotePortMap.shifted(9295, offset: effectiveOffset) : 9295).bigEndian
+                guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else {
+                    cont.resume(returning: false)
+                    return
+                }
+                let flags = fcntl(fd, F_GETFL)
+                if flags >= 0 {
+                    _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+                }
                 _ = withUnsafePointer(to: &addr) {
                     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
                 }
@@ -572,6 +646,7 @@ public final class AppState: ObservableObject {
                     let forwarded = try await FreeboxClient.forwardPS4Ports(lanIP: host, mac: mac, label: name, session: session)
                     result.forwardedPorts = forwarded.ports
                     result.portsShifted = forwarded.shifted
+                    result.portOffset = forwarded.portOffset
                     result.routerName = "la Freebox"
                 } catch {
                     failure = error.localizedDescription
@@ -579,7 +654,7 @@ public final class AppState: ObservableObject {
             } else if result.forwardedPorts.isEmpty {
                 failure = L("La box n'accepte pas l'ouverture automatique des ports (%@). Dans l'interface de la box, redirigez TCP 9295 et UDP 9295, 9296, 9297 et 987 vers %@.", L(result.failure ?? "UPnP refusé"), host)
             }
-            let reachable = await Self.probeRemote(result.publicAddress, shifted: result.portsShifted)
+            let reachable = await Self.probeRemote(result.publicAddress, shifted: result.portsShifted, portOffset: result.portOffset)
             guard let self else { return }
             self.applyRemoteAccessResult(result, name: name, mac: mac)
             self.isSettingUpRemoteAccess = false
@@ -621,10 +696,14 @@ public final class AppState: ObservableObject {
         entries.removeAll { $0.registeredMAC == mac && $0.hostAddress != ip && !Self.isPrivateIPv4($0.hostAddress) }
         if entries != settings.preferences.manualEntries { settings.preferences.manualEntries = entries }
         settings.addManualEndpoint(address: ip, name: name, mac: mac)
-        if result.portsShifted,
-           let idx = settings.preferences.manualEntries.firstIndex(where: { $0.hostAddress == ip }),
-           settings.preferences.manualEntries[idx].portsShifted != true {
-            settings.preferences.manualEntries[idx].portsShifted = true
+        if let idx = settings.preferences.manualEntries.firstIndex(where: { $0.hostAddress.caseInsensitiveCompare(ip) == .orderedSame }) {
+            let offsetVal: UInt16? = result.portsShifted ? (result.portOffset > 0 ? result.portOffset : DSRemotePortMap.defaultOffset) : nil
+            if settings.preferences.manualEntries[idx].portsShifted != result.portsShifted
+                || settings.preferences.manualEntries[idx].portOffset != offsetVal {
+                settings.preferences.manualEntries[idx].portsShifted = result.portsShifted
+                settings.preferences.manualEntries[idx].portOffset = offsetVal
+                settings.flushPendingPersistence()
+            }
         }
         telemetryLogger.info("Accès à distance \(name) : adresse publique enregistrée pour jouer hors de chez vous.", subsystem: "Réseau")
     }
@@ -704,13 +783,15 @@ public final class AppState: ObservableObject {
             throw DualStreamError.pairingFailed(L("Le code PIN doit contenir exactement 8 chiffres."))
         }
 
+        let cleanHost = SettingsStore.sanitizeHostInput(hostAddress)
+        let cleanPasscode = consolePasscode?.filter(\.isNumber)
         let paired = try await DSConsolePairingClient.pairConsole(
-            hostAddress: hostAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-            broadcast: hostAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            hostAddress: cleanHost,
+            broadcast: cleanHost.isEmpty,
             platform: platform,
             accountIDBytes: accountIDBytes,
             pinCode: pinCode,
-            consolePasscode: consolePasscode?.isEmpty == true ? nil : consolePasscode
+            consolePasscode: (cleanPasscode?.isEmpty == false) ? cleanPasscode : nil
         )
 
         settings.upsertPairedConsole(paired)
@@ -829,6 +910,15 @@ public final class AppState: ObservableObject {
                 var fetched: [DSCloudConsoleEntry]?
                 do {
                     fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
+                } catch DualStreamError.authenticationFailed {
+                    do {
+                        active = try await DSPSNCloudService.refreshCredentials(active)
+                        self.settings.preferences.psnCredentials = active
+                        self.settings.flushPendingPersistence()
+                        fetched = try await DSPSNCloudService.fetchCloudConsoles(accessToken: active.accessToken)
+                    } catch {
+                        self.telemetryLogger.warning("Rafraîchissement PSN échoué : \(error.localizedDescription)", subsystem: "PSN")
+                    }
                 } catch {
                     self.telemetryLogger.warning("Liste des consoles PSN : \(error.localizedDescription)", subsystem: "PSN")
                 }
@@ -861,7 +951,12 @@ public final class AppState: ObservableObject {
     }
 
     private func startSession(card: ConsoleCardModel, paired: DSPairedConsole?, internetTarget: DSInternetTarget?) {
-        let profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork && internetTarget == nil)
+        var profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork && internetTarget == nil)
+        if settings.preferences.useAutomaticQuality && (isExpensiveNetwork || internetTarget != nil) {
+            // Cap automatic bitrate on 4G/5G hotspots and Internet streams to prevent bufferbloat
+            let mobileCapKbps: UInt32 = card.isPS5 ? 14_000 : 10_000
+            profile.bitrateKbps = min(profile.bitrateKbps, mobileCapKbps)
+        }
         if let mac = paired?.serverMAC ?? card.macAddress, settings.preferences.lastConsoleMAC != mac {
             settings.preferences.lastConsoleMAC = mac
         }
@@ -869,10 +964,6 @@ public final class AppState: ObservableObject {
             "Qualité \(settings.preferences.useAutomaticQuality ? "automatique" : "manuelle") (\(isWiredNetwork ? "Ethernet" : "Wi-Fi")) : \(profile.resolution.displayName) \(profile.frameRate.displayName) \(profile.bitrateKbps / 1000) Mbps \(profile.codec.displayName)",
             subsystem: "Session"
         )
-        var muteFlags: DSMediaMuteFlags = []
-        if settings.preferences.isAudioMuted {
-            muteFlags.insert(.audioMuted)
-        }
 
         let config = DSSessionConfiguration(
             platform: card.platform,
@@ -881,7 +972,6 @@ public final class AppState: ObservableObject {
             morningKey: paired?.morningKey ?? Data(count: 16),
             videoProfile: profile,
             autoDowngradeProfile: settings.preferences.autoDowngradeBitrate,
-            mediaMuteFlags: muteFlags,
             enableKeyboard: settings.preferences.enableRemoteKeyboard,
             enableDualSenseFeatures: settings.preferences.enableDualSenseFeatures,
             requestIDROnFECFailure: settings.preferences.requestIDROnFECFailure,
@@ -891,8 +981,6 @@ public final class AppState: ObservableObject {
         )
 
         activeConsoleName = card.name
-        activeHostAddress = card.hostAddress
-        activeConsoleMAC = paired?.serverMAC ?? card.macAddress
         lastError = nil
         isConnecting = true
         isStreaming = false
@@ -901,7 +989,6 @@ public final class AppState: ObservableObject {
         showVideoContentProtected = false
         fecRecoveredFrames = 0
         framesLostTotal = 0
-        isWaitingForIDR = false
         streamBitrateMbps = 0
         packetLossPercent = 0
         isAWDLRunning = ds_is_awdl_interface_running()
@@ -920,8 +1007,7 @@ public final class AppState: ObservableObject {
                 _ = self.videoRenderer.pushAnnexBFrame(
                     buffer: ptr,
                     size: headerData.count,
-                    framesLost: 0,
-                    frameRecovered: false
+                    framesLost: 0
                 )
             }
         }
@@ -931,8 +1017,7 @@ public final class AppState: ObservableObject {
             return self.videoRenderer.pushAnnexBFrame(
                 buffer: base,
                 size: frameSlice.count,
-                framesLost: Int32(meta.missingFramesBefore),
-                frameRecovered: meta.recoveredViaFEC
+                framesLost: Int32(meta.missingFramesBefore)
             )
         }
 
@@ -990,6 +1075,7 @@ public final class AppState: ObservableObject {
         micEngine.stop()
         audioEngine.stop()
         videoRenderer.metalPresenter = nil
+        enhancedPresenter?.stopDisplayLink()
         enhancedPresenter?.reset()
         usesEnhancedPresentation = false
         displayedFPS = 0
@@ -1018,7 +1104,6 @@ public final class AppState: ObservableObject {
                 // Only publish real changes: every @Published write re-renders the windows.
                 if self.fecRecoveredFrames != snap.fecRecovered { self.fecRecoveredFrames = snap.fecRecovered }
                 if self.framesLostTotal != snap.framesLost { self.framesLostTotal = snap.framesLost }
-                if self.isWaitingForIDR != snap.waitingForIDR { self.isWaitingForIDR = snap.waitingForIDR }
                 let mbps = (net.bitrateMbps * 10).rounded() / 10
                 if abs(self.streamBitrateMbps - mbps) >= 0.1 { self.streamBitrateMbps = mbps }
                 let loss = (net.packetLossRatio * 1000).rounded() / 10
@@ -1150,19 +1235,19 @@ public final class AppState: ObservableObject {
         case .videoContentProtected(let protected):
             showVideoContentProtected = protected
 
-        case .fecUnrecoverableFrame:
-            videoRenderer.recordFECFailure()
-
         case .terminated(let reason, let detail):
-            let msg = detail?.isEmpty == false ? "\(reason.localizedSummary) (\(detail!))" : reason.localizedSummary
+            let msg: String
+            switch reason {
+            case .remotePlayAlreadyInUse, .remotePlayCrashedOnConsole, .pairingFailed, .protocolVersionMismatch:
+                msg = (detail?.isEmpty == false) ? detail! : reason.localizedSummary
+            default:
+                msg = detail?.isEmpty == false ? "\(reason.localizedSummary) (\(detail!))" : reason.localizedSummary
+            }
             if reason.isUnexpectedError {
                 lastError = msg
             }
             disconnect(enterStandby: false)
             statusMessage = msg
-
-        default:
-            break
         }
     }
 
@@ -1195,22 +1280,33 @@ public final class AppState: ObservableObject {
     }
 
     private func startMicrophoneIfAllowed() {
-        let currentSession = activeSession
+        guard let currentSession = activeSession else { return }
         Task { [weak self, weak currentSession] in
             guard let self else { return }
-            let started = await self.micEngine.requestPermissionAndStart { [weak currentSession] pcmPtr in
+            let outcome = await self.micEngine.requestPermissionAndStart { [weak currentSession] pcmPtr in
                 guard let session = currentSession else { return }
                 let buffer = UnsafeBufferPointer(start: pcmPtr, count: MicrophoneCaptureEngine.samplesPerFrame)
                 session.submitMicrophonePCM(buffer)
             }
             await MainActor.run {
-                self.isMicEnabled = started
-                if started {
+                // If the session disconnected while macOS was prompting for microphone permission, tear down immediately.
+                guard let currentSession, self.activeSession === currentSession, self.isStreaming else {
+                    self.micEngine.stop()
+                    self.isMicEnabled = false
+                    return
+                }
+                switch outcome {
+                case .started:
+                    self.isMicEnabled = true
                     self.isMicMuted = false
                     self.settings.preferences.isMicMuted = false
                     self.activeSession?.setMicrophoneMuted(false)
-                } else {
+                case .permissionDenied:
+                    self.isMicEnabled = false
                     self.lastError = L("Autorisation microphone refusée par macOS.")
+                case .hardwareUnavailable:
+                    self.isMicEnabled = false
+                    self.lastError = L("Aucun microphone d'entrée disponible ou compatible sur ce Mac.")
                 }
             }
         }
@@ -1232,7 +1328,7 @@ public final class AppState: ObservableObject {
     /// Keeps AirDrop / AWDL off until DualStream quits (one administrator prompt).
     public func suppressAWDL() {
         if let error = awdlSuppressor.activate() {
-            if error != "Opération annulée." { lastError = L(error) }
+            if error != L("Opération annulée.") { lastError = error }
             return
         }
         isAWDLSuppressed = true

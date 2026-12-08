@@ -42,6 +42,8 @@ public struct StudioWorkspaceView: View {
     @State private var pairingTargetHost = ""
     @State private var pairingTargetPlatform: DSConsolePlatform = .ps5
     @State private var showManualSheet = false
+    @State private var manualTargetName = ""
+    @State private var manualTargetMAC: Data? = nil
     @State private var showPSNSheet = false
     @State private var logSearchText = ""
 
@@ -64,8 +66,11 @@ public struct StudioWorkspaceView: View {
             .environmentObject(appState)
         }
         .sheet(isPresented: $showManualSheet) {
-            ManualEndpointModal()
-                .environmentObject(appState)
+            ManualEndpointModal(
+                initialName: manualTargetName,
+                initialPairedMAC: manualTargetMAC
+            )
+            .environmentObject(appState)
         }
         .sheet(isPresented: $showPSNSheet) {
             PSNAuthModal()
@@ -173,6 +178,8 @@ public struct StudioWorkspaceView: View {
                         }
 
                         Button {
+                            manualTargetName = ""
+                            manualTargetMAC = nil
                             showManualSheet = true
                         } label: {
                             Label("IP Manuelle", systemImage: "plus")
@@ -291,6 +298,8 @@ public struct StudioWorkspaceView: View {
                 .frame(maxWidth: 460)
             HStack(spacing: 12) {
                 Button("Ajouter une IP manuelle") {
+                    manualTargetName = ""
+                    manualTargetMAC = nil
                     showManualSheet = true
                 }
                 .buttonStyle(.bordered)
@@ -407,6 +416,8 @@ public struct StudioWorkspaceView: View {
                     }
                 } else if card.isPaired && !card.hasReachableHost {
                     Button {
+                        manualTargetName = card.name
+                        manualTargetMAC = card.pairedConsole?.serverMAC ?? card.macAddress
                         showManualSheet = true
                     } label: {
                         Label("Ajouter IP distante", systemImage: "network")
@@ -457,6 +468,8 @@ public struct StudioWorkspaceView: View {
             }
             if card.isCloudLinked && !card.isAvailableOnLAN {
                 Button("Ajouter une IP distante…") {
+                    manualTargetName = card.name
+                    manualTargetMAC = card.pairedConsole?.serverMAC ?? card.macAddress
                     showManualSheet = true
                 }
             }
@@ -548,10 +561,10 @@ public struct StudioWorkspaceView: View {
                 .toggleStyle(.switch)
 
                 if appState.settings.preferences.useAutomaticQuality {
-                    let ps5 = SettingsStore.automaticProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
-                    let ps4 = SettingsStore.automaticProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork)
+                    let ps5 = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
+                    let ps4 = appState.settings.effectiveVideoProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork)
                     LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? L("Câble Ethernet") : "Wi-Fi")
-                    let fps = appState.settings.preferences.streamFrameRate.displayName
+                    let fps = ps5.frameRate.displayName
                     LabeledContent("PS5", value: "\(ps5.resolution.displayName) • \(fps) • \(ps5.bitrateKbps / 1000) Mbps")
                     LabeledContent("PS4", value: "\(ps4.resolution.displayName) • \(fps) • \(ps4.bitrateKbps / 1000) Mbps")
                 }
@@ -784,7 +797,7 @@ public struct StudioWorkspaceView: View {
     @ViewBuilder
     private var smoothnessSection: some View {
         let prefs = appState.settings.preferences
-        let streamFPS = prefs.streamFrameRate.rawValue
+        let streamFPS = (prefs.lowLatencyMode ? DSFrameRatePreset.fps60 : prefs.streamFrameRate).rawValue
         let maxHz = screenMaxFPS
         let multiplier = prefs.frameEnhancement.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: maxHz)
         let generationAvailable = prefs.frameGeneration.isAvailableOnThisMac
@@ -801,6 +814,7 @@ public struct StudioWorkspaceView: View {
                     Text(fps == .fps30 ? L("30 FPS (moins de débit, idéal en Wi-Fi)") : L("60 FPS (recommandé)")).tag(fps)
                 }
             }
+            .disabled(prefs.lowLatencyMode)
 
             Picker("FPS affichés sur le Mac", selection: $appState.settings.preferences.targetDisplayFPS) {
                 ForEach(displayFPSChoices, id: \.self) { value in
@@ -821,6 +835,7 @@ public struct StudioWorkspaceView: View {
                 .foregroundStyle(.secondary)
 
             Toggle("Anti-saccades renforcé", isOn: $appState.settings.preferences.strongFramePacing)
+                .disabled(prefs.lowLatencyMode)
             Text(prefs.strongFramePacing
                  ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus).")
                  : L("Latence minimale : quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs."))
@@ -1017,6 +1032,11 @@ public struct StudioWorkspaceView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    if let syncError = appState.cloudSyncError, !syncError.isEmpty {
+                        Label(syncError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    }
                     HStack {
                         Button("Reconnecter PSN…") {
                             showPSNSheet = true
@@ -1112,7 +1132,14 @@ public struct StudioWorkspaceView: View {
                     }
                 case .downloading(let progress):
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(L("Téléchargement de la mise à jour : %ld%%", Int(progress * 100)))
+                        HStack {
+                            Text(L("Téléchargement de la mise à jour : %ld%%", Int(progress * 100)))
+                            Spacer()
+                            Button("Annuler") {
+                                updateManager.cancelDownload()
+                            }
+                            .controlSize(.small)
+                        }
                         ProgressView(value: progress)
                     }
                 case .readyToRestart(let version):
@@ -1358,7 +1385,7 @@ public struct StudioWorkspaceView: View {
         case .error: return .red
         case .warning: return .orange
         case .info: return .blue
-        case .debug, .verbose: return .secondary
+        case .debug: return .secondary
         }
     }
 }

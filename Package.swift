@@ -32,8 +32,8 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("CryptoKit"),
-                .linkedFramework("Security"),
-                .linkedFramework("SystemConfiguration")
+                .linkedFramework("Network"),
+                .linkedFramework("Security")
             ]
         ),
         .executableTarget(
@@ -45,12 +45,14 @@ let package = Package(
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("AVFoundation"),
-                .linkedFramework("AudioToolbox"),
+                .linkedFramework("Carbon"),
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("CoreVideo"),
+                .linkedFramework("CryptoKit"),
                 .linkedFramework("VideoToolbox"),
                 .linkedFramework("Metal"),
                 .linkedFramework("MetalFX"),
+                .linkedFramework("Network"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("GameController"),
                 .linkedFramework("CoreHaptics"),

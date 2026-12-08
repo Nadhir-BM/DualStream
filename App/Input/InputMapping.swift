@@ -124,7 +124,6 @@ public enum PSAction: String, CaseIterable, Identifiable, Sendable {
 public let PSActionDisabledID = "none"
 
 public enum ControllerRemapper {
-    /// Value (0…255) of a physical button in a state read from the controller.
     static func value(of action: PSAction, in state: DSGamepadState) -> UInt8 {
         switch action {
         case .l2: return state.l2Analog
@@ -136,14 +135,12 @@ public enum ControllerRemapper {
     }
 
     /// Applies `map` (physical action id → target action id) to the buttons and triggers of `state`.
-    /// Sticks, touch and motion are left as they are. An empty map returns the state unchanged.
     public static func apply(_ map: [String: String], to state: DSGamepadState) -> DSGamepadState {
         guard !map.isEmpty else { return state }
         var out = state
         out.buttons = []
         out.l2Analog = 0
         out.r2Analog = 0
-        // Buttons the map does not mention keep their own meaning (touchpad click etc. included).
         let mappedButtons = PSAction.remappableButtons.compactMap { $0.button }
             .reduce(into: DSGamepadButtons()) { $0.insert($1) }
         out.buttons = state.buttons.subtracting(mappedButtons)
@@ -165,7 +162,6 @@ public enum ControllerRemapper {
             case .rightStickLeft: out.rightStickX = -32767
             case .rightStickRight: out.rightStickX = 32767
             default:
-                // An analog trigger used as a button: pressed past ~30 %.
                 if v >= 77, let b = target.button { out.buttons.insert(b) }
             }
         }
@@ -174,81 +170,74 @@ public enum ControllerRemapper {
 }
 
 /// Collects controller and keyboard input from any thread and forwards the merged state straight to
-/// the session, without going through the main thread (which is busy drawing the interface).
+/// the session without main-thread hops. Uses heap-allocated `OSAllocatedUnfairLock` so concurrent
+/// calls never violate Swift dynamic `inout` exclusivity.
 public final class InputRouter: @unchecked Sendable {
-    private var lock = os_unfair_lock()
-    private var controllerStates: [ObjectIdentifier: DSGamepadState] = [:]
-    private var physicalStates: [ObjectIdentifier: DSGamepadState] = [:]
-    private var keyboardState = DSGamepadState()
-    private var controllerMap: [String: String] = [:]
-    private weak var session: DSRemotePlaySession?
+    private struct State {
+        var controllerStates: [ObjectIdentifier: DSGamepadState] = [:]
+        var physicalStates: [ObjectIdentifier: DSGamepadState] = [:]
+        var keyboardState = DSGamepadState()
+        var controllerMap: [String: String] = [:]
+        weak var session: DSRemotePlaySession?
+    }
+
+    private let stateLock = OSAllocatedUnfairLock(initialState: State())
 
     public init() {}
 
     public func setSession(_ session: DSRemotePlaySession?) {
-        os_unfair_lock_lock(&lock)
-        self.session = session
-        if session == nil { keyboardState = DSGamepadState() }
-        os_unfair_lock_unlock(&lock)
+        stateLock.withLock { s in
+            s.session = session
+            if session == nil { s.keyboardState = DSGamepadState() }
+        }
         publish()
     }
 
     public func setControllerMap(_ map: [String: String]) {
-        os_unfair_lock_lock(&lock)
-        controllerMap = map
-        // Re-map what is currently held so a change applies immediately.
-        for (id, physical) in physicalStates {
-            controllerStates[id] = ControllerRemapper.apply(map, to: physical)
+        stateLock.withLock { s in
+            s.controllerMap = map
+            for (id, physical) in s.physicalStates {
+                s.controllerStates[id] = ControllerRemapper.apply(map, to: physical)
+            }
         }
-        os_unfair_lock_unlock(&lock)
         publish()
     }
 
-    /// Called on the controller input queue with the raw state read from the device.
     public func controllerChanged(_ id: ObjectIdentifier, physical: DSGamepadState) {
-        os_unfair_lock_lock(&lock)
-        physicalStates[id] = physical
-        controllerStates[id] = ControllerRemapper.apply(controllerMap, to: physical)
-        os_unfair_lock_unlock(&lock)
+        stateLock.withLock { s in
+            s.physicalStates[id] = physical
+            s.controllerStates[id] = ControllerRemapper.apply(s.controllerMap, to: physical)
+        }
         publish()
     }
 
     public func controllerRemoved(_ id: ObjectIdentifier) {
-        os_unfair_lock_lock(&lock)
-        physicalStates.removeValue(forKey: id)
-        controllerStates.removeValue(forKey: id)
-        os_unfair_lock_unlock(&lock)
+        stateLock.withLock { s in
+            s.physicalStates.removeValue(forKey: id)
+            s.controllerStates.removeValue(forKey: id)
+        }
         publish()
     }
 
     public func keyboardChanged(_ state: DSGamepadState) {
-        os_unfair_lock_lock(&lock)
-        keyboardState = state
-        os_unfair_lock_unlock(&lock)
+        stateLock.withLock { s in
+            s.keyboardState = state
+        }
         publish()
     }
 
     /// Raw buttons pressed on the controllers right now (for the mapping screen).
     public func physicalSnapshot() -> DSGamepadState {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        return physicalStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
-    }
-
-    /// What is sent to the console right now (after remapping).
-    public func mappedSnapshot() -> DSGamepadState {
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        let pads = controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
-        return DSGamepadState.merged(pads, keyboardState)
+        stateLock.withLock { s in
+            s.physicalStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
+        }
     }
 
     private func publish() {
-        os_unfair_lock_lock(&lock)
-        let target = session
-        let pads = controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
-        let combined = DSGamepadState.merged(pads, keyboardState)
-        os_unfair_lock_unlock(&lock)
+        let (target, combined): (DSRemotePlaySession?, DSGamepadState) = stateLock.withLock { s in
+            let pads = s.controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
+            return (s.session, DSGamepadState.merged(pads, s.keyboardState))
+        }
         target?.updateGamepadState(combined)
     }
 }

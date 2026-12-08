@@ -1,9 +1,8 @@
 import Foundation
 import os
 
-public enum DSLogSeverity: UInt32, CaseIterable, Sendable {
+public enum DSLogSeverity: UInt32, Sendable {
     case debug   = 1
-    case verbose = 2
     case info    = 4
     case warning = 8
     case error   = 16
@@ -11,7 +10,6 @@ public enum DSLogSeverity: UInt32, CaseIterable, Sendable {
     public var badge: String {
         switch self {
         case .debug: return "DEBUG"
-        case .verbose: return "TRACE"
         case .info: return "INFO"
         case .warning: return "WARN"
         case .error: return "ERREUR"
@@ -37,82 +35,56 @@ public struct DSLogRecord: Identifiable, Sendable {
 /// Lock-minimal structured telemetry logger for DualStream.
 public final class DSTelemetryLogger: @unchecked Sendable {
     public static let standardMask: UInt32 = DSLogSeverity.info.rawValue | DSLogSeverity.warning.rawValue | DSLogSeverity.error.rawValue
-    public static let verboseMask: UInt32 = standardMask | DSLogSeverity.debug.rawValue | DSLogSeverity.verbose.rawValue
+    public static let verboseMask: UInt32 = standardMask | DSLogSeverity.debug.rawValue
 
-    private let lock: UnsafeMutablePointer<os_unfair_lock>
+    private let lock = DSUnfairLock()
     private var activeMask: UInt32
     private var sink: (@Sendable (DSLogRecord) -> Void)?
 
     public init(severityMask: UInt32 = DSTelemetryLogger.standardMask) {
-        self.lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
-        self.lock.initialize(to: os_unfair_lock())
         self.activeMask = severityMask
     }
 
-    deinit {
-        lock.deinitialize(count: 1)
-        lock.deallocate()
-    }
-
     public var severityMask: UInt32 {
-        get {
-            os_unfair_lock_lock(lock)
-            defer { os_unfair_lock_unlock(lock) }
-            return activeMask
-        }
-        set {
-            os_unfair_lock_lock(lock)
-            activeMask = newValue
-            os_unfair_lock_unlock(lock)
-        }
+        get { lock.withLock { activeMask } }
+        set { lock.withLock { activeMask = newValue } }
     }
 
     public func setSink(_ handler: (@Sendable (DSLogRecord) -> Void)?) {
-        os_unfair_lock_lock(lock)
-        sink = handler
-        os_unfair_lock_unlock(lock)
+        lock.withLock { sink = handler }
     }
 
     @inline(__always)
     public func log(_ severity: DSLogSeverity, category: String = "Engine", _ message: @autoclosure () -> String) {
-        emit(severity, subsystem: category, message())
-    }
-
-    @inline(__always)
-    public func emit(_ severity: DSLogSeverity, subsystem: String = "Engine", _ message: @autoclosure () -> String) {
-        os_unfair_lock_lock(lock)
-        let enabled = (activeMask & severity.rawValue) != 0
-        let currentSink = sink
-        os_unfair_lock_unlock(lock)
-
+        let (enabled, currentSink) = lock.withLock {
+            ((activeMask & severity.rawValue) != 0, sink)
+        }
         guard enabled else { return }
         let text = message()
-        // Mirror warnings and errors to the macOS unified log so a failed session can be diagnosed
-        // afterwards (`log show --predicate 'subsystem == "com.nadhir.dualstream"'`).
         if severity.rawValue >= DSLogSeverity.info.rawValue {
-            let osLog = Logger(subsystem: "com.nadhir.dualstream", category: subsystem)
+            let osLog = Logger(subsystem: "com.nadhir.dualstream", category: category)
             switch severity {
             case .error: osLog.error("\(text, privacy: .public)")
             case .warning: osLog.warning("\(text, privacy: .public)")
             default: osLog.notice("\(text, privacy: .public)")
             }
         }
-        currentSink?(DSLogRecord(severity: severity, subsystem: subsystem, message: text))
+        currentSink?(DSLogRecord(severity: severity, subsystem: category, message: text))
     }
 
     public func info(_ message: @autoclosure () -> String, subsystem: String = "Engine") {
-        emit(.info, subsystem: subsystem, message())
+        log(.info, category: subsystem, message())
     }
 
     public func warning(_ message: @autoclosure () -> String, subsystem: String = "Engine") {
-        emit(.warning, subsystem: subsystem, message())
+        log(.warning, category: subsystem, message())
     }
 
     public func error(_ message: @autoclosure () -> String, subsystem: String = "Engine") {
-        emit(.error, subsystem: subsystem, message())
+        log(.error, category: subsystem, message())
     }
 
     public func debug(_ message: @autoclosure () -> String, subsystem: String = "Engine") {
-        emit(.debug, subsystem: subsystem, message())
+        log(.debug, category: subsystem, message())
     }
 }

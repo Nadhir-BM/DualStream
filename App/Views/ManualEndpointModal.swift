@@ -7,10 +7,13 @@ public struct ManualEndpointModal: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var hostAddress: String = ""
-    @State private var displayName: String = ""
-    @State private var selectedPairedMAC: Data? = nil
+    @State private var displayName: String
+    @State private var selectedPairedMAC: Data?
 
-    public init() {}
+    public init(initialName: String = "", initialPairedMAC: Data? = nil) {
+        _displayName = State(initialValue: initialName)
+        _selectedPairedMAC = State(initialValue: initialPairedMAC)
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -48,9 +51,10 @@ public struct ManualEndpointModal: View {
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Ajouter") {
+                    let cleanHost = SettingsStore.sanitizeHostInput(hostAddress)
                     let cleanName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
                     appState.addManualEndpoint(
-                        address: hostAddress,
+                        address: cleanHost,
                         name: cleanName.isEmpty ? nil : cleanName,
                         mac: selectedPairedMAC
                     )
@@ -58,7 +62,7 @@ public struct ManualEndpointModal: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(hostAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(SettingsStore.sanitizeHostInput(hostAddress).isEmpty)
             }
         }
         .padding(22)

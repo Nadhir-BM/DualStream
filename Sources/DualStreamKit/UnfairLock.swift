@@ -19,4 +19,11 @@ public final class DSUnfairLock: @unchecked Sendable {
 
     @inline(__always) public func lock() { os_unfair_lock_lock(storage) }
     @inline(__always) public func unlock() { os_unfair_lock_unlock(storage) }
+
+    @inline(__always)
+    public func withLock<R>(_ body: () throws -> R) rethrows -> R {
+        os_unfair_lock_lock(storage)
+        defer { os_unfair_lock_unlock(storage) }
+        return try body()
+    }
 }

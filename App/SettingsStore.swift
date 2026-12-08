@@ -1,5 +1,5 @@
 import Foundation
-import SwiftUI
+import Combine
 import AppKit
 import Metal
 import MetalFX
@@ -415,7 +415,7 @@ public final class SettingsStore: ObservableObject {
     ]
 
     @Published public var preferences: StoredPreferences {
-        didSet { persist() }
+        didSet { schedulePersist() }
     }
 
     private let storageKey = "com.nadhir.dualstream.preferences.v2"
@@ -423,6 +423,7 @@ public final class SettingsStore: ObservableObject {
     private let consolesVaultURL: URL
     private let consolesBackupURL: URL
     private let preferencesFileURL: URL
+    private var pendingPersistWorkItem: DispatchWorkItem?
 
     public init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -478,11 +479,32 @@ public final class SettingsStore: ObservableObject {
     }
 
     private static func loadVault(from url: URL) -> ConsolesVault? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
         return try? JSONDecoder().decode(ConsolesVault.self, from: data)
     }
 
+    private func schedulePersist() {
+        pendingPersistWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.persist()
+            }
+        }
+        pendingPersistWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180), execute: item)
+    }
+
+    /// Immediately writes any pending preference and console vault changes to disk.
+    public func flushPendingPersistence() {
+        if let pending = pendingPersistWorkItem {
+            pending.cancel()
+            pendingPersistWorkItem = nil
+        }
+        persist()
+    }
+
     private func persist() {
+        pendingPersistWorkItem = nil
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
 
@@ -492,7 +514,7 @@ public final class SettingsStore: ObservableObject {
             UserDefaults.standard.set(encodedPrefs, forKey: storageKey)
         }
 
-        // 2. Save dedicated ConsolesVault with automatic backup rotation
+        // 2. Save dedicated ConsolesVault with verified backup rotation (never poison backup with corrupt JSON)
         let vault = ConsolesVault(
             pairedConsoles: preferences.pairedConsoles,
             manualEntries: preferences.manualEntries,
@@ -500,7 +522,9 @@ public final class SettingsStore: ObservableObject {
             manualPSNAccountIDBase64: preferences.manualPSNAccountIDBase64
         )
         if let encodedVault = try? encoder.encode(vault) {
-            if let previous = try? Data(contentsOf: consolesVaultURL), !previous.isEmpty {
+            if let previous = try? Data(contentsOf: consolesVaultURL),
+               !previous.isEmpty,
+               (try? JSONDecoder().decode(ConsolesVault.self, from: previous)) != nil {
                 try? previous.write(to: consolesBackupURL, options: .atomic)
             }
             try? encodedVault.write(to: consolesVaultURL, options: .atomic)
@@ -606,10 +630,12 @@ public final class SettingsStore: ObservableObject {
         } else {
             preferences.pairedConsoles.append(console)
         }
+        flushPendingPersistence()
     }
 
     public func removePairedConsole(mac: Data) {
         preferences.pairedConsoles.removeAll { $0.serverMAC == mac }
+        flushPendingPersistence()
     }
 
     public func pairedConsole(forMAC mac: Data?) -> DSPairedConsole? {
@@ -621,10 +647,24 @@ public final class SettingsStore: ObservableObject {
         preferences.pairedConsoles.first { $0.serverNickname.caseInsensitiveCompare(name) == .orderedSame }
     }
 
+    nonisolated public static func sanitizeHostInput(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.lowercased().hasPrefix("http://") {
+            s.removeFirst(7)
+        } else if s.lowercased().hasPrefix("https://") {
+            s.removeFirst(8)
+        }
+        if let slash = s.firstIndex(of: "/") {
+            s = String(s[..<slash])
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public func addManualEndpoint(address: String, name: String?, mac: Data? = nil) {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = Self.sanitizeHostInput(address)
         guard !trimmed.isEmpty else { return }
-        if let idx = preferences.manualEntries.firstIndex(where: { $0.hostAddress == trimmed }) {
+        if let idx = preferences.manualEntries.firstIndex(where: { $0.hostAddress.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            preferences.manualEntries[idx].hostAddress = trimmed
             preferences.manualEntries[idx].displayName = name
             if let mac { preferences.manualEntries[idx].registeredMAC = mac }
         } else {
@@ -632,10 +672,12 @@ public final class SettingsStore: ObservableObject {
                 ManualConsoleEntry(hostAddress: trimmed, registeredMAC: mac, displayName: name)
             )
         }
+        flushPendingPersistence()
     }
 
     public func removeManualEndpoint(id: UUID) {
         preferences.manualEntries.removeAll { $0.id == id }
+        flushPendingPersistence()
     }
 
     public func applyPerformancePreset(_ preset: MacPerformancePreset) {
@@ -676,15 +718,19 @@ public final class SettingsStore: ObservableObject {
     public var matchingPreset: MacPerformancePreset? {
         guard !preferences.useAutomaticQuality else { return nil }
         let p5 = preferences.localPS5Profile
+        let p4 = preferences.localPS4Profile
+        guard p5.resolution == .p1080 else { return nil }
         for preset in MacPerformancePreset.allCases {
-            let expected: (UInt32, DSVideoCodec)
+            let expected: (UInt32, DSVideoCodec, DSResolutionPreset)
             switch preset {
-            case .appleSiliconUltraLowLatency: expected = (22_000, .hevc)
-            case .maximumQuality: expected = (30_000, .hevc)
-            case .hdrCinema: expected = (28_000, .hevcHDR10)
-            case .unstableWiFi: expected = (12_000, .hevc)
+            case .appleSiliconUltraLowLatency: expected = (22_000, .hevc, .p1080)
+            case .maximumQuality: expected = (30_000, .hevc, .p1080)
+            case .hdrCinema: expected = (28_000, .hevcHDR10, .p1080)
+            case .unstableWiFi: expected = (12_000, .hevc, .p720)
             }
-            if p5.bitrateKbps == expected.0 && p5.codec == expected.1 { return preset }
+            if p5.bitrateKbps == expected.0 && p5.codec == expected.1 && p4.resolution == expected.2 {
+                return preset
+            }
         }
         return nil
     }

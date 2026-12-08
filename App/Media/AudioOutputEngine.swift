@@ -3,31 +3,25 @@ import AVFoundation
 import QuartzCore
 import os
 
-/// Low-latency PCM renderer (AVAudioEngine + AVAudioSourceNode) with an adaptive jitter buffer.
-///
-/// Remote Play audio does not arrive at a steady 10 ms rhythm: on Wi-Fi (and especially when
-/// AWDL / AirDrop makes the radio hop channels) packets stall for ~100 ms and then arrive in a
-/// burst. A fixed small buffer underruns at every stall and the old hard trim then threw the
-/// burst away, which is what made the sound stutter.
-///
-/// - The **playout delay** is measured, not guessed: every packet's lateness against the media
-///   clock is recorded and the start threshold covers the 99th percentile of the last ~10 s.
-/// - **Drift / excess latency** is removed smoothly: playback speed is nudged by at most ±0.6 %
-///   (inaudible), and large excesses are skipped with a short crossfade instead of a hard cut.
-/// - **Underruns** fade out instead of clicking, re-buffer, and temporarily raise the margin.
+/// Low-latency PCM renderer (`AVAudioEngine` + `AVAudioSourceNode`) with an adaptive jitter buffer
+/// and automatic CoreAudio output-device hot-swap recovery.
 public final class AudioOutputEngine: @unchecked Sendable {
-    // MARK: Shared state (guarded by `lock`)
+    // MARK: Real-time ring state (guarded by `lock`)
     private let lock: UnsafeMutablePointer<os_unfair_lock>
     private var engine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
+    private var configObserver: NSObjectProtocol?
+    private var configuredBufferFrames: Int = 960
+    private var isActive = false
+
     private var ring: [Int16] = []
     private var capacityFrames = 0
     private var channels = 2
     private var sampleRate: Double = 48_000
-    private var writeFrame = 0          // next frame slot to write
-    private var readFrame = 0           // integer part of the read position
-    private var readFrac: Double = 0    // fractional part (for the ±0.6 % resampler)
-    private var fillFrames = 0          // frames available from readFrame
+    private var writeFrame = 0
+    private var readFrame = 0
+    private var readFrac: Double = 0
+    private var fillFrames = 0
     private var volume: Float = 1.0
     private var isMuted = false
 
@@ -45,19 +39,19 @@ public final class AudioOutputEngine: @unchecked Sendable {
     private var windowMinLevel = Int.max
     private var windowRenderedFrames = 0
 
-    // Statistics
-    private var underruns = 0
-
-    // MARK: Producer-only state (touched only by enqueuePCM's thread)
-    private var firstArrival: CFTimeInterval = 0
-    private var mediaFramesReceived: Double = 0
-    private var offsetBucketMins: [Double] = []
-    private var currentBucketStart: CFTimeInterval = 0
-    private var currentBucketMin = Double.greatestFiniteMagnitude
-    private var latenessRing = [Double](repeating: 0, count: 1_000)
-    private var latenessCount = 0
-    private var latenessWrite = 0
-    private var packetsSinceEstimate = 0
+    // MARK: Producer jitter estimator state (guarded by `jitterLock` so `configure` and `enqueuePCM` never race)
+    private struct JitterEstimatorState {
+        var firstArrival: CFTimeInterval = 0
+        var mediaFramesReceived: Double = 0
+        var offsetBucketMins: [Double] = []
+        var currentBucketStart: CFTimeInterval = 0
+        var currentBucketMin: Double = .greatestFiniteMagnitude
+        var latenessRing: [Double] = [Double](repeating: 0, count: 1_000)
+        var latenessCount: Int = 0
+        var latenessWrite: Int = 0
+        var packetsSinceEstimate: Int = 0
+    }
+    private let jitterLock = OSAllocatedUnfairLock(initialState: JitterEstimatorState())
 
     private static let fadeFrames = 64
     private static let maxRateDeviation = 0.006
@@ -88,30 +82,18 @@ public final class AudioOutputEngine: @unchecked Sendable {
         os_unfair_lock_unlock(lock)
     }
 
-    /// Current playout delay held in the buffer, in milliseconds.
-    public var bufferedMilliseconds: Double {
-        os_unfair_lock_lock(lock)
-        defer { os_unfair_lock_unlock(lock) }
-        return sampleRate > 0 ? Double(fillFrames) * 1000 / sampleRate : 0
-    }
-
-    /// Number of times the buffer ran dry since `configure`.
-    public var underrunCount: Int {
-        os_unfair_lock_lock(lock)
-        defer { os_unfair_lock_unlock(lock) }
-        return underruns
-    }
-
     /// - Parameter bufferFrames: minimum playout buffer (the adaptive target never goes below it).
     public func configure(channels: UInt32, sampleRate: UInt32, bufferFrames: Int = 960) {
         stop()
 
-        let ch = max(1, Int(channels))
-        let sr = Double(max(8_000, Int(sampleRate)))
+        let ch = max(1, min(8, Int(channels)))
+        let sr = Double(max(8_000, min(96_000, Int(sampleRate))))
 
         os_unfair_lock_lock(lock)
         self.channels = ch
         self.sampleRate = sr
+        self.configuredBufferFrames = bufferFrames
+        self.isActive = true
         capacityFrames = Int(sr) // 1 s of audio
         ring = [Int16](repeating: 0, count: capacityFrames * ch)
         writeFrame = 0
@@ -127,17 +109,16 @@ public final class AudioOutputEngine: @unchecked Sendable {
         pendingSkipFrames = 0
         windowMinLevel = Int.max
         windowRenderedFrames = 0
-        underruns = 0
-        firstArrival = 0
-        mediaFramesReceived = 0
-        offsetBucketMins.removeAll()
-        currentBucketStart = 0
-        currentBucketMin = .greatestFiniteMagnitude
-        latenessCount = 0
-        latenessWrite = 0
-        packetsSinceEstimate = 0
         os_unfair_lock_unlock(lock)
 
+        jitterLock.withLock { state in
+            state = JitterEstimatorState()
+        }
+
+        startAudioGraph(channels: ch, sampleRate: sr)
+    }
+
+    private func startAudioGraph(channels ch: Int, sampleRate sr: Double) {
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: sr,
@@ -154,14 +135,57 @@ public final class AudioOutputEngine: @unchecked Sendable {
         audioEngine.attach(node)
         audioEngine.connect(node, to: audioEngine.mainMixerNode, format: format)
 
+        let observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: audioEngine,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleAudioDeviceChange()
+        }
+
         do {
             try audioEngine.start()
+            var staleEngine: AVAudioEngine?
+            var staleObserver: NSObjectProtocol?
             os_unfair_lock_lock(lock)
-            engine = audioEngine
-            sourceNode = node
+            if isActive {
+                staleEngine = engine
+                staleObserver = configObserver
+                engine = audioEngine
+                sourceNode = node
+                configObserver = observer
+            } else {
+                staleEngine = audioEngine
+                staleObserver = observer
+            }
             os_unfair_lock_unlock(lock)
+
+            if let staleObserver { NotificationCenter.default.removeObserver(staleObserver) }
+            if let staleEngine, staleEngine !== audioEngine { staleEngine.stop() }
+            if staleEngine === audioEngine { audioEngine.stop() }
         } catch {
-            // Audio device unavailable or failed to start
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func handleAudioDeviceChange() {
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            guard let self else { return }
+            os_unfair_lock_lock(self.lock)
+            let active = self.isActive
+            let ch = self.channels
+            let sr = self.sampleRate
+            let oldEng = self.engine
+            let oldObs = self.configObserver
+            self.engine = nil
+            self.sourceNode = nil
+            self.configObserver = nil
+            os_unfair_lock_unlock(self.lock)
+
+            if let oldObs { NotificationCenter.default.removeObserver(oldObs) }
+            oldEng?.stop()
+            guard active else { return }
+            self.startAudioGraph(channels: ch, sampleRate: sr)
         }
     }
 
@@ -173,17 +197,20 @@ public final class AudioOutputEngine: @unchecked Sendable {
         let ch = channels
         let sr = sampleRate
         let cap = capacityFrames
-        guard cap > 0, ch > 0 else {
+        guard isActive, cap > 0, ch > 0 else {
             os_unfair_lock_unlock(lock)
             return
         }
         var frames = sampleCount / ch
+        guard frames > 0 else {
+            os_unfair_lock_unlock(lock)
+            return
+        }
         var src = samples
         if frames > cap / 2 {
             src = samples.advanced(by: (frames - cap / 2) * ch)
             frames = cap / 2
         }
-        // Never overwrite unread audio: if the buffer is pathologically full, drop the oldest.
         let overflow = fillFrames + frames - (cap - 2)
         if overflow > 0 {
             readFrame = (readFrame + overflow) % cap
@@ -206,59 +233,68 @@ public final class AudioOutputEngine: @unchecked Sendable {
 
     public func stop() {
         os_unfair_lock_lock(lock)
+        isActive = false
         let eng = engine
+        let obs = configObserver
         engine = nil
         sourceNode = nil
+        configObserver = nil
         fillFrames = 0
         readFrame = 0
         readFrac = 0
         writeFrame = 0
         playing = false
         os_unfair_lock_unlock(lock)
+
+        if let obs {
+            NotificationCenter.default.removeObserver(obs)
+        }
         eng?.stop()
     }
 
-    // MARK: Jitter estimation (producer thread)
+    // MARK: Jitter estimation
 
     private func updateJitterEstimate(arrival now: CFTimeInterval, frames: Int, sampleRate sr: Double) {
-        if firstArrival == 0 {
-            firstArrival = now
-            currentBucketStart = now
+        guard sr > 0 else { return }
+        let p99Opt: Double? = jitterLock.withLock { state in
+            if state.firstArrival == 0 {
+                state.firstArrival = now
+                state.currentBucketStart = now
+            }
+            let offset = (now - state.firstArrival) - state.mediaFramesReceived / sr
+            state.mediaFramesReceived += Double(frames)
+
+            state.currentBucketMin = min(state.currentBucketMin, offset)
+            if now - state.currentBucketStart >= 0.5 {
+                state.offsetBucketMins.append(state.currentBucketMin)
+                if state.offsetBucketMins.count > 8 { state.offsetBucketMins.removeFirst() }
+                state.currentBucketMin = .greatestFiniteMagnitude
+                state.currentBucketStart = now
+            }
+            let base = min(state.offsetBucketMins.min() ?? state.currentBucketMin, state.currentBucketMin)
+            let lateness = max(0, offset - base)
+
+            state.latenessRing[state.latenessWrite] = lateness
+            state.latenessWrite = (state.latenessWrite + 1) % state.latenessRing.count
+            state.latenessCount = min(state.latenessCount + 1, state.latenessRing.count)
+            state.packetsSinceEstimate += 1
+            guard state.packetsSinceEstimate >= 25 || state.latenessCount < 25 else { return nil }
+            state.packetsSinceEstimate = 0
+
+            var sorted = Array(state.latenessRing.prefix(state.latenessCount))
+            sorted.sort()
+            return sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.99))]
         }
-        // Arrival time relative to when this packet's audio is due on the media clock.
-        let offset = (now - firstArrival) - mediaFramesReceived / sr
-        mediaFramesReceived += Double(frames)
 
-        // Earliest-arrival baseline over the last ~4 s (follows slow clock drift).
-        currentBucketMin = min(currentBucketMin, offset)
-        if now - currentBucketStart >= 0.5 {
-            offsetBucketMins.append(currentBucketMin)
-            if offsetBucketMins.count > 8 { offsetBucketMins.removeFirst() }
-            currentBucketMin = .greatestFiniteMagnitude
-            currentBucketStart = now
-        }
-        let base = min(offsetBucketMins.min() ?? currentBucketMin, currentBucketMin)
-        let lateness = max(0, offset - base)
-
-        latenessRing[latenessWrite] = lateness
-        latenessWrite = (latenessWrite + 1) % latenessRing.count
-        latenessCount = min(latenessCount + 1, latenessRing.count)
-        packetsSinceEstimate += 1
-        guard packetsSinceEstimate >= 25 || latenessCount < 25 else { return }
-        packetsSinceEstimate = 0
-
-        var sorted = Array(latenessRing.prefix(latenessCount))
-        sorted.sort()
-        let p99 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.99))]
+        guard let p99 = p99Opt else { return }
 
         os_unfair_lock_lock(lock)
-        // Cover the late packets plus one render quantum and a 3 ms guard.
         let wanted = Int((p99 + 0.003) * sr) + lastRenderFrames
         jitterTargetFrames = min(Int(sr * Self.maxDelaySeconds), max(minimumBufferFrames, wanted))
         os_unfair_lock_unlock(lock)
     }
 
-    // MARK: Render (real-time thread)
+    // MARK: Render (real-time CoreAudio thread)
 
     private func render(into abl: UnsafeMutableAudioBufferListPointer, frames: Int) {
         for c in 0..<abl.count {
@@ -274,11 +310,9 @@ public final class AudioOutputEngine: @unchecked Sendable {
         lastRenderFrames = frames
         let sr = sampleRate
 
-        // Very slowly release the extra margin added after underruns (~0.25 ms per second),
-        // so the same stall pattern does not drain the buffer again a few seconds later.
         if underrunBoostFrames > 0 {
             boostDecayAccumulator += frames
-            let renderedPerReleasedFrame = 4_000 // 4 s rendered -> 1 ms released
+            let renderedPerReleasedFrame = 4_000
             if boostDecayAccumulator >= renderedPerReleasedFrame {
                 let released = boostDecayAccumulator / renderedPerReleasedFrame
                 underrunBoostFrames = max(0, underrunBoostFrames - released)
@@ -289,7 +323,6 @@ public final class AudioOutputEngine: @unchecked Sendable {
         let startThreshold = min(cap / 2, jitterTargetFrames + underrunBoostFrames)
         if !playing {
             guard fillFrames >= startThreshold else { return }
-            // Start (or resume) exactly at the target delay: discard any excess burst.
             let excess = fillFrames - startThreshold
             if excess > 0 {
                 readFrame = (readFrame + excess) % cap
@@ -304,15 +337,12 @@ public final class AudioOutputEngine: @unchecked Sendable {
             fadeInRemaining = Self.fadeFrames
         }
 
-        // Steady-state control: the buffer low point (just before a late burst) should sit at
-        // one render quantum + a small guard. Evaluated once per second.
         windowMinLevel = min(windowMinLevel, fillFrames)
         windowRenderedFrames += frames
         if windowRenderedFrames >= Int(sr) {
             let desiredLow = frames + max(Int(sr * 0.006), jitterTargetFrames / 6) + underrunBoostFrames
             let error = windowMinLevel - desiredLow
             if error > Int(sr * 0.06) {
-                // Far too much delay (e.g. after a long stall): skip most of it with a crossfade.
                 pendingSkipFrames = error - Int(sr * 0.02)
                 rate = 1.0
             } else if error > Int(sr * 0.004) {
@@ -336,7 +366,6 @@ public final class AudioOutputEngine: @unchecked Sendable {
                 Float(src[((readFrame + frame) % cap) * ch + c])
             }
 
-            // Crossfaded skip of excess delay.
             var skip = 0
             if pendingSkipFrames > 0, fillFrames >= pendingSkipFrames + frames + Self.fadeFrames + 1 {
                 skip = pendingSkipFrames
@@ -344,7 +373,7 @@ public final class AudioOutputEngine: @unchecked Sendable {
             pendingSkipFrames = 0
 
             var produced = 0
-            var position = readFrac // fractional read position relative to readFrame
+            var position = readFrac
             let step = skip > 0 ? 1.0 : rate
             while produced < frames {
                 let i = Int(position)
@@ -381,7 +410,6 @@ public final class AudioOutputEngine: @unchecked Sendable {
             fillFrames -= used
 
             if produced < frames {
-                // Underrun: fade out what was written, then re-buffer with a larger margin.
                 let fade = min(Self.fadeFrames, produced)
                 for c in 0..<min(ch, abl.count) {
                     guard let dst = abl[c].mData?.assumingMemoryBound(to: Float.self) else { continue }
@@ -391,7 +419,6 @@ public final class AudioOutputEngine: @unchecked Sendable {
                 }
                 playing = false
                 readFrac = 0
-                underruns += 1
                 underrunBoostFrames = min(Int(sr * 0.08), underrunBoostFrames + Int(sr * 0.008))
             }
         }

@@ -10,7 +10,7 @@ public enum DSLocalizer {
 
 // MARK: - Console Platform & Capabilities
 
-public enum DSConsolePlatform: Int, Codable, CaseIterable, Sendable {
+public enum DSConsolePlatform: Int, Codable, Sendable {
     case ps4Unknown = 0
     case ps4Legacy8 = 800
     case ps4Legacy9 = 900
@@ -62,14 +62,6 @@ public enum DSConsolePowerState: String, Codable, Sendable {
     case unknown
     case ready
     case standby
-
-    public var localizedLabel: String {
-        switch self {
-        case .ready: return DSL("Allumée • Prête")
-        case .standby: return DSL("Mode repos")
-        case .unknown: return DSL("Hors ligne / Inconnu")
-        }
-    }
 }
 
 // MARK: - Video & Audio Profiles
@@ -123,15 +115,6 @@ public enum DSResolutionPreset: Int, Codable, CaseIterable, Identifiable, Sendab
         }
     }
 
-    public var defaultBitrateKbps: UInt32 {
-        switch self {
-        case .p360: return 2_500
-        case .p540: return 6_000
-        case .p720: return 12_000
-        case .p1080: return 22_000
-        }
-    }
-
     public var displayName: String {
         switch self {
         case .p360: return "360p (640×360)"
@@ -173,52 +156,38 @@ public struct DSVideoEncodingProfile: Codable, Equatable, Sendable {
     public var maxFPS: UInt32 { UInt32(frameRate.rawValue) }
 }
 
-public struct DSMediaMuteFlags: OptionSet, Codable, Sendable {
-    public let rawValue: Int
-    public init(rawValue: Int) { self.rawValue = rawValue }
-
-    public static let audioMuted = DSMediaMuteFlags(rawValue: 1 << 0)
-    public static let videoMuted = DSMediaMuteFlags(rawValue: 1 << 1)
-}
-
 // MARK: - Discovery & Paired Console Models
 
 public struct DSDiscoveredBeacon: Identifiable, Hashable, Sendable {
     public var id: String { hostID.isEmpty ? hostAddress : hostID }
     public var state: DSConsolePowerState
-    public var requestPort: UInt16
     public var hostAddress: String
     public var systemVersion: String
     public var discoveryProtocolVersion: String
     public var hostName: String
     public var hostType: String
     public var hostID: String
-    public var runningAppTitleID: String
     public var runningAppName: String
     public var lastSeenAt: Date
 
     public init(
         state: DSConsolePowerState,
-        requestPort: UInt16,
         hostAddress: String,
         systemVersion: String,
         discoveryProtocolVersion: String,
         hostName: String,
         hostType: String,
         hostID: String,
-        runningAppTitleID: String,
         runningAppName: String,
         lastSeenAt: Date = Date()
     ) {
         self.state = state
-        self.requestPort = requestPort
         self.hostAddress = hostAddress
         self.systemVersion = systemVersion
         self.discoveryProtocolVersion = discoveryProtocolVersion
         self.hostName = hostName
         self.hostType = hostType
         self.hostID = hostID
-        self.runningAppTitleID = runningAppTitleID
         self.runningAppName = runningAppName
         self.lastSeenAt = lastSeenAt
     }
@@ -250,10 +219,7 @@ public struct DSPairedConsole: Identifiable, Codable, Hashable, Sendable {
     public var serverNickname: String
     public var registKey: Data      // 16 bytes (padded with 0)
     public var morningKey: Data     // 16 bytes RP-Key
-    public var keyType: UInt32
     public var consolePasscode: String?
-    public var apSSID: String
-    public var apName: String
 
     public init(
         platform: DSConsolePlatform,
@@ -261,20 +227,18 @@ public struct DSPairedConsole: Identifiable, Codable, Hashable, Sendable {
         serverNickname: String,
         registKey: Data,
         morningKey: Data,
-        keyType: UInt32 = 0,
-        consolePasscode: String? = nil,
-        apSSID: String = "",
-        apName: String = ""
+        consolePasscode: String? = nil
     ) {
         self.platform = platform
         self.serverMAC = serverMAC
         self.serverNickname = serverNickname
         self.registKey = registKey
         self.morningKey = morningKey
-        self.keyType = keyType
         self.consolePasscode = consolePasscode
-        self.apSSID = apSSID
-        self.apName = apName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case platform, serverMAC, serverNickname, registKey, morningKey, consolePasscode
     }
 
     public init(from decoder: Decoder) throws {
@@ -284,14 +248,11 @@ public struct DSPairedConsole: Identifiable, Codable, Hashable, Sendable {
         self.serverNickname = (try? c.decodeIfPresent(String.self, forKey: .serverNickname)) ?? "PlayStation"
         self.registKey = (try? c.decodeIfPresent(Data.self, forKey: .registKey)) ?? Data(count: 16)
         self.morningKey = (try? c.decodeIfPresent(Data.self, forKey: .morningKey)) ?? Data(count: 16)
-        self.keyType = (try? c.decodeIfPresent(UInt32.self, forKey: .keyType)) ?? 0
         self.consolePasscode = try? c.decodeIfPresent(String.self, forKey: .consolePasscode)
-        self.apSSID = (try? c.decodeIfPresent(String.self, forKey: .apSSID)) ?? ""
-        self.apName = (try? c.decodeIfPresent(String.self, forKey: .apName)) ?? ""
     }
 
     public var macAddressHex: String {
-        serverMAC.map { String(format: "%02x", $0) }.joined()
+        serverMAC.hexLower
     }
 
     public var formattedMAC: String {
@@ -321,8 +282,6 @@ public struct DSGamepadButtons: OptionSet, Sendable, Hashable {
     public static let share     = DSGamepadButtons(rawValue: 1 << 13)
     public static let touchpad  = DSGamepadButtons(rawValue: 1 << 14)
     public static let psHome    = DSGamepadButtons(rawValue: 1 << 15)
-
-    public static let allCount = 16
 }
 
 public struct DSTouchPoint: Equatable, Sendable {
@@ -367,17 +326,21 @@ public struct DSGamepadState: Equatable, Sendable {
 
     @discardableResult
     public mutating func beginTouch(x: UInt16, y: UInt16) -> Int8 {
-        let assigned = Int8(nextTouchID & 0x7F)
-        nextTouchID = (nextTouchID &+ 1) & 0x7F
+        var candidate = Int8(nextTouchID % 127)
+        nextTouchID = (nextTouchID &+ 1) % 127
+        if candidate == touch0.id || candidate == touch1.id {
+            candidate = Int8(nextTouchID % 127)
+            nextTouchID = (nextTouchID &+ 1) % 127
+        }
         if !touch0.isActive {
-            touch0 = DSTouchPoint(id: assigned, x: x, y: y)
-            return assigned
+            touch0 = DSTouchPoint(id: candidate, x: x, y: y)
+            return candidate
         } else if !touch1.isActive {
-            touch1 = DSTouchPoint(id: assigned, x: x, y: y)
-            return assigned
+            touch1 = DSTouchPoint(id: candidate, x: x, y: y)
+            return candidate
         } else {
-            touch0 = DSTouchPoint(id: assigned, x: x, y: y)
-            return assigned
+            touch1 = DSTouchPoint(id: candidate, x: x, y: y)
+            return candidate
         }
     }
 
@@ -408,12 +371,20 @@ public struct DSGamepadState: Equatable, Sendable {
         out.rightStickX = abs(Int32(a.rightStickX)) >= abs(Int32(b.rightStickX)) ? a.rightStickX : b.rightStickX
         out.rightStickY = abs(Int32(a.rightStickY)) >= abs(Int32(b.rightStickY)) ? a.rightStickY : b.rightStickY
 
-        if a.touch0.isActive {
-            out.touch0 = a.touch0
-            out.touch1 = a.touch1.isActive ? a.touch1 : b.touch0
-        } else {
-            out.touch0 = b.touch0
-            out.touch1 = b.touch1
+        var activeTouches: [DSTouchPoint] = []
+        if a.touch0.isActive { activeTouches.append(a.touch0) }
+        if a.touch1.isActive { activeTouches.append(a.touch1) }
+        if b.touch0.isActive, activeTouches.count < 2 { activeTouches.append(b.touch0) }
+        if b.touch1.isActive, activeTouches.count < 2 { activeTouches.append(b.touch1) }
+        if activeTouches.count >= 1 {
+            out.touch0 = activeTouches[0]
+        }
+        if activeTouches.count >= 2 {
+            var second = activeTouches[1]
+            if second.id == out.touch0.id {
+                second.id = (out.touch0.id + 1) % 127
+            }
+            out.touch1 = second
         }
 
         // Motion comes from whichever side actually has sensor data (merging into an empty state
@@ -430,13 +401,6 @@ public struct DSGamepadState: Equatable, Sendable {
         gyroX != 0 || gyroY != 0 || gyroZ != 0 || accelX != 0 || accelY != 0 || accelZ != 1
             || orientX != 0 || orientY != 0 || orientZ != 0 || orientW != 1
     }
-}
-
-public enum DSAdaptiveIntensity: UInt8, Sendable {
-    case strong = 0
-    case medium = 1
-    case weak = 2
-    case off = 3
 }
 
 // MARK: - Session Events & Errors
@@ -476,7 +440,6 @@ public enum DSSessionTerminationReason: Sendable, Equatable {
 public enum DSSessionEvent: Sendable {
     case streamConnected
     case loginPasscodeRequested(previousIncorrect: Bool)
-    case natTraversalProgress(completed: Bool)
     case autoPaired(DSPairedConsole)
     case consoleNicknameResolved(String)
     case remoteKeyboardOpened(initialText: String)
@@ -485,12 +448,7 @@ public enum DSSessionEvent: Sendable {
     case rumbleChanged(left: UInt8, right: UInt8)
     case adaptiveTriggersUpdated(leftMode: UInt8, leftParams: [UInt8], rightMode: UInt8, rightParams: [UInt8])
     case lightbarUpdated(red: UInt8, green: UInt8, blue: UInt8)
-    case playerSlotChanged(UInt8)
-    case hapticIntensityChanged(DSAdaptiveIntensity)
-    case triggerIntensityChanged(DSAdaptiveIntensity)
-    case motionCalibrationResetRequested
     case videoContentProtected(Bool)
-    case fecUnrecoverableFrame(frameIndex: UInt16, idrRequested: Bool)
     case terminated(reason: DSSessionTerminationReason, detail: String?)
 }
 
@@ -501,7 +459,6 @@ public struct DSSessionConfiguration: Sendable {
     public var morningKey: Data
     public var videoProfile: DSVideoEncodingProfile
     public var autoDowngradeProfile: Bool
-    public var mediaMuteFlags: DSMediaMuteFlags
     public var enableKeyboard: Bool
     public var enableDualSenseFeatures: Bool
     public var requestIDROnFECFailure: Bool
@@ -517,7 +474,6 @@ public struct DSSessionConfiguration: Sendable {
         morningKey: Data,
         videoProfile: DSVideoEncodingProfile,
         autoDowngradeProfile: Bool = true,
-        mediaMuteFlags: DSMediaMuteFlags = [],
         enableKeyboard: Bool = true,
         enableDualSenseFeatures: Bool = true,
         requestIDROnFECFailure: Bool = true,
@@ -532,7 +488,6 @@ public struct DSSessionConfiguration: Sendable {
         self.morningKey = morningKey
         self.videoProfile = videoProfile
         self.autoDowngradeProfile = autoDowngradeProfile
-        self.mediaMuteFlags = mediaMuteFlags
         self.enableKeyboard = enableKeyboard
         self.enableDualSenseFeatures = enableDualSenseFeatures
         self.requestIDROnFECFailure = requestIDROnFECFailure
@@ -551,7 +506,6 @@ public enum DualStreamError: LocalizedError, Sendable {
     case authenticationFailed(String)
     case handshakeFailed(String)
     case pairingFailed(String)
-    case pairingRejected(code: UInt32, description: String)
     case disconnected(String)
     case canceled
 
@@ -566,7 +520,6 @@ public enum DualStreamError: LocalizedError, Sendable {
         case .authenticationFailed(let msg): return DSL(msg)
         case .handshakeFailed(let msg): return DSL(msg)
         case .pairingFailed(let msg): return DSL(msg)
-        case .pairingRejected(_, let desc): return DSL(desc)
         case .disconnected(let msg): return DSL(msg)
         case .canceled: return DSL("Opération annulée.")
         }
@@ -595,8 +548,6 @@ extension Data {
     public var hexLower: String {
         map { String(format: "%02x", $0) }.joined()
     }
-
-    public var hexString: String { hexLower }
 }
 
 // MARK: - Wrapping 16-bit & 32-bit Sequence Arithmetic (RFC 1982)
@@ -613,24 +564,4 @@ public enum DSSeq32 {
     @inline(__always) public static func lessThan(_ a: UInt32, _ b: UInt32) -> Bool { a != b && (b &- a) < 0x8000_0000 }
     @inline(__always) public static func lessOrEqual(_ a: UInt32, _ b: UInt32) -> Bool { a == b || lessThan(a, b) }
     @inline(__always) public static func greaterOrEqual(_ a: UInt32, _ b: UInt32) -> Bool { a == b || greaterThan(a, b) }
-}
-
-@inline(__always)
-public func dsSeq16GreaterThan(_ a: UInt16, _ b: UInt16) -> Bool {
-    a != b && (a &- b) < 0x8000
-}
-
-@inline(__always)
-public func dsSeq16LessThan(_ a: UInt16, _ b: UInt16) -> Bool {
-    a != b && (b &- a) < 0x8000
-}
-
-@inline(__always)
-public func dsSeq32GreaterThan(_ a: UInt32, _ b: UInt32) -> Bool {
-    a != b && (a &- b) < 0x8000_0000
-}
-
-@inline(__always)
-public func dsSeq32LessThan(_ a: UInt32, _ b: UInt32) -> Bool {
-    a != b && (b &- a) < 0x8000_0000
 }

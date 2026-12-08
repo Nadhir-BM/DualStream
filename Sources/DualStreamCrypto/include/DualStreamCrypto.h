@@ -62,12 +62,6 @@ int ds_secp256k1_generate_keypair(
     uint8_t public_key_out[65]
 );
 
-/// Computes the public key for a known 32-byte secp256k1 private key (deterministic testing & validation).
-int ds_secp256k1_public_from_private(
-    const uint8_t private_key[32],
-    uint8_t public_key_out[65]
-);
-
 /// Performs secp256k1 ECDH scalar multiplication against a 65-byte uncompressed peer public point,
 /// validating curve membership and writing the 32-byte big-endian shared X coordinate.
 int ds_secp256k1_compute_shared_secret(

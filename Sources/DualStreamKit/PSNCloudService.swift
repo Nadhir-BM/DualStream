@@ -73,8 +73,10 @@ public enum DSPSNCloudService {
     private static let clientID = "ba495a24-818c-472b-b12d-ff231c1b5745"
     private static let clientSecret = "mvaiZkRsAsI1IBkY"
     public static let redirectURI = "https://remoteplay.dl.playstation.net/remoteplay/redirect"
+    private static let authorizeEndpoint = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize"
     private static let tokenEndpoint = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token"
     private static let scopes = "psn:clientapp referenceDataService:countryConfig.read pushNotification:webSocket.desktop.connect sessionManager:remotePlaySession.system.update"
+    private static let requestTimeout: TimeInterval = 15
 
     private static var basicAuthorizationHeader: String {
         let raw = "\(clientID):\(clientSecret)"
@@ -84,10 +86,15 @@ public enum DSPSNCloudService {
     /// Generates an official Remote Play OAuth2 login URL with unique client DUID.
     public static func buildLoginURL() -> URL {
         var rand = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, rand.count, &rand)
+        if SecRandomCopyBytes(kSecRandomDefault, rand.count, &rand) != errSecSuccess {
+            for i in 0..<rand.count { rand[i] = UInt8.random(in: 0...255) }
+        }
         let duid = "0000000700410080" + rand.map { String(format: "%02x", $0) }.joined()
 
-        var comps = URLComponents(string: "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize")!
+        var comps = URLComponents()
+        comps.scheme = "https"
+        comps.host = "auth.api.sonyentertainmentnetwork.com"
+        comps.path = "/2.0/oauth/authorize"
         comps.queryItems = [
             URLQueryItem(name: "service_entity", value: "urn:service-entity:psn"),
             URLQueryItem(name: "response_type", value: "code"),
@@ -103,22 +110,32 @@ public enum DSPSNCloudService {
             URLQueryItem(name: "prompt", value: "always"),
             URLQueryItem(name: "PlatformPrivacyWs1", value: "minimal")
         ]
-        return comps.url!
+        return comps.url ?? URL(fileURLWithPath: "/")
     }
 
-    /// Extracts OAuth2 `code` parameter from the redirected URL or raw pasted code string.
+    /// Extracts OAuth2 `code` parameter from the redirected URL (with or without scheme) or raw pasted code string.
     public static func extractAuthorizationCode(from urlOrString: String) -> String? {
         let trimmed = urlOrString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        if let url = URL(string: trimmed),
-           let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-           let code = comps.queryItems?.first(where: { $0.name == "code" })?.value,
-           !code.isEmpty {
-            return code
+        let candidates = trimmed.contains("://") ? [trimmed] : ["https://\(trimmed)", trimmed]
+        for candidate in candidates {
+            if (candidate.contains("?") || candidate.contains("code=")),
+               let url = URL(string: candidate),
+               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let code = comps.queryItems?.first(where: { $0.name == "code" })?.value,
+               !code.isEmpty {
+                return code
+            }
         }
 
-        if !trimmed.contains("://") && !trimmed.contains(" ") && trimmed.count >= 4 {
+        if !trimmed.contains("://")
+            && !trimmed.contains(" ")
+            && !trimmed.contains("/")
+            && !trimmed.contains("?")
+            && !trimmed.contains("&")
+            && !trimmed.contains("=")
+            && trimmed.count >= 4 {
             return trimmed
         }
         return nil
@@ -133,13 +150,26 @@ public enum DSPSNCloudService {
         return bytes.base64EncodedString()
     }
 
+    private static func parseExpiresIn(_ raw: Any?) -> TimeInterval {
+        if let i = raw as? Int, i > 0 { return TimeInterval(i) }
+        if let n = raw as? NSNumber, n.doubleValue > 0 { return n.doubleValue }
+        if let s = raw as? String, let d = Double(s), d > 0 { return d }
+        return 3600
+    }
+
+    private static func parseDecimalString(_ raw: Any?) -> String? {
+        if let s = raw as? String, !s.isEmpty { return s }
+        if let n = raw as? NSNumber { return n.stringValue }
+        return nil
+    }
+
     /// Exchanges an authorization `code` for access/refresh tokens and resolves the 8-byte PSN Account ID.
     public static func exchangeAuthorizationCode(_ code: String) async throws -> DSPSNCredentials {
         guard let url = URL(string: tokenEndpoint) else {
             throw DualStreamError.invalidState("Endpoint OAuth PSN invalide")
         }
 
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: requestTimeout)
         req.httpMethod = "POST"
         req.setValue(basicAuthorizationHeader, forHTTPHeaderField: "Authorization")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -155,22 +185,23 @@ public enum DSPSNCloudService {
 
         let (tokenData, tokenResp) = try await URLSession.shared.data(for: req)
         guard let http = tokenResp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw DualStreamError.pairingFailed("Échec d'authentification OAuth PSN")
+            throw DualStreamError.authenticationFailed("Échec d'authentification OAuth PSN")
         }
 
         guard let json = try JSONSerialization.jsonObject(with: tokenData) as? [String: Any],
               let accessToken = json["access_token"] as? String,
               let refreshToken = json["refresh_token"] as? String else {
-            throw DualStreamError.pairingFailed("Jetons OAuth PSN absents de la réponse")
+            throw DualStreamError.authenticationFailed("Jetons OAuth PSN absents de la réponse")
         }
-        let expiresIn = (json["expires_in"] as? Int) ?? 3600
-        let expiresAt = Date().addingTimeInterval(TimeInterval(expiresIn))
+        let expiresAt = Date().addingTimeInterval(parseExpiresIn(json["expires_in"]))
 
-        // Query token info endpoint to retrieve numeric `user_id`
-        guard let infoURL = URL(string: "\(tokenEndpoint)/\(accessToken)") else {
-            throw DualStreamError.pairingFailed("URL de vérification du jeton PSN invalide")
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        let encodedToken = accessToken.addingPercentEncoding(withAllowedCharacters: allowed) ?? accessToken
+        guard let infoURL = URL(string: "\(tokenEndpoint)/\(encodedToken)") else {
+            throw DualStreamError.authenticationFailed("URL de vérification du jeton PSN invalide")
         }
-        var infoReq = URLRequest(url: infoURL)
+        var infoReq = URLRequest(url: infoURL, timeoutInterval: requestTimeout)
         infoReq.httpMethod = "GET"
         infoReq.setValue(basicAuthorizationHeader, forHTTPHeaderField: "Authorization")
         infoReq.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -178,9 +209,9 @@ public enum DSPSNCloudService {
         let (infoData, infoResp) = try await URLSession.shared.data(for: infoReq)
         guard let infoHTTP = infoResp as? HTTPURLResponse, (200...299).contains(infoHTTP.statusCode),
               let infoJSON = try JSONSerialization.jsonObject(with: infoData) as? [String: Any],
-              let userIDStr = infoJSON["user_id"] as? String,
+              let userIDStr = parseDecimalString(infoJSON["user_id"]),
               let accountIDB64 = encodeAccountIDBase64(fromDecimalUserID: userIDStr) else {
-            throw DualStreamError.pairingFailed("Impossible d'extraire l'identifiant PSN (Account ID)")
+            throw DualStreamError.authenticationFailed("Impossible d'extraire l'identifiant PSN (Account ID)")
         }
 
         return DSPSNCredentials(
@@ -198,7 +229,7 @@ public enum DSPSNCloudService {
             throw DualStreamError.invalidState("Endpoint OAuth PSN invalide")
         }
 
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: requestTimeout)
         req.httpMethod = "POST"
         req.setValue(basicAuthorizationHeader, forHTTPHeaderField: "Authorization")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -212,19 +243,24 @@ public enum DSPSNCloudService {
         req.httpBody = Data((form.percentEncodedQuery ?? "").utf8)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+        guard let http = resp as? HTTPURLResponse else {
+            throw DualStreamError.networkFailure("Réponse réseau invalide lors du renouvellement PSN")
+        }
+        if http.statusCode == 400 || http.statusCode == 401 || http.statusCode == 403 {
+            throw DualStreamError.authenticationFailed("Session PSN expirée, veuillez vous reconnecter")
+        }
+        guard (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accessToken = json["access_token"] as? String else {
-            throw DualStreamError.pairingFailed("Échec du renouvellement du jeton PSN")
+            throw DualStreamError.networkFailure("Échec temporaire du renouvellement du jeton PSN (HTTP \(http.statusCode))")
         }
 
         let newRefresh = (json["refresh_token"] as? String) ?? existing.refreshToken
-        let expiresIn = (json["expires_in"] as? Int) ?? 3600
 
         return DSPSNCredentials(
             accessToken: accessToken,
             refreshToken: newRefresh,
-            expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn)),
+            expiresAt: Date().addingTimeInterval(parseExpiresIn(json["expires_in"])),
             accountIDBase64: existing.accountIDBase64,
             userIDDecimal: existing.userIDDecimal
         )
@@ -232,20 +268,27 @@ public enum DSPSNCloudService {
 
     /// Lists PlayStation 5 & PlayStation 4 consoles registered to the signed-in PSN account via Sony Cloud Navigation API.
     public static func fetchCloudConsoles(accessToken: String) async throws -> [DSCloudConsoleEntry] {
-        async let ps5Result = Result(catching: { try await fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS5", isPS5: true) })
-        async let ps4Result = Result(catching: { try await fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS4", isPS5: false) })
+        async let ps5Result = Result(catchingAsync: { try await fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS5", isPS5: true) })
+        async let ps4Result = Result(catchingAsync: { try await fetchCloudConsoles(accessToken: accessToken, platformQuery: "PS4", isPS5: false) })
         let (ps5, ps4) = await (ps5Result, ps4Result)
 
-        // PSN answers 400 to one platform query on some accounts (e.g. no PS4): one success is enough.
         var combined: [DSCloudConsoleEntry] = []
+        var authError: Error?
         var firstError: Error?
         for result in [ps5, ps4] {
             switch result {
-            case .success(let entries): combined += entries
-            case .failure(let error): firstError = firstError ?? error
+            case .success(let entries):
+                combined += entries
+            case .failure(let error):
+                if case DualStreamError.authenticationFailed = error {
+                    authError = error
+                }
+                firstError = firstError ?? error
             }
         }
+        if let authError, combined.isEmpty { throw authError }
         if case .failure = ps5, case .failure = ps4, let firstError { throw firstError }
+
         var seen = Set<String>()
         var deduped: [DSCloudConsoleEntry] = []
         for entry in combined {
@@ -265,7 +308,7 @@ public enum DSPSNCloudService {
         let urlStr = "https://web.np.playstation.com/api/cloudAssistedNavigation/v2/users/me/clients?platform=\(platformQuery)&includeFields=device&limit=10&offset=0"
         guard let url = URL(string: urlStr) else { return [] }
 
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: requestTimeout)
         req.httpMethod = "GET"
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -286,9 +329,20 @@ public enum DSPSNCloudService {
         var entries: [DSCloudConsoleEntry] = []
         for item in clients {
             let device = item["device"] as? [String: Any]
-            let duid = (item["duid"] as? String)
-                ?? (device?["duid"] as? String)
-                ?? UUID().uuidString
+            let rawMac = (item["macAddress"] as? String)
+                ?? (device?["macAddress"] as? String)
+                ?? ""
+            let mac = rawMac
+                .replacingOccurrences(of: ":", with: "")
+                .replacingOccurrences(of: "-", with: "")
+                .lowercased()
+            let rawDuid = ((item["duid"] as? String) ?? (device?["duid"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // Never invent a random UUID: holepunch requires a real DUID; cards need deterministic identity.
+            guard !rawDuid.isEmpty || !mac.isEmpty else { continue }
+            let duid = rawDuid.isEmpty ? "mac-\(mac)" : rawDuid
+
             let rawName = (item["name"] as? String)
                 ?? (device?["name"] as? String)
                 ?? (device?["modelName"] as? String)
@@ -300,13 +354,7 @@ public enum DSPSNCloudService {
                 ?? (device?["status"] as? String)
                 ?? (item["onlineStatus"] as? String)
                 ?? "unknown"
-            let rawMac = (item["macAddress"] as? String)
-                ?? (device?["macAddress"] as? String)
-                ?? ""
-            let mac = rawMac
-                .replacingOccurrences(of: ":", with: "")
-                .replacingOccurrences(of: "-", with: "")
-                .lowercased()
+
             entries.append(DSCloudConsoleEntry(
                 duid: duid,
                 name: name,
@@ -319,8 +367,8 @@ public enum DSPSNCloudService {
     }
 }
 
-extension Result where Failure == Error {
-    init(catching body: () async throws -> Success) async {
+fileprivate extension Result where Failure == Error {
+    init(catchingAsync body: () async throws -> Success) async {
         do { self = .success(try await body()) } catch { self = .failure(error) }
     }
 }

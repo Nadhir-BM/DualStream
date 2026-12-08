@@ -1,6 +1,33 @@
 import SwiftUI
 import AppKit
-import DualStreamKit
+
+private struct StreamWindowReader: NSViewRepresentable {
+    let onWindowResolved: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WindowTrackingNSView()
+        view.onWindowChanged = onWindowResolved
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let tracking = nsView as? WindowTrackingNSView {
+            tracking.onWindowChanged = onWindowResolved
+        }
+    }
+
+    private final class WindowTrackingNSView: NSView {
+        var onWindowChanged: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let win = window
+            DispatchQueue.main.async { [weak self] in
+                self?.onWindowChanged?(win)
+            }
+        }
+    }
+}
 
 public struct StreamStageView: View {
     @EnvironmentObject private var appState: AppState
@@ -12,6 +39,7 @@ public struct StreamStageView: View {
     @State private var passcodeDraft: String = ""
     @State private var keyboardDraft: String = ""
     @State private var lastHUDRevealTime: CFAbsoluteTime = 0
+    @State private var streamWindow: NSWindow?
 
     public init() {}
 
@@ -76,6 +104,11 @@ public struct StreamStageView: View {
                 passcodeOverlay
             }
         }
+        .background(
+            StreamWindowReader { win in
+                streamWindow = win
+            }
+        )
         .onContinuousHover { phase in
             if case .active = phase {
                 revealHUDTemporarily()
@@ -83,6 +116,7 @@ public struct StreamStageView: View {
         }
         .onAppear {
             revealHUDTemporarily()
+            keyboardDraft = appState.remoteKeyboardText
             // Nothing to show (connection refused before the window opened): close right away.
             if !appState.isStreaming && !appState.isConnecting {
                 DispatchQueue.main.async { dismiss() }
@@ -90,7 +124,7 @@ public struct StreamStageView: View {
             }
             if appState.settings.preferences.startInFullscreen {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    if let window = NSApp.keyWindow, !window.styleMask.contains(.fullScreen) {
+                    if let window = streamWindow, !window.styleMask.contains(.fullScreen) {
                         window.toggleFullScreen(nil)
                     }
                 }
@@ -104,8 +138,15 @@ public struct StreamStageView: View {
             }
         }
         .onDisappear {
+            hideHUDWorkItem?.cancel()
+            hideHUDWorkItem = nil
             if appState.isStreaming || appState.isConnecting {
                 appState.disconnect(enterStandby: false)
+            }
+        }
+        .onChange(of: appState.isRemoteKeyboardOpen) { _, opened in
+            if opened {
+                keyboardDraft = appState.remoteKeyboardText
             }
         }
         .onChange(of: appState.remoteKeyboardText) { _, newValue in
@@ -176,7 +217,7 @@ public struct StreamStageView: View {
                     appState.sendPSButton()
                 }
                 hudButton(icon: "arrow.up.left.and.arrow.down.right", help: "Plein écran") {
-                    NSApp.keyWindow?.toggleFullScreen(nil)
+                    (streamWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil)
                 }
 
                 Divider().frame(height: 16).overlay(.white.opacity(0.25))

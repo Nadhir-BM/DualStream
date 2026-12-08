@@ -8,17 +8,23 @@ public struct ManualConsoleEntry: Identifiable, Codable, Hashable, Sendable {
     public var displayName: String?
     /// Remote Play ports published shifted (49295…) because the box cannot forward 9295 & co.
     public var portsShifted: Bool?
+    /// Exact external port offset when shifted (defaults to 40000 when nil and `portsShifted == true`).
+    public var portOffset: UInt16?
 
     public init(
         id: UUID = UUID(),
         hostAddress: String,
         registeredMAC: Data? = nil,
-        displayName: String? = nil
+        displayName: String? = nil,
+        portsShifted: Bool? = nil,
+        portOffset: UInt16? = nil
     ) {
         self.id = id
         self.hostAddress = hostAddress
         self.registeredMAC = registeredMAC
         self.displayName = displayName
+        self.portsShifted = portsShifted
+        self.portOffset = portOffset
     }
 }
 
@@ -37,7 +43,6 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
     public var manualEntryID: UUID?
     public var isAvailableOnLAN: Bool
     public var isCloudLinked: Bool
-    public var cloudStatus: String?
 
     public init(
         id: String,
@@ -53,8 +58,7 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
         isManual: Bool = false,
         manualEntryID: UUID? = nil,
         isAvailableOnLAN: Bool = false,
-        isCloudLinked: Bool = false,
-        cloudStatus: String? = nil
+        isCloudLinked: Bool = false
     ) {
         self.id = id
         self.hostAddress = hostAddress
@@ -70,7 +74,6 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
         self.manualEntryID = manualEntryID
         self.isAvailableOnLAN = isAvailableOnLAN
         self.isCloudLinked = isCloudLinked
-        self.cloudStatus = cloudStatus
     }
 
     public var isPaired: Bool {

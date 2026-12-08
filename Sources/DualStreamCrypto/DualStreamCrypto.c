@@ -1,7 +1,7 @@
+#define __STDC_WANT_LIB_EXT1__ 1
 #include "DualStreamCrypto.h"
 
 #include <Security/SecRandom.h>
-#include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
@@ -268,7 +268,7 @@ int ds_reed_solomon_encode(
     if (!shard_buffer || shard_size == 0 || stride < shard_size || data_shards == 0 || parity_shards == 0) {
         return -1;
     }
-    if (data_shards + parity_shards > 256) {
+    if ((uint64_t)data_shards + (uint64_t)parity_shards > 256ULL) {
         return -1;
     }
 
@@ -297,8 +297,8 @@ int ds_reed_solomon_reconstruct(
     if (!shard_buffer || !shard_present || shard_size == 0 || stride < shard_size || data_shards == 0) {
         return -1;
     }
-    uint32_t total_shards = data_shards + parity_shards;
-    if (total_shards > 256) {
+    uint64_t total_shards64 = (uint64_t)data_shards + (uint64_t)parity_shards;
+    if (total_shards64 > 256ULL) {
         return -1;
     }
 
@@ -770,7 +770,7 @@ static int ds_secp_is_on_curve(const ds_fe256 *x, const ds_fe256 *y) {
     return ds_fe_cmp(&lhs, &rhs) == 0;
 }
 
-int ds_secp256k1_public_from_private(
+static int ds_secp256k1_public_from_private(
     const uint8_t private_key[32],
     uint8_t public_key_out[65]
 ) {
@@ -779,7 +779,9 @@ int ds_secp256k1_public_from_private(
     }
     ds_fe256 k, px, py;
     ds_fe_from_be(&k, private_key);
-    if (ds_secp_scalar_mult(&px, &py, &k, &DS_SECP_GX, &DS_SECP_GY) != 0) {
+    int rc = ds_secp_scalar_mult(&px, &py, &k, &DS_SECP_GX, &DS_SECP_GY);
+    memset_s(&k, sizeof(k), 0, sizeof(k));
+    if (rc != 0) {
         return -2;
     }
     public_key_out[0] = 0x04;
@@ -825,14 +827,19 @@ int ds_secp256k1_compute_shared_secret(
     ds_fe_from_be(&qy, peer_public_key + 33);
 
     if (!ds_secp_is_on_curve(&qx, &qy)) {
+        memset_s(&k, sizeof(k), 0, sizeof(k));
         return -3;
     }
 
-    if (ds_secp_scalar_mult(&sx, NULL, &k, &qx, &qy) != 0) {
+    int rc = ds_secp_scalar_mult(&sx, NULL, &k, &qx, &qy);
+    memset_s(&k, sizeof(k), 0, sizeof(k));
+    if (rc != 0) {
+        memset_s(&sx, sizeof(sx), 0, sizeof(sx));
         return -4;
     }
 
     ds_fe_to_be(&sx, shared_secret_out);
+    memset_s(&sx, sizeof(sx), 0, sizeof(sx));
     return 0;
 }
 
@@ -867,10 +874,16 @@ int ds_tune_realtime_udp_socket(int sockfd, bool dont_fragment) {
 
     int tos = IPTOS_LOWDELAY;
     (void)setsockopt(sockfd, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+#ifdef IPV6_TCLASS
+    (void)setsockopt(sockfd, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof(tos));
+#endif
 
-#ifdef IP_DONTFRAG
     int df = dont_fragment ? 1 : 0;
+#ifdef IP_DONTFRAG
     (void)setsockopt(sockfd, IPPROTO_IP, IP_DONTFRAG, &df, sizeof(df));
+#endif
+#ifdef IPV6_DONTFRAG
+    (void)setsockopt(sockfd, IPPROTO_IPV6, IPV6_DONTFRAG, &df, sizeof(df));
 #endif
 
     return 0;
@@ -899,20 +912,20 @@ void ds_elevate_realtime_thread(const char *thread_label) {
 
     /* Best-effort Mach time-constraint promotion for 60/120 Hz packet pacing */
     mach_timebase_info_data_t tb = {0};
-    if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.denom > 0) {
-        uint64_t ns_to_abs = (uint64_t)tb.denom / (uint64_t)(tb.numer ? tb.numer : 1);
-        if (ns_to_abs == 0) ns_to_abs = 1;
+    if (mach_timebase_info(&tb) == KERN_SUCCESS && tb.numer > 0 && tb.denom > 0) {
         thread_time_constraint_policy_data_t policy;
         policy.period      = (uint32_t)(2000000ULL * tb.denom / tb.numer); /* 2.0 ms period */
         policy.computation = (uint32_t)(500000ULL  * tb.denom / tb.numer); /* 0.5 ms budget */
         policy.constraint  = (uint32_t)(1500000ULL * tb.denom / tb.numer); /* 1.5 ms deadline */
         policy.preemptible = TRUE;
+        mach_port_t self_thread = mach_thread_self();
         (void)thread_policy_set(
-            mach_thread_self(),
+            self_thread,
             THREAD_TIME_CONSTRAINT_POLICY,
             (thread_policy_t)&policy,
             THREAD_TIME_CONSTRAINT_POLICY_COUNT
         );
+        (void)mach_port_deallocate(mach_task_self(), self_thread);
     }
 }
 

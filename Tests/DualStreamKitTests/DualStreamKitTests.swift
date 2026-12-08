@@ -194,7 +194,6 @@ final class DualStreamKitTests: XCTestCase {
         for (uIdx, dataLen) in arrivals {
             slab.withUnsafeBufferPointer { buf in
                 let unit = DSTakionMediaUnit(
-                    packetIndex: UInt16(uIdx),
                     frameIndex: 1,
                     unitIndex: UInt16(uIdx),
                     unitsInFrameTotal: UInt16(k + m),
@@ -202,11 +201,7 @@ final class DualStreamKitTests: XCTestCase {
                     codec: 0,
                     isVideo: true,
                     isHaptics: false,
-                    hasNALUInfo: true,
-                    wordAt0x18: 0,
                     adaptiveStreamIndex: 0,
-                    byteAt0x2C: 0,
-                    keyPosition: 0,
                     payloadPtr: buf.baseAddress! + uIdx * stride,
                     payloadCount: dataLen
                 )
@@ -237,7 +232,6 @@ final class DualStreamKitTests: XCTestCase {
         bytes += (0..<24).map { UInt8(truncatingIfNeeded: Int(frame) &* 31 &+ $0) }
         bytes.withUnsafeBufferPointer { buf in
             let mu = DSTakionMediaUnit(
-                packetIndex: frame &* 8 &+ unit,
                 frameIndex: frame,
                 unitIndex: unit,
                 unitsInFrameTotal: sourceUnits,
@@ -245,11 +239,7 @@ final class DualStreamKitTests: XCTestCase {
                 codec: 0,
                 isVideo: true,
                 isHaptics: false,
-                hasNALUInfo: true,
-                wordAt0x18: 0,
                 adaptiveStreamIndex: 0,
-                byteAt0x2C: 0,
-                keyPosition: 0,
                 payloadPtr: buf.baseAddress!,
                 payloadCount: buf.count
             )
@@ -322,19 +312,24 @@ final class DualStreamKitTests: XCTestCase {
         let enc = try XCTUnwrap(encoder)
         defer { AudioConverterDispose(enc) }
 
-        final class Source { var samples: [Int16] = []; var position = 0 }
-        let source = Source()
-        source.samples = (0..<(48_000 * 2)).map { i in
-            Int16(12_000 * sin(2 * Double.pi * 440 * Double(i / 2) / rate))
+        final class Source {
+            var samples: UnsafeMutableBufferPointer<Int16>
+            var position = 0
+            init(count: Int) {
+                self.samples = UnsafeMutableBufferPointer<Int16>.allocate(capacity: count)
+            }
+            deinit { samples.deallocate() }
+        }
+        let source = Source(count: 48_000 * 2)
+        for i in 0..<source.samples.count {
+            source.samples[i] = Int16(12_000 * sin(2 * Double.pi * 440 * Double(i / 2) / rate))
         }
         let inputProc: AudioConverterComplexInputDataProc = { _, count, data, _, user in
             let src = Unmanaged<Source>.fromOpaque(user!).takeUnretainedValue()
             let remaining = (src.samples.count - src.position) / 2
             guard remaining > 0 else { count.pointee = 0; return 1 }
             let take = min(Int(count.pointee), remaining)
-            src.samples.withUnsafeMutableBufferPointer {
-                data.pointee.mBuffers.mData = UnsafeMutableRawPointer($0.baseAddress! + src.position)
-            }
+            data.pointee.mBuffers.mData = UnsafeMutableRawPointer(src.samples.baseAddress! + src.position)
             data.pointee.mBuffers.mDataByteSize = UInt32(take * 4)
             data.pointee.mBuffers.mNumberChannels = 2
             count.pointee = UInt32(take)
@@ -346,12 +341,13 @@ final class DualStreamKitTests: XCTestCase {
             var out = [UInt8](repeating: 0, count: 1500)
             var desc = AudioStreamPacketDescription()
             var packetCount: UInt32 = 1
-            _ = out.withUnsafeMutableBytes { raw -> OSStatus in
+            let status = out.withUnsafeMutableBytes { raw -> OSStatus in
                 var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
                     mNumberChannels: 2, mDataByteSize: 1500, mData: raw.baseAddress))
                 return AudioConverterFillComplexBuffer(
                     enc, inputProc, Unmanaged.passUnretained(source).toOpaque(), &packetCount, &list, &desc)
             }
+            XCTAssertEqual(status, noErr)
             guard packetCount == 1 else { break }
             let start = Int(desc.mStartOffset)
             packets.append(Array(out[start..<(start + Int(desc.mDataByteSize))]))
@@ -359,7 +355,7 @@ final class DualStreamKitTests: XCTestCase {
         XCTAssertEqual(packets.count, 60)
 
         let receiver = DSOpusAudioReceiver()
-        receiver.configure(with: DSAudioStreamHeader(channels: 2, bitsPerSample: 16, sampleRate: 48_000, samplesPerFrame: 480))
+        receiver.configure(with: DSAudioStreamHeader(channels: 2, sampleRate: 48_000, samplesPerFrame: 480))
         var decodedFrames = 0
         var loudPackets = 0
         receiver.onPCMDecoded = { pcm, frames in
@@ -371,10 +367,10 @@ final class DualStreamKitTests: XCTestCase {
         for (index, packet) in packets.enumerated() where packet.count <= 255 {
             packet.withUnsafeBufferPointer { buf in
                 let unit = DSTakionMediaUnit(
-                    packetIndex: UInt16(index), frameIndex: UInt16(index + 1), unitIndex: 0,
+                    frameIndex: UInt16(index + 1), unitIndex: 0,
                     unitsInFrameTotal: 1, unitsInFrameFEC: UInt16(packet.count) << 8 | 1,
-                    codec: 5, isVideo: false, isHaptics: false, hasNALUInfo: false,
-                    wordAt0x18: 0, adaptiveStreamIndex: 0, byteAt0x2C: 0, keyPosition: 0,
+                    codec: 5, isVideo: false, isHaptics: false,
+                    adaptiveStreamIndex: 0,
                     payloadPtr: buf.baseAddress!, payloadCount: packet.count)
                 receiver.ingestMediaUnit(unit)
             }
@@ -393,5 +389,109 @@ final class DualStreamKitTests: XCTestCase {
         XCTAssertEqual(merged.accelZ, -1)
         let withKeyboard = DSGamepadState.merged(merged, DSGamepadState())
         XCTAssertEqual(withKeyboard.gyroX, 1.5)
+    }
+
+    func testStreamCipher64BitCarryPropagation() throws {
+        let nonce = Data((0..<16).map { UInt8($0 + 1) })
+        let secret = Data((0..<32).map { UInt8($0 * 3 + 7) })
+        let a = try DSStreamCipher(streamIndex: 1, handshakeKey: nonce, sharedSecret: secret)
+        let b = try DSStreamCipher(streamIndex: 1, handshakeKey: nonce, sharedSecret: secret)
+
+        // Position near 2^32 boundary and verify deterministic round-trip across high key positions
+        let pos: UInt64 = 0x0000_0001_0000_0040
+        var payload = Data("CarryPropagationTestPayload-1234567890".utf8)
+        let original = payload
+        try a.transform(&payload, keyPosition: pos)
+        XCTAssertNotEqual(payload, original)
+        try b.transform(&payload, keyPosition: pos)
+        XCTAssertEqual(payload, original)
+    }
+
+    func testMalformedProtobufVarintDoesNotCrash() {
+        // Field 1, wire type 2 (length-delimited), varint length = UInt64.max (10 bytes of 0xFF/0x01)
+        var malformed = Data([0x0A])
+        malformed.append(contentsOf: [UInt8](repeating: 0xFF, count: 9))
+        malformed.append(0x01)
+        malformed.append(contentsOf: [0x01, 0x02, 0x03])
+        XCTAssertNil(TakionWireProtobuf.decode(malformed))
+    }
+
+    func testRUDPChannelParsesExact8ByteFinishAndRejectsTruncated() {
+        // 0xC008 = 0xC000 | 8 bytes, magic 0x244F244F, type 0x0100
+        let finishBytes: [UInt8] = [0xC0, 0x08, 0x24, 0x4F, 0x24, 0x4F, 0x01, 0x00]
+        let parsed = DSRUDPChannel.parse(finishBytes)
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(parsed.first?.type, 0x0100)
+        XCTAssertEqual(parsed.first?.data.count, 0)
+
+        let badMagic: [UInt8] = [0xC0, 0x08, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]
+        XCTAssertTrue(DSRUDPChannel.parse(badMagic).isEmpty)
+
+        // Declared length 16 bytes, but only 8 bytes present -> must be rejected
+        let truncatedCtrl: [UInt8] = [0xC0, 0x10, 0x24, 0x4F, 0x24, 0x4F, 0x02, 0x00]
+        XCTAssertTrue(DSRUDPChannel.parse(truncatedCtrl).isEmpty)
+    }
+
+    func testRemotePortMapNormalizationAndOverflowGuard() {
+        DSRemotePortMap.setShiftedHosts(["  EXAMPLE.COM  "])
+        XCTAssertEqual(DSRemotePortMap.port(9295, host: "example.com"), 49295)
+        DSRemotePortMap.setHostOffset(16384, for: "Example.COM")
+        XCTAssertEqual(DSRemotePortMap.port(9295, host: "example.com"), 25679)
+        XCTAssertEqual(DSRemotePortMap.shifted(60000, offset: 40000), 60000)
+        DSRemotePortMap.setHostOffset(nil, for: "example.com")
+        DSRemotePortMap.setShiftedHosts([])
+    }
+
+    func testPSNCloudServiceAuthCodeExtraction() {
+        let full = "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=abc123XYZ&cid=foo"
+        XCTAssertEqual(DSPSNCloudService.extractAuthorizationCode(from: full), "abc123XYZ")
+        let noScheme = "remoteplay.dl.playstation.net/remoteplay/redirect?code=xyz987"
+        XCTAssertEqual(DSPSNCloudService.extractAuthorizationCode(from: noScheme), "xyz987")
+        XCTAssertEqual(DSPSNCloudService.extractAuthorizationCode(from: "rawcode42"), "rawcode42")
+        XCTAssertNil(DSPSNCloudService.extractAuthorizationCode(from: "   "))
+        XCTAssertNotNil(DSPSNCloudService.encodeAccountIDBase64(fromDecimalUserID: "12345678901234567"))
+        XCTAssertNil(DSPSNCloudService.encodeAccountIDBase64(fromDecimalUserID: "not-a-number"))
+    }
+
+    func testGamepadTouchIDWrapAndTwoTouchMerge() {
+        var pad = DSGamepadState()
+        let id1 = pad.beginTouch(x: 100, y: 100)
+        pad.touch0.id = 126
+        let id2 = pad.beginTouch(x: 200, y: 200)
+        XCTAssertNotEqual(id1, 127)
+        XCTAssertNotEqual(id2, 126)
+
+        var a = DSGamepadState()
+        a.touch0 = DSTouchPoint(id: 5, x: 10, y: 20)
+        var b = DSGamepadState()
+        b.touch0 = DSTouchPoint(id: 5, x: 300, y: 400)
+        b.touch1 = DSTouchPoint(id: 6, x: 500, y: 600)
+        let merged = DSGamepadState.merged(a, b)
+        XCTAssertTrue(merged.touch0.isActive)
+        XCTAssertTrue(merged.touch1.isActive)
+        XCTAssertNotEqual(merged.touch0.id, merged.touch1.id)
+    }
+
+    func testVideoAssemblerRejectsCorruptedPaddingAndExpiresStaleFrames() {
+        let assembler = DSVideoFrameAssembler(codec: .hevc, requestIDROnFECFailure: true)
+        var corruptCount = 0
+        assembler.onCorruptFrameRange = { _, _ in corruptCount += 1 }
+
+        // Corrupted 2-byte padding (0xFFFF = 65535 > 2048) must be rejected safely without crashing
+        let badBytes = [UInt8](repeating: 0xFF, count: 16)
+        badBytes.withUnsafeBufferPointer { buf in
+            let unit = DSTakionMediaUnit(
+                frameIndex: 10, unitIndex: 0, unitsInFrameTotal: 1, unitsInFrameFEC: 0,
+                codec: 0, isVideo: true, isHaptics: false, adaptiveStreamIndex: 0,
+                payloadPtr: buf.baseAddress!, payloadCount: buf.count
+            )
+            assembler.ingestMediaUnit(unit)
+        }
+
+        // Feed half of frame 11, then verify pollTimeouts expires it after 45ms even with no newer frame
+        feedShard(assembler, frame: 11, unit: 0, sourceUnits: 2)
+        Thread.sleep(forTimeInterval: 0.06)
+        assembler.pollTimeouts()
+        XCTAssertGreaterThanOrEqual(corruptCount, 1)
     }
 }

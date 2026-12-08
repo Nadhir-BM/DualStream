@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import Carbon.HIToolbox
 import DualStreamKit
 
@@ -284,11 +285,16 @@ struct ControlsMappingView: View {
     private func startListening(for action: PSAction) {
         stopListening()
         listeningAction = action
+        KeyboardMouseMapper.isCapturingKeyRebind = true
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let target = listeningAction else { return event }
             if event.keyCode == UInt16(kVK_Escape) && event.modifierFlags.contains(.command) {
                 stopListening()
                 return nil
+            }
+            // Do not intercept system shortcuts such as ⌘Q / ⌘W / ⌘H.
+            if event.modifierFlags.contains(.command) {
+                return event
             }
             var map = appState.settings.preferences.keyMap
             // One key per action, and a key drives only one action.
@@ -301,6 +307,7 @@ struct ControlsMappingView: View {
     }
 
     private func stopListening() {
+        KeyboardMouseMapper.isCapturingKeyRebind = false
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         listeningAction = nil

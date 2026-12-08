@@ -4,9 +4,11 @@ import DualStreamKit
 
 @MainActor
 public final class KeyboardMouseMapper {
+    /// Set while `ControlsMappingView` is capturing a key rebind so we don't swallow already-mapped keys.
+    public static var isCapturingKeyRebind = false
+
     public var keyMap: [UInt16: String]
     private var pressedKeyCodes: Set<UInt16> = []
-    private var virtualButtons: DSGamepadButtons = []
     private var state = DSGamepadState()
 
     private var mouseTouchID: Int8 = -1
@@ -26,6 +28,9 @@ public final class KeyboardMouseMapper {
 
         keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            if Self.isCapturingKeyRebind {
+                return event
+            }
             if let responder = NSApp.keyWindow?.firstResponder,
                responder is NSTextView || responder is NSTextField {
                 return event
@@ -33,6 +38,10 @@ public final class KeyboardMouseMapper {
             if event.keyCode == 53 && event.modifierFlags.contains(.command) {
                 self.onEscapePressed?()
                 return nil
+            }
+            // Never swallow macOS ⌘ shortcuts (⌘Q, ⌘W, ⌘H, ⌘M, ⌘Tab…)
+            if event.modifierFlags.contains(.command) {
+                return event
             }
             if self.keyMap[event.keyCode] != nil {
                 if !event.isARepeat {
@@ -45,8 +54,6 @@ public final class KeyboardMouseMapper {
             return event
         }
 
-        // Switching app (⌘-Tab, notification…) swallows the key-up: release everything so no
-        // button stays stuck on the console.
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -82,7 +89,6 @@ public final class KeyboardMouseMapper {
         keyDownMonitor = nil
         keyUpMonitor = nil
         pressedKeyCodes.removeAll()
-        virtualButtons = []
         mouseTouchID = -1
         state = DSGamepadState()
     }
@@ -124,19 +130,9 @@ public final class KeyboardMouseMapper {
         onStateChanged?()
     }
 
-    public func setVirtualButton(_ button: DSGamepadButtons, pressed: Bool) {
-        if pressed {
-            virtualButtons.insert(button)
-        } else {
-            virtualButtons.remove(button)
-        }
-        rebuildState()
-        onStateChanged?()
-    }
-
     private func rebuildState() {
         let activeActions = Set(pressedKeyCodes.compactMap { keyMap[$0] })
-        let touchButtonActive = state.buttons.contains(.touchpad)
+        let touchButtonActive = mouseTouchID >= 0 && state.buttons.contains(.touchpad)
         let savedTouch0 = state.touch0
         let savedTouch1 = state.touch1
         let savedNextTouch = state.nextTouchID
@@ -146,7 +142,7 @@ public final class KeyboardMouseMapper {
         state.touch1 = savedTouch1
         state.nextTouchID = savedNextTouch
 
-        var buttons = virtualButtons
+        var buttons: DSGamepadButtons = []
         if touchButtonActive { buttons.insert(.touchpad) }
 
         if activeActions.contains("cross") { buttons.insert(.cross) }

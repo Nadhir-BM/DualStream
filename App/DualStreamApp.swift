@@ -1,8 +1,18 @@
 import SwiftUI
 import AppKit
 
+@MainActor
+final class DualStreamAppDelegate: NSObject, NSApplicationDelegate {
+    weak var appState: AppState?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        appState?.shutdownForTermination()
+    }
+}
+
 @main
 struct DualStreamApp: App {
+    @NSApplicationDelegateAdaptor(DualStreamAppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
     @ObservedObject private var languageManager = LanguageManager.shared
 
@@ -12,6 +22,9 @@ struct DualStreamApp: App {
                 .environmentObject(appState)
                 .frame(minWidth: 920, minHeight: 620)
                 .environment(\.locale, languageManager.locale)
+                .onAppear {
+                    appDelegate.appState = appState
+                }
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 1080, height: 700)
@@ -51,11 +64,14 @@ struct DualStreamApp: App {
             }
         }
 
-        WindowGroup(L("DualStream — Flux"), id: "stream") {
+        Window(L("DualStream — Flux"), id: "stream") {
             StreamStageView()
                 .environmentObject(appState)
                 .frame(minWidth: 960, minHeight: 540)
                 .environment(\.locale, languageManager.locale)
+                .onAppear {
+                    appDelegate.appState = appState
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 720)

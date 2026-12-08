@@ -12,10 +12,6 @@ public struct VideoStreamStats: Sendable {
     public var width: Int = 0
     public var height: Int = 0
     public var fps: Double = 0
-    public var framesReceived: Int64 = 0
-    public var framesLost: Int64 = 0
-    public var framesRecovered: Int64 = 0
-    public var fecFailures: Int64 = 0
     public var decodeTimeMs: Double = 0
     public var isHardwareAccelerated: Bool = false
     public var codecName: String = "HEVC"
@@ -30,7 +26,11 @@ public struct VideoStreamStats: Sendable {
 /// decodes frames on a dedicated hardware VTDecompressionSession (Apple Silicon Media Engine),
 /// and presents zero-copy IOSurface buffers via AVSampleBufferDisplayLayer.
 public final class VideoToolboxRenderer: @unchecked Sendable {
-    public var displayLayer: AVSampleBufferDisplayLayer?
+    private weak var _displayLayer: AVSampleBufferDisplayLayer?
+    public var displayLayer: AVSampleBufferDisplayLayer? {
+        get { presenterLock.lock(); defer { presenterLock.unlock() }; return _displayLayer }
+        set { presenterLock.lock(); _displayLayer = newValue; presenterLock.unlock() }
+    }
     public var onStatsUpdated: ((VideoStreamStats) -> Void)?
     public var onRequestIDR: (() -> Void)?
 
@@ -73,7 +73,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private var inFlightFrames: Int = 0
     /// HEVC/H.264 frames reference earlier ones: once a frame could not be decoded (or was skipped),
     /// every following P-frame fails with kVTVideoDecoderBadDataErr until the next keyframe. In that
-    /// state we stop feeding the decoder and re-request an IDR every second (same as chiaki-ng).
+    /// state we stop feeding the decoder and periodically re-request an IDR.
     private var awaitingKeyframe = false
     /// Frames received but not sent to the decoder (waiting for a keyframe): they still took display slots.
     private var skippedSlots = 0
@@ -105,12 +105,6 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         self.codec = codec
         self.stats.codecName = Self.shortCodecLabel(codec)
         resetFormatLocked()
-        lock.unlock()
-    }
-
-    public func recordFECFailure() {
-        lock.lock()
-        stats.fecFailures += 1
         lock.unlock()
     }
 
@@ -147,8 +141,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     public func pushAnnexBFrame(
         buffer: UnsafePointer<UInt8>,
         size: Int,
-        framesLost: Int32,
-        frameRecovered: Bool
+        framesLost: Int32
     ) -> Bool {
         guard size >= 3 else { return true }
 
@@ -160,8 +153,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 return processScannedNALUs(
                     buffer: buffer,
                     spans: UnsafeBufferPointer(start: initialSpans.baseAddress, count: Int(found)),
-                    framesLost: framesLost,
-                    frameRecovered: frameRecovered
+                    framesLost: framesLost
                 )
             }
 
@@ -171,8 +163,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 return processScannedNALUs(
                     buffer: buffer,
                     spans: UnsafeBufferPointer(start: expandedSpans.baseAddress, count: count),
-                    framesLost: framesLost,
-                    frameRecovered: frameRecovered
+                    framesLost: framesLost
                 )
             }
         }
@@ -181,15 +172,11 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private func processScannedNALUs(
         buffer: UnsafePointer<UInt8>,
         spans: UnsafeBufferPointer<DSNALUnitSpan>,
-        framesLost: Int32,
-        frameRecovered: Bool
+        framesLost: Int32
     ) -> Bool {
         let receivedAt = CACurrentMediaTime()
         lock.lock()
         let activeCodec = codec
-        stats.framesReceived += 1
-        if framesLost > 0 { stats.framesLost += Int64(framesLost) }
-        if frameRecovered { stats.framesRecovered += 1 }
         fpsWindowFrames += 1
 
         var paramChanged = false

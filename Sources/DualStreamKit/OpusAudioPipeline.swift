@@ -1,6 +1,5 @@
 import Foundation
 import AudioToolbox
-import os
 
 // MARK: - Audio Stream Format Descriptor (14-Byte Wire Header)
 
@@ -8,33 +7,25 @@ public struct DSAudioStreamHeader: Sendable, Equatable {
     public static let wireByteCount = 14
 
     public var channels: UInt8
-    public var bitsPerSample: UInt8
     public var sampleRate: UInt32
     public var samplesPerFrame: UInt32
-    public var flags: UInt32
 
     public init(
         channels: UInt8 = 2,
-        bitsPerSample: UInt8 = 16,
         sampleRate: UInt32 = 48_000,
-        samplesPerFrame: UInt32 = 480,
-        flags: UInt32 = 1
+        samplesPerFrame: UInt32 = 480
     ) {
         self.channels = channels
-        self.bitsPerSample = bitsPerSample
         self.sampleRate = sampleRate
         self.samplesPerFrame = samplesPerFrame
-        self.flags = flags
     }
 
     public init?(wireData: Data) {
         guard wireData.count >= Self.wireByteCount else { return nil }
         let bytes = Array(wireData.prefix(Self.wireByteCount))
         self.channels = bytes[0]
-        self.bitsPerSample = bytes[1]
         self.sampleRate = (UInt32(bytes[2]) << 24) | (UInt32(bytes[3]) << 16) | (UInt32(bytes[4]) << 8) | UInt32(bytes[5])
         self.samplesPerFrame = (UInt32(bytes[6]) << 24) | (UInt32(bytes[7]) << 16) | (UInt32(bytes[8]) << 8) | UInt32(bytes[9])
-        self.flags = (UInt32(bytes[10]) << 24) | (UInt32(bytes[11]) << 16) | (UInt32(bytes[12]) << 8) | UInt32(bytes[13])
     }
 
     public static func microphoneDefaultWireBytes() -> Data {
@@ -53,10 +44,8 @@ public struct DSAudioStreamHeader: Sendable, Equatable {
 
 // MARK: - Native Apple AudioToolbox Opus Decoder + Temporal FEC Jitter Ring
 
-/// Returned by the AudioConverter input callbacks when the current packet has been consumed.
-/// Returning 0 packets with `noErr` signals END OF STREAM: the converter then stays drained and
-/// produces no output for every following packet (the "no game audio" bug). A non-zero status
-/// only ends the current call, so the converter keeps decoding packet after packet.
+/// Non-zero sentinel returned by AudioConverter input callbacks once the current packet is consumed,
+/// avoiding end-of-stream latch (`noErr` + 0 packets marks the converter drained permanently).
 let dsAudioConverterNoMoreData: OSStatus = 0x6E6F_6474 // 'nodt'
 
 public final class DSOpusAudioReceiver: @unchecked Sendable {
@@ -70,8 +59,6 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
     private final class DecoderCallbackContext {
         var packetPtr: UnsafePointer<UInt8>?
         var packetSize: UInt32 = 0
-        /// Stable heap storage: AudioConverter keeps the descriptor pointer after the callback returns,
-        /// so it must not point into a temporary (`withUnsafeMutablePointer` escape was undefined behaviour).
         let packetDesc: UnsafeMutablePointer<AudioStreamPacketDescription> = {
             let p = UnsafeMutablePointer<AudioStreamPacketDescription>.allocate(capacity: 1)
             p.initialize(to: AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: 0))
@@ -87,9 +74,6 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
 
     private static let jitterCapacity = 8
     private static let jitterPrefillCount = 2
-    /// How many newer frames we accept to hold before giving up on a missing one.
-    /// Each packet carries redundant copies of the previous frames, so 3 is enough to let that
-    /// redundancy heal the gap, while keeping audio dropouts to ~30 ms instead of ~70 ms.
     private static let gapSkipThreshold = 3
 
     private let lock = DSUnfairLock()
@@ -97,6 +81,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
     private var converter: AudioConverterRef?
     private let callbackCtx = DecoderCallbackContext()
     private var pcmScratch: [Int16] = [Int16](repeating: 0, count: 4096)
+    private var drainOutputBuffer: [Int16] = []
 
     private var slots: [JitterSlot] = (0..<jitterCapacity).map { _ in JitterSlot() }
     private var occupiedCount: Int = 0
@@ -104,27 +89,28 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
     private var seqTrackingValid: Bool = false
     private var playbackStarted: Bool = false
     private var startupWrapGuard: Bool = true
-    private var latestHapticsSeq: UInt16 = 0
 
     public var onFormatConfigured: ((UInt32, UInt32) -> Void)?
     public var onPCMDecoded: ((UnsafePointer<Int16>, Int) -> Void)?
-    public var onHapticsFrame: ((UnsafeBufferPointer<UInt8>) -> Void)?
 
-    public init() {}
+    public init() {
+        drainOutputBuffer.reserveCapacity(8192)
+    }
 
     deinit {
-        lock.lock()
-        if let conv = converter {
-            AudioConverterDispose(conv)
-            converter = nil
+        lock.withLock {
+            if let conv = converter {
+                AudioConverterDispose(conv)
+                converter = nil
+            }
         }
-        lock.unlock()
     }
 
     public func configure(with streamHeader: DSAudioStreamHeader) {
-        let ch = max(UInt32(streamHeader.channels), 2)
-        let rate = streamHeader.sampleRate > 0 ? streamHeader.sampleRate : 48_000
-        let frameSamples = streamHeader.samplesPerFrame > 0 ? streamHeader.samplesPerFrame : 480
+        let ch: UInt32 = (streamHeader.channels == 1) ? 1 : 2
+        let rate: UInt32 = (8_000...96_000).contains(streamHeader.sampleRate) ? streamHeader.sampleRate : 48_000
+        let frameSamples: UInt32 = (80...2_880).contains(streamHeader.samplesPerFrame) ? streamHeader.samplesPerFrame : 480
+        let bytesPerFrame = 2 * ch
 
         lock.lock()
         if let old = converter {
@@ -133,10 +119,8 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         }
         self.header = DSAudioStreamHeader(
             channels: UInt8(ch),
-            bitsPerSample: 16,
             sampleRate: rate,
-            samplesPerFrame: frameSamples,
-            flags: streamHeader.flags
+            samplesPerFrame: frameSamples
         )
         resetJitterStateLocked()
 
@@ -155,9 +139,9 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             mSampleRate: Float64(rate),
             mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
-            mBytesPerPacket: 2 * ch,
+            mBytesPerPacket: bytesPerFrame,
             mFramesPerPacket: 1,
-            mBytesPerFrame: 2 * ch,
+            mBytesPerFrame: bytesPerFrame,
             mChannelsPerFrame: ch,
             mBitsPerChannel: 16,
             mReserved: 0
@@ -168,7 +152,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         if status == noErr {
             self.converter = newConv
         }
-        let neededPCM = Int(frameSamples * ch * 2)
+        let neededPCM = Int(frameSamples) * Int(ch) * 2
         if pcmScratch.count < neededPCM {
             pcmScratch = [Int16](repeating: 0, count: neededPCM)
         }
@@ -190,7 +174,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
     }
 
     public func ingestMediaUnit(_ unit: DSTakionMediaUnit) {
-        guard !unit.isVideo, unit.codec == 5, unit.payloadCount > 0 else { return }
+        guard !unit.isVideo, !unit.isHaptics, unit.codec == 5, unit.payloadCount > 0 else { return }
 
         let srcUnits = unit.audioSourceUnitCount
         let fecUnits = unit.audioFECUnitCount
@@ -199,26 +183,9 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         guard srcUnits + fecUnits == Int(unit.unitsInFrameTotal) else { return }
         guard unit.payloadCount == unitBytes * Int(unit.unitsInFrameTotal) else { return }
 
-        if unit.isHaptics {
-            for i in 0..<(srcUnits + fecUnits) {
-                let seq: UInt16
-                if i < srcUnits {
-                    seq = unit.frameIndex &+ UInt16(i)
-                } else {
-                    let fecIdx = i - srcUnits
-                    seq = unit.frameIndex &- UInt16(fecUnits) &+ UInt16(fecIdx)
-                }
-                lock.lock()
-                let isNew = DSSeq16.greaterThan(seq, latestHapticsSeq)
-                if isNew { latestHapticsSeq = seq }
-                lock.unlock()
-                if isNew {
-                    let slice = UnsafeBufferPointer(start: unit.payloadPtr + i * unitBytes, count: unitBytes)
-                    onHapticsFrame?(slice)
-                }
-            }
-            return
-        }
+        var decodedSamples: [Int16] = []
+        var totalDecodedFrames = 0
+        let callback = onPCMDecoded
 
         lock.lock()
         if unit.frameIndex > 0x8000 {
@@ -239,22 +206,33 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             insertAudioFrameLocked(seq: seq, ptr: unit.payloadPtr + i * unitBytes, length: unitBytes)
         }
 
-        drainDecodableFramesLocked()
+        drainOutputBuffer.removeAll(keepingCapacity: true)
+        totalDecodedFrames = drainDecodableFramesLocked()
+        if totalDecodedFrames > 0 && callback != nil {
+            decodedSamples = drainOutputBuffer
+        }
         lock.unlock()
+
+        if totalDecodedFrames > 0, let callback {
+            decodedSamples.withUnsafeBufferPointer { buf in
+                if let base = buf.baseAddress {
+                    callback(base, totalDecodedFrames)
+                }
+            }
+        }
     }
 
     private func insertAudioFrameLocked(seq: UInt16, ptr: UnsafePointer<UInt8>, length: Int) {
         if seqTrackingValid && DSSeq16.lessThan(seq, nextExpectedSeq) {
-            return // Already played out; redundant temporal FEC copy no longer needed
+            return
         }
         for i in 0..<slots.count where slots[i].occupied && slots[i].frameIndex == seq {
-            return // Already buffered
+            return
         }
 
         var targetIdx: Int?
         for i in 0..<slots.count where !slots[i].occupied { targetIdx = i; break }
         if targetIdx == nil {
-            // Evict oldest buffered slot and advance expected sequence
             if let oldestIdx = findOldestSlotIndexLocked() {
                 let evictedSeq = slots[oldestIdx].frameIndex
                 slots[oldestIdx].occupied = false
@@ -271,8 +249,10 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         slots[slotIdx].occupied = true
         slots[slotIdx].frameIndex = seq
         slots[slotIdx].length = length
-        _ = slots[slotIdx].bytes.withUnsafeMutableBufferPointer { dst in
-            memcpy(dst.baseAddress!, ptr, length)
+        slots[slotIdx].bytes.withUnsafeMutableBufferPointer { dst in
+            if let base = dst.baseAddress {
+                memcpy(base, ptr, length)
+            }
         }
         occupiedCount += 1
 
@@ -298,15 +278,18 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         return best
     }
 
-    private func drainDecodableFramesLocked() {
+    private func drainDecodableFramesLocked() -> Int {
         if !playbackStarted {
-            guard occupiedCount >= Self.jitterPrefillCount else { return }
+            guard occupiedCount >= Self.jitterPrefillCount else { return 0 }
             if let oldest = findOldestSlotIndexLocked() {
                 nextExpectedSeq = slots[oldest].frameIndex
                 seqTrackingValid = true
             }
             playbackStarted = true
         }
+
+        var decodedFramesTotal = 0
+        var packetCopy = [UInt8](repeating: 0, count: 512)
 
         while occupiedCount > 0 {
             var exactFound: Int?
@@ -316,29 +299,33 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             }
             if let exactIdx = exactFound {
                 let len = slots[exactIdx].length
+                for b in 0..<len { packetCopy[b] = slots[exactIdx].bytes[b] }
                 slots[exactIdx].occupied = false
                 occupiedCount -= 1
                 nextExpectedSeq &+= 1
 
-                slots[exactIdx].bytes.withUnsafeBufferPointer { buf in
-                    decodeSingleOpusPacketLocked(ptr: buf.baseAddress!, length: len)
+                decodedFramesTotal += packetCopy.withUnsafeBufferPointer { buf -> Int in
+                    guard let base = buf.baseAddress else { return 0 }
+                    return decodeSingleOpusPacketLocked(ptr: base, length: len)
                 }
                 continue
             }
 
-            // Missing expected frame: wait until buffer fills so next packet's inline temporal FEC can heal the gap!
             if occupiedCount >= Self.gapSkipThreshold, let oldestIdx = findOldestSlotIndexLocked() {
                 nextExpectedSeq = slots[oldestIdx].frameIndex
                 continue
             }
             break
         }
+        return decodedFramesTotal
     }
 
-    private func decodeSingleOpusPacketLocked(ptr: UnsafePointer<UInt8>, length: Int) {
-        guard let conv = converter else { return }
-        let ch = UInt32(max(header.channels, 2))
-        var ioOutputFrames: UInt32 = header.samplesPerFrame > 0 ? header.samplesPerFrame : 480
+    private func decodeSingleOpusPacketLocked(ptr: UnsafePointer<UInt8>, length: Int) -> Int {
+        guard let conv = converter else { return 0 }
+        let ch = UInt32(header.channels == 1 ? 1 : 2)
+        var ioOutputFrames: UInt32 = (80...2_880).contains(header.samplesPerFrame) ? header.samplesPerFrame : 480
+        let maxByteCapacity = UInt32(pcmScratch.count * MemoryLayout<Int16>.size)
+        let requestedBytes = min(maxByteCapacity, UInt32(Int(ioOutputFrames) * Int(ch) * 2))
 
         callbackCtx.packetPtr = ptr
         callbackCtx.packetSize = UInt32(length)
@@ -354,7 +341,7 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
                 mNumberBuffers: 1,
                 mBuffers: AudioBuffer(
                     mNumberChannels: ch,
-                    mDataByteSize: ioOutputFrames * ch * 2,
+                    mDataByteSize: requestedBytes,
                     mData: pcmBuf.baseAddress
                 )
             )
@@ -372,12 +359,11 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
 
         if (status == noErr || status == dsAudioConverterNoMoreData) && ioOutputFrames > 0 {
             let framesDecoded = Int(ioOutputFrames)
-            pcmScratch.withUnsafeBufferPointer { pcmBuf in
-                if let base = pcmBuf.baseAddress {
-                    onPCMDecoded?(base, framesDecoded)
-                }
-            }
+            let sampleCount = min(pcmScratch.count, framesDecoded * Int(ch))
+            drainOutputBuffer.append(contentsOf: pcmScratch[0..<sampleCount])
+            return framesDecoded
         }
+        return 0
     }
 
     fileprivate static let inputCallback: AudioConverterComplexInputDataProc = { (
@@ -430,6 +416,7 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
     private var historyOneBack = [UInt8](repeating: 0, count: targetOpusUnitBytes)
     private var historyTwoBack = [UInt8](repeating: 0, count: targetOpusUnitBytes)
     private var hasHistory = false
+    private var consecutiveSilentFrames = 0
     private var nextFrameIndex: UInt16 = 0
     private var threeFrameWireScratch = [UInt8](repeating: 0, count: targetOpusUnitBytes * 3)
 
@@ -472,8 +459,16 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
             return
         }
 
-        // Configure 32 kbps CBR (produces <= 40 bytes per 10 ms 480-sample packet)
-        var bitRate: UInt32 = 32_000
+        var cbrMode: UInt32 = kAudioCodecBitRateControlMode_Constant
+        _ = AudioConverterSetProperty(
+            conv,
+            kAudioCodecPropertyBitRateControlMode,
+            UInt32(MemoryLayout<UInt32>.size),
+            &cbrMode
+        )
+
+        // 24 kbps (~30 bytes per 10 ms frame) leaves comfortable headroom within the 40-byte PlayStation unit
+        var bitRate: UInt32 = 24_000
         _ = AudioConverterSetProperty(
             conv,
             kAudioConverterEncodeBitRate,
@@ -504,13 +499,22 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
             let chunk = Array(sampleRing.prefix(Self.samplesPerPacket))
             sampleRing.removeFirst(Self.samplesPerPacket)
 
-            // Skip pure silence frames so we don't transmit empty noise floor
             var maxAmp: Int32 = 0
             for s in chunk {
                 let a = abs(Int32(s))
                 if a > maxAmp { maxAmp = a }
             }
-            if maxAmp < 12 { continue }
+            let isSilent = maxAmp < 12
+            if isSilent {
+                consecutiveSilentFrames += 1
+                // After 2 trailing comfort-silence frames (flushing temporal FEC tail), pause UDP transmission
+                if consecutiveSilentFrames > 2 {
+                    hasHistory = false
+                    continue
+                }
+            } else {
+                consecutiveSilentFrames = 0
+            }
 
             var ioPackets: UInt32 = 1
             var outPacketDesc = AudioStreamPacketDescription()
@@ -543,16 +547,16 @@ public final class DSOpusMicrophoneSender: @unchecked Sendable {
 
             guard status == noErr || status == dsAudioConverterNoMoreData, ioPackets == 1 else { continue }
             let encodedLen = Int(outPacketDesc.mDataByteSize)
-            guard encodedLen > 3 else { continue }
+            guard encodedLen > 2, encodedLen <= Self.targetOpusUnitBytes else { continue }
 
-            // Pad or clamp Opus TOC/frame to exact 40-byte unit expected by PlayStation receiver
             var unit40 = [UInt8](repeating: 0, count: Self.targetOpusUnitBytes)
-            let copyCount = min(encodedLen, Self.targetOpusUnitBytes)
-            for i in 0..<copyCount { unit40[i] = opusPacketBuf[i] }
+            for i in 0..<encodedLen { unit40[i] = opusPacketBuf[i] }
 
             if !hasHistory {
-                historyOneBack = unit40
-                historyTwoBack = unit40
+                // Valid 3-byte Opus silence TOC frame (48 kHz mono CELT/SILK comfort frame) for initial history slots
+                let silentUnit: [UInt8] = [0xF8, 0xFF, 0xFE] + [UInt8](repeating: 0, count: Self.targetOpusUnitBytes - 3)
+                historyOneBack = silentUnit
+                historyTwoBack = silentUnit
                 hasHistory = true
             }
 

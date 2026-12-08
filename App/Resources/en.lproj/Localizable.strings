@@ -360,6 +360,13 @@
 "Flux audio/vidéo interrompu par la console" = "Audio/video stream interrupted by the console";
 "Échec de l'association avec la console" = "Pairing with the console failed";
 "Hôte injoignable sur le réseau" = "Host unreachable on the network";
+"Console non associée à ce Mac. Relancez l'association PIN." = "Console not paired with this Mac. Re-run PIN pairing.";
+"Une autre session Remote Play est déjà active sur cette PlayStation (si un PS Portal était connecté récemment, patientez ~30 s ou désactivez puis réactivez la Lecture à distance sur la console)." = "Another Remote Play session is already active on this PlayStation (if a PS Portal was connected recently, wait ~30 s or toggle Remote Play off and on in console Settings).";
+"La dernière session sur la console a planté ; patientez quelques secondes ou redémarrez la console." = "The last session on the console crashed; wait a few seconds or restart the console.";
+"Version du protocole Remote Play incompatible." = "Incompatible Remote Play protocol version.";
+"Session refusée par la console (HTTP %ld)" = "Session refused by the console (HTTP %ld)";
+"Session refusée par la console (code 0x%@)" = "Session refused by the console (code 0x%@)";
+"Impossible de négocier la version Remote Play avec la console" = "Unable to negotiate Remote Play version with the console";
 "Opération annulée." = "Operation cancelled.";
 "La %@ refuse ce compte PSN (code 80108b02). Le profil qui affiche le code PIN sur la console doit être le compte PSN utilisé par DualStream. Ouvrez la session de votre compte sur la console avant de générer le code, ou indiquez l'Account ID du profil de la console dans « Autre compte PSN »." = "The %@ refuses this PSN account (code 80108b02). The profile showing the PIN on the console must be the PSN account used by DualStream. Sign in to your account on the console before generating the code, or enter the console profile's Account ID under “Other PSN account”.";
 "Code PIN refusé (code 80108b09). Le code expire au bout de quelques minutes : générez-en un nouveau sur la console et saisissez-le aussitôt." = "PIN refused (code 80108b09). The code expires after a few minutes: generate a new one on the console and enter it right away.";

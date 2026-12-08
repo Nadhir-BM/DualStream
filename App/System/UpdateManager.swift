@@ -9,7 +9,6 @@
 import AppKit
 import Combine
 import Foundation
-import SwiftUI
 import UserNotifications
 
 public enum UpdateState: Equatable, Sendable {
@@ -60,7 +59,9 @@ public final class UpdateManager: NSObject, ObservableObject {
 
     private static let autoCheckKey = "DualStreamAutoCheckUpdates"
     private static let lastCheckDateKey = "DualStreamLastUpdateCheckDate"
-    private static let lastInstalledVersionKey = "DualStreamLastInstalledVersion"
+
+    /// Hook invoked right before terminating the app to apply a staged update (flushes settings, stops active session, restores AWDL).
+    public var onBeforeTerminateForUpdate: (() -> Void)?
 
     @Published public private(set) var state: UpdateState = .idle
     @Published public private(set) var lastChecked: Date? {
@@ -82,7 +83,6 @@ public final class UpdateManager: NSObject, ObservableObject {
     private var pendingAssetExtension: String = "dmg"
     private var notificationDelegateProxy: UpdateNotificationDelegateProxy?
     private var stagedUpdateContext: (tempDir: URL, newAppURL: URL, targetAppPath: String)?
-    private var stagedUpdateVersion: String?
     private var periodicTimer: Timer?
     private var isCheckingInProgress = false
 
@@ -94,11 +94,6 @@ public final class UpdateManager: NSObject, ObservableObject {
         }
         self.lastChecked = UserDefaults.standard.object(forKey: Self.lastCheckDateKey) as? Date
         super.init()
-
-        let current = currentAppVersion
-        // The running bundle is the source of truth. (Older builds recorded the new version before
-        // installing it; if that install failed, the record was ahead of reality.)
-        UserDefaults.standard.set(current, forKey: Self.lastInstalledVersionKey)
 
         setupNotifications()
         scheduleAutomaticChecks()
@@ -426,10 +421,6 @@ public final class UpdateManager: NSObject, ObservableObject {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
     }
 
-    public var currentBuildNumber: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
-    }
-
     // MARK: - Téléchargement et installation
 
     public func downloadAndInstall() {
@@ -452,12 +443,23 @@ public final class UpdateManager: NSObject, ObservableObject {
     private func startDownloadTask(targetUrl: URL, isApiFallback: Bool, ext: String, version: String, fallbackApiUrl: URL?) {
         var request = URLRequest(url: targetUrl)
         request.setValue("DualStream-Updater/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
-        request.setValue("application/octet-stream, application/x-apple-diskimage, application/zip, */*", forHTTPHeaderField: "Accept")
+        if isApiFallback || targetUrl.host == "api.github.com" {
+            // GitHub REST asset endpoints require exact `application/octet-stream` to redirect to the binary.
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+            request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        } else {
+            request.setValue("application/octet-stream, application/x-apple-diskimage, application/zip, */*", forHTTPHeaderField: "Accept")
+        }
         request.timeoutInterval = 90
 
         let session = URLSession(configuration: .default)
         let task = session.downloadTask(with: request) { [weak self] tempUrl, response, error in
+            defer { session.finishTasksAndInvalidate() }
             guard let self = self else { return }
+
+            if let nsErr = error as? NSError, nsErr.domain == NSURLErrorDomain, nsErr.code == NSURLErrorCancelled {
+                return
+            }
 
             let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
             let isSuccessfulHttp = (200...299).contains(httpStatus)
@@ -521,7 +523,10 @@ public final class UpdateManager: NSObject, ObservableObject {
 
         self.downloadObservation = task.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
             Task { @MainActor [weak self] in
-                self?.state = .downloading(progress: progress.fractionCompleted)
+                guard let self else { return }
+                if case .downloading = self.state {
+                    self.state = .downloading(progress: progress.fractionCompleted)
+                }
             }
         }
 
@@ -542,6 +547,11 @@ public final class UpdateManager: NSObject, ObservableObject {
                 ditto.arguments = ["-x", "-k", archiveDest.path, extractedAppDir.path]
                 try ditto.run()
                 ditto.waitUntilExit()
+                guard ditto.terminationStatus == 0 else {
+                    throw NSError(domain: "UpdateManager", code: Int(ditto.terminationStatus), userInfo: [
+                        NSLocalizedDescriptionKey: L("Échec de décompression de l'archive ZIP (code %ld).", Int(ditto.terminationStatus))
+                    ])
+                }
             } else if fileExtension == "dmg" {
                 let mountPoint = tempDir.appendingPathComponent("MountPoint")
                 try fileManager.createDirectory(at: mountPoint, withIntermediateDirectories: true)
@@ -551,29 +561,39 @@ public final class UpdateManager: NSObject, ObservableObject {
                 hdiutil.arguments = ["attach", archiveDest.path, "-mountpoint", mountPoint.path, "-nobrowse", "-readonly", "-quiet"]
                 try hdiutil.run()
                 hdiutil.waitUntilExit()
+                guard hdiutil.terminationStatus == 0 else {
+                    throw NSError(domain: "UpdateManager", code: Int(hdiutil.terminationStatus), userInfo: [
+                        NSLocalizedDescriptionKey: L("Impossible de monter l'image disque DMG (code %ld).", Int(hdiutil.terminationStatus))
+                    ])
+                }
 
-                let mountedApp = mountPoint.appendingPathComponent("DualStream.app")
-                if fileManager.fileExists(atPath: mountedApp.path) {
+                defer {
+                    let detach = Process()
+                    detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+                    detach.arguments = ["detach", mountPoint.path, "-force", "-quiet"]
+                    try? detach.run()
+                    detach.waitUntilExit()
+                }
+
+                if let mountedApp = findAppBundle(in: mountPoint) {
                     let destApp = extractedAppDir.appendingPathComponent("DualStream.app")
                     let ditto = Process()
                     ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
                     ditto.arguments = [mountedApp.path, destApp.path]
                     try ditto.run()
                     ditto.waitUntilExit()
+                    guard ditto.terminationStatus == 0 else {
+                        throw NSError(domain: "UpdateManager", code: Int(ditto.terminationStatus), userInfo: [
+                            NSLocalizedDescriptionKey: L("Impossible de copier DualStream.app depuis l'image disque (code %ld).", Int(ditto.terminationStatus))
+                        ])
+                    }
                 }
-
-                let detach = Process()
-                detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-                detach.arguments = ["detach", mountPoint.path, "-quiet"]
-                try? detach.run()
-                detach.waitUntilExit()
             }
 
-            let finalNewAppURL = findAppBundle(in: extractedAppDir)
-
-            guard let newAppURL = finalNewAppURL else {
+            guard let newAppURL = findAppBundle(in: extractedAppDir) else {
+                try? fileManager.removeItem(at: tempDir)
                 await MainActor.run {
-                    self.state = .error(message: L("DualStream.app introuvable dans l'archive téléchargée."))
+                    self.state = .error(message: L("DualStream.app introuvable ou invalide dans l'archive téléchargée."))
                 }
                 return
             }
@@ -585,7 +605,9 @@ public final class UpdateManager: NSObject, ObservableObject {
             let finalTargetAppPath = targetPath
 
             await MainActor.run {
-                self.stagedUpdateVersion = version
+                if let oldTemp = self.stagedUpdateContext?.tempDir, oldTemp != tempDir {
+                    try? FileManager.default.removeItem(at: oldTemp)
+                }
                 self.stagedUpdateContext = (tempDir, newAppURL, finalTargetAppPath)
                 self.state = .readyToRestart(version: version)
                 self.sendNotification(
@@ -596,22 +618,61 @@ public final class UpdateManager: NSObject, ObservableObject {
                 )
             }
         } catch {
+            try? fileManager.removeItem(at: tempDir)
             await MainActor.run {
                 self.state = .error(message: L("Erreur d'extraction : %@", error.localizedDescription))
             }
         }
     }
 
+    private nonisolated func isValidAppBundle(_ appURL: URL) -> Bool {
+        let fm = FileManager.default
+        let infoPlist = appURL.appendingPathComponent("Contents/Info.plist")
+        let macOSDir = appURL.appendingPathComponent("Contents/MacOS")
+        guard fm.fileExists(atPath: infoPlist.path),
+              let plist = NSDictionary(contentsOf: infoPlist),
+              let execName = plist["CFBundleExecutable"] as? String,
+              !execName.isEmpty else {
+            return false
+        }
+        let execURL = macOSDir.appendingPathComponent(execName)
+        return fm.isExecutableFile(atPath: execURL.path)
+    }
+
     private nonisolated func findAppBundle(in directory: URL) -> URL? {
         let fileManager = FileManager.default
-        if let subpaths = try? fileManager.subpathsOfDirectory(atPath: directory.path) {
-            for subpath in subpaths {
-                if subpath.hasSuffix(".app") {
-                    return directory.appendingPathComponent(subpath)
-                }
+        let directCandidate = directory.appendingPathComponent("DualStream.app")
+        if isValidAppBundle(directCandidate) {
+            return directCandidate
+        }
+        guard let subpaths = try? fileManager.subpathsOfDirectory(atPath: directory.path) else {
+            return nil
+        }
+        var fallbackCandidate: URL?
+        for subpath in subpaths {
+            let components = subpath.split(separator: "/")
+            if components.contains(where: { $0 == "__MACOSX" || $0.hasPrefix(".") }) {
+                continue
+            }
+            guard subpath.hasSuffix(".app") else { continue }
+            // Skip nested .app bundles inside another .app bundle
+            if components.dropLast().contains(where: { $0.hasSuffix(".app") }) {
+                continue
+            }
+            let candidate = directory.appendingPathComponent(subpath)
+            guard isValidAppBundle(candidate) else { continue }
+            if candidate.lastPathComponent == "DualStream.app" {
+                return candidate
+            }
+            if fallbackCandidate == nil {
+                fallbackCandidate = candidate
             }
         }
-        return nil
+        return fallbackCandidate
+    }
+
+    private nonisolated static func shellSingleQuoted(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     public func applyUpdateAndRelaunch() {
@@ -632,20 +693,27 @@ public final class UpdateManager: NSObject, ObservableObject {
         let fallbackCopy = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Downloads/DualStream.app").path
 
+        let qLogPath = Self.shellSingleQuoted(logPath)
+        let qNewApp = Self.shellSingleQuoted(context.newAppURL.path)
+        let qTargetApp = Self.shellSingleQuoted(context.targetAppPath)
+        let qTempDir = Self.shellSingleQuoted(context.tempDir.path)
+        let qBundleID = Self.shellSingleQuoted(bundleID)
+        let qFallback = Self.shellSingleQuoted(fallbackCopy)
+
         let scriptContent = """
         #!/bin/bash
-        exec > "\(logPath)" 2>&1
+        exec > \(qLogPath) 2>&1
         set -x
         date
 
         PID=\(currentPID)
-        NEW_APP="\(context.newAppURL.path)"
-        TARGET_APP="\(context.targetAppPath)"
+        NEW_APP=\(qNewApp)
+        TARGET_APP=\(qTargetApp)
         STAGED_APP="${TARGET_APP%.app}.update-$$.app"
         OLD_APP="${TARGET_APP%.app}.old-$$.app"
-        TEMP_DIR="\(context.tempDir.path)"
-        BUNDLE_ID="\(bundleID)"
-        FALLBACK="\(fallbackCopy)"
+        TEMP_DIR=\(qTempDir)
+        BUNDLE_ID=\(qBundleID)
+        FALLBACK=\(qFallback)
 
         # Wait (max 10 s) for DualStream to quit
         COUNT=0
@@ -664,7 +732,9 @@ public final class UpdateManager: NSObject, ObservableObject {
             echo "Installation impossible dans $TARGET_APP, copie dans $FALLBACK"
             rm -rf "$STAGED_APP" "$FALLBACK"
             /usr/bin/ditto "$NEW_APP" "$FALLBACK"
-            /usr/bin/codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$FALLBACK" 2>/dev/null || true
+            if ! /usr/bin/codesign --verify --deep --strict "$FALLBACK" 2>/dev/null; then
+                /usr/bin/codesign --force --deep --sign - --preserve-metadata=entitlements,requirements,flags,runtime --identifier "$BUNDLE_ID" "$FALLBACK" 2>/dev/null || true
+            fi
             /usr/bin/osascript -e 'display dialog "La mise à jour automatique n’a pas pu remplacer DualStream dans Applications.\n\nLa nouvelle version a été placée dans votre dossier Téléchargements : glissez-la dans Applications pour remplacer l’ancienne." buttons {"OK"} default button 1 with title "DualStream"' 2>/dev/null || true
             /usr/bin/open -R "$FALLBACK"
             if [ -d "$OLD_APP" ] && [ ! -d "$TARGET_APP" ]; then mv "$OLD_APP" "$TARGET_APP"; fi
@@ -675,7 +745,9 @@ public final class UpdateManager: NSObject, ObservableObject {
         # 1. Copy the new version next to the old one (the old app is untouched if this fails)
         rm -rf "$STAGED_APP"
         /usr/bin/ditto "$NEW_APP" "$STAGED_APP" || install_failed
-        /usr/bin/codesign --force --deep --sign - -r='designated => identifier "'"$BUNDLE_ID"'"' --identifier "$BUNDLE_ID" "$STAGED_APP" 2>/dev/null || true
+        if ! /usr/bin/codesign --verify --deep --strict "$STAGED_APP" 2>/dev/null; then
+            /usr/bin/codesign --force --deep --sign - --preserve-metadata=entitlements,requirements,flags,runtime -r='designated => identifier "'"$BUNDLE_ID"'"' --identifier "$BUNDLE_ID" "$STAGED_APP" 2>/dev/null || true
+        fi
 
         # 2. Swap
         if [ -d "$TARGET_APP" ]; then
@@ -702,6 +774,9 @@ public final class UpdateManager: NSObject, ObservableObject {
             try chmod.run()
             chmod.waitUntilExit()
 
+            // Flush app settings, stop Remote Play session cleanly, and restore AWDL before terminating.
+            onBeforeTerminateForUpdate?()
+
             // Double-fork through /bin/sh so the installer is re-parented to launchd and keeps
             // running after DualStream quits.
             let relaunchProcess = Process()
@@ -723,10 +798,6 @@ public final class UpdateManager: NSObject, ObservableObject {
         activeDownloadTask?.cancel()
         activeDownloadTask = nil
         downloadObservation = nil
-        state = .idle
-    }
-
-    public func dismissCurrentState() {
         state = .idle
     }
 }

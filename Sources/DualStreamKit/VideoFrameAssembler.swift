@@ -1,5 +1,4 @@
 import Foundation
-import os
 import DualStreamCrypto
 
 // MARK: - Video Stream Profile Descriptor
@@ -88,17 +87,18 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
 
     private static let ringCapacity = 4
     private static let maxUnitsPerFrame = 512
+    private static let maxShardPaddingBytes = 2048
     /// Grace granted to an incomplete older frame once a NEWER frame is already complete.
-    /// Absorbs Wi-Fi packet reordering instead of declaring a loss (which costs a corrupt report + artifacts).
     private static let stragglerGraceNs: UInt64 = 4_000_000
-    /// Minimum spacing between two IDR requests. IDRs are large and re-sending them too often
-    /// causes bitrate spikes that create *more* packet loss.
+    /// Maximum time an incomplete frame may sit without any newer complete frame before being retired.
+    private static let maxIncompleteFrameAgeNs: UInt64 = 45_000_000
+    /// Minimum spacing between two IDR requests.
     private static let idrRequestSpacingNs: UInt64 = 500_000_000
 
     public let codec: DSVideoCodec
     public let requestIDROnFECFailure: Bool
-    public let logger: DSTelemetryLogger?
 
+    private let assemblyLock = DSUnfairLock()
     private var slots: [FrameSlot]
     private var profiles: [DSVideoStreamProfile] = []
     private var activeProfileIndex: Int = -1
@@ -107,7 +107,6 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
     private var lastCompletedFrameIndex: UInt16 = 0
     private var lastRetiredFrameIndex: Int = -1
     private var pendingLostFramesCount: Int = 0
-    /// Time at which a newer complete frame started waiting behind an incomplete older one (0 = none).
     private var stragglerWaitStartNs: UInt64 = 0
     private var presentFlagsScratch = [UInt8](repeating: 0, count: 512)
 
@@ -117,7 +116,7 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
     private var totalFramesRecoveredByFEC: UInt64 = 0
     private var totalFramesLost: UInt64 = 0
 
-    // Callbacks invoked on the real-time receive thread (zero dispatch hop)
+    // Callbacks invoked on the real-time receive thread
     public var onParameterSetHeader: ((Data, UInt32, UInt32) -> Void)?
     public var onVideoFrame: ((UnsafeBufferPointer<UInt8>, DSAssembledVideoFrame) -> Bool)?
     public var onCorruptFrameRange: ((UInt16, UInt16) -> Void)?
@@ -125,41 +124,43 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
 
     public init(
         codec: DSVideoCodec,
-        requestIDROnFECFailure: Bool = true,
-        logger: DSTelemetryLogger? = nil
+        requestIDROnFECFailure: Bool = true
     ) {
         self.codec = codec
         self.requestIDROnFECFailure = requestIDROnFECFailure
-        self.logger = logger
         self.slots = (0..<Self.ringCapacity).map { _ in FrameSlot() }
     }
 
     public func configureProfiles(_ newProfiles: [DSVideoStreamProfile]) {
-        stateLock.lock()
-        self.profiles = newProfiles
-        self.activeProfileIndex = -1
-        stateLock.unlock()
+        assemblyLock.withLock {
+            stateLock.withLock {
+                self.profiles = newProfiles
+                self.activeProfileIndex = -1
+            }
+        }
     }
 
     public func telemetrySnapshot() -> (fecRecovered: UInt64, framesLost: UInt64, waitingForIDR: Bool) {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return (totalFramesRecoveredByFEC, totalFramesLost, waitingForIDR)
+        stateLock.withLock {
+            (totalFramesRecoveredByFEC, totalFramesLost, waitingForIDR)
+        }
     }
 
     public func triggerManualIDRRequest() {
         let nowNs = DispatchTime.now().uptimeNanoseconds
-        stateLock.lock()
-        waitingForIDR = true
-        lastIDRRequestNs = nowNs
-        stateLock.unlock()
+        stateLock.withLock {
+            waitingForIDR = true
+            lastIDRRequestNs = nowNs
+        }
         onRequestIDR?()
     }
 
     /// Periodic tick hook from `DSTakionTransport` to flush aged-out incomplete slots.
     public func pollTimeouts() {
         let nowNs = DispatchTime.now().uptimeNanoseconds
-        expireStaleIncompleteSlots(nowNs: nowNs)
+        assemblyLock.withLock {
+            expireStaleIncompleteSlotsLocked(nowNs: nowNs)
+        }
     }
 
     /// Ingests a decrypted `DSTakionMediaUnit` with zero heap allocations and immediate Cauchy Reed-Solomon FEC.
@@ -172,6 +173,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         guard sourceCount > 0, sourceCount + max(fecCount, 1) <= Self.maxUnitsPerFrame else { return }
         guard Int(unit.unitIndex) < Int(unit.unitsInFrameTotal) else { return }
 
+        assemblyLock.lock()
+        defer { assemblyLock.unlock() }
+
         // Ignore packets belonging to frames already retired or completed
         if lastRetiredFrameIndex >= 0 {
             let retiredSeq = UInt16(truncatingIfNeeded: lastRetiredFrameIndex)
@@ -183,14 +187,11 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         // Check adaptive profile header switch
         let profileIdx = Int(unit.adaptiveStreamIndex)
         if profileIdx != activeProfileIndex {
-            var switchedProfile: DSVideoStreamProfile?
-            stateLock.lock()
-            if profileIdx < profiles.count {
+            let switchedProfile: DSVideoStreamProfile? = stateLock.withLock {
+                guard profileIdx < profiles.count else { return nil }
                 activeProfileIndex = profileIdx
-                switchedProfile = profiles[profileIdx]
+                return profiles[profileIdx]
             }
-            stateLock.unlock()
-
             if let prof = switchedProfile {
                 onParameterSetHeader?(prof.parameterSetHeader, prof.width, prof.height)
             }
@@ -198,19 +199,18 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
 
         let nowNs = DispatchTime.now().uptimeNanoseconds
 
-        // Locate existing slot for `unit.frameIndex` or claim an available / oldest slot
-        guard let slot = acquireSlot(for: unit, sourceCount: sourceCount, fecCount: fecCount, nowNs: nowNs) else {
+        guard let slot = acquireSlotLocked(for: unit, sourceCount: sourceCount, fecCount: fecCount, nowNs: nowNs) else {
             return
         }
 
         if slot.flushed {
-            return // Frame was already completed via Zero-Wait Early FEC; ignore trailing redundant parity shards!
+            return
         }
 
         let uIdx = Int(unit.unitIndex)
         guard uIdx < slot.sourceExpected + slot.fecExpected else { return }
         guard unit.payloadCount <= slot.unitSize else { return }
-        guard slot.unitDataSizes[uIdx] == 0 else { return } // Duplicate UDP packet
+        guard slot.unitDataSizes[uIdx] == 0 else { return }
 
         slot.unitDataSizes[uIdx] = unit.payloadCount
         let dstOffset = uIdx * slot.unitStride
@@ -226,19 +226,16 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             slot.fecReceived += 1
         }
 
-        // ZERO-WAIT EARLY FEC FLUSH:
-        // As soon as total received shards (source + parity) >= sourceExpected, we have 100% mathematical certainty
-        // to assemble the frame right now without waiting for missing UDP packets!
         if slot.isReady {
-            flushReadyFramesInOrder(nowNs: nowNs)
+            flushReadyFramesInOrderLocked(nowNs: nowNs)
         } else {
-            expireStaleIncompleteSlots(nowNs: nowNs)
+            expireStaleIncompleteSlotsLocked(nowNs: nowNs)
         }
     }
 
     // MARK: - Ring Slot Management
 
-    private func acquireSlot(
+    private func acquireSlotLocked(
         for unit: DSTakionMediaUnit,
         sourceCount: Int,
         fecCount: Int,
@@ -248,16 +245,15 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             return slot
         }
 
-        // Compute derived unit size: source units store 16-bit BE padding in their first 2 bytes
         var derivedUnitSize = unit.payloadCount
         if Int(unit.unitIndex) < sourceCount {
             guard unit.payloadCount >= 2 else { return nil }
             let padding = Int((UInt16(unit.payloadPtr[0]) << 8) | UInt16(unit.payloadPtr[1]))
+            guard padding <= Self.maxShardPaddingBytes else { return nil }
             derivedUnitSize += padding
         }
-        guard derivedUnitSize > 0 else { return nil }
+        guard derivedUnitSize > 0, derivedUnitSize <= 4096 else { return nil }
 
-        // Prefer an inactive or already-flushed slot
         var freeSlotFound: FrameSlot?
         for s in slots where !s.active { freeSlotFound = s; break }
         if let freeSlot = freeSlotFound {
@@ -285,7 +281,6 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             return flushedSlot
         }
 
-        // All 4 slots are active and incomplete: evict the oldest frame in sequence order
         guard let oldestSlot = slots.min(by: { DSSeq16.lessThan($0.frameIndex, $1.frameIndex) }) else {
             return nil
         }
@@ -294,7 +289,7 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             return nil
         }
 
-        retireIncompleteSlot(oldestSlot, nowNs: nowNs)
+        retireIncompleteSlotLocked(oldestSlot, nowNs: nowNs)
         oldestSlot.prepare(
             frameIndex: unit.frameIndex,
             nowNs: nowNs,
@@ -305,10 +300,8 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         return oldestSlot
     }
 
-    /// Earliest (in sequence order) active, not-yet-flushed slot, plus whether any newer slot is already complete.
-    /// Allocation-free: runs on every packet and every transport tick.
     @inline(__always)
-    private func earliestPendingSlot() -> (slot: FrameSlot?, newerReady: Bool) {
+    private func earliestPendingSlotLocked() -> (slot: FrameSlot?, newerReady: Bool) {
         var earliest: FrameSlot?
         for s in slots where s.active && !s.flushed {
             if let e = earliest {
@@ -327,9 +320,9 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         return (e, newerReady)
     }
 
-    private func flushReadyFramesInOrder(nowNs: UInt64) {
+    private func flushReadyFramesInOrderLocked(nowNs: UInt64) {
         while true {
-            let (earliestOpt, newerReady) = earliestPendingSlot()
+            let (earliestOpt, newerReady) = earliestPendingSlotLocked()
             guard let earliest = earliestOpt else {
                 stragglerWaitStartNs = 0
                 break
@@ -337,7 +330,7 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
 
             if earliest.isReady {
                 stragglerWaitStartNs = 0
-                completeAndDeliverSlot(earliest, nowNs: nowNs)
+                completeAndDeliverSlotLocked(earliest, nowNs: nowNs)
                 continue
             }
 
@@ -346,49 +339,59 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
                 break
             }
 
-            // A newer frame is complete but an older one is still missing packets: give the
-            // straggler a short grace (Wi-Fi reordering) measured from the moment we started blocking.
             if stragglerWaitStartNs == 0 {
                 stragglerWaitStartNs = nowNs
             }
-            if nowNs &- stragglerWaitStartNs >= Self.stragglerGraceNs {
+            if nowNs >= stragglerWaitStartNs && (nowNs - stragglerWaitStartNs) >= Self.stragglerGraceNs {
                 stragglerWaitStartNs = 0
-                retireIncompleteSlot(earliest, nowNs: nowNs)
+                retireIncompleteSlotLocked(earliest, nowNs: nowNs)
                 continue
             }
             break
         }
     }
 
-    private func expireStaleIncompleteSlots(nowNs: UInt64) {
+    private func expireStaleIncompleteSlotsLocked(nowNs: UInt64) {
         var hasReady = false
         for s in slots where s.active && !s.flushed && s.isReady { hasReady = true; break }
         if hasReady {
-            flushReadyFramesInOrder(nowNs: nowNs)
+            flushReadyFramesInOrderLocked(nowNs: nowNs)
+        }
+
+        while true {
+            let (earliestOpt, _) = earliestPendingSlotLocked()
+            guard let earliest = earliestOpt, !earliest.isReady else { break }
+            if nowNs >= earliest.firstSeenNs && (nowNs - earliest.firstSeenNs) >= Self.maxIncompleteFrameAgeNs {
+                retireIncompleteSlotLocked(earliest, nowNs: nowNs)
+            } else {
+                break
+            }
         }
     }
 
-    private func completeAndDeliverSlot(_ slot: FrameSlot, nowNs: UInt64) {
+    private func completeAndDeliverSlotLocked(_ slot: FrameSlot, nowNs: UInt64) {
         slot.flushed = true
         var usedFEC = false
 
-        // Detect skipped frame indices before this frame
         if hasCompletedAnyFrame {
             let expectedNext = lastCompletedFrameIndex &+ 1
             if DSSeq16.greaterThan(slot.frameIndex, expectedNext) {
                 let endMissing = slot.frameIndex &- 1
                 let skipped = Int(slot.frameIndex &- expectedNext)
                 pendingLostFramesCount += skipped
-                stateLock.lock()
-                totalFramesLost &+= UInt64(skipped)
-                stateLock.unlock()
+                stateLock.withLock {
+                    totalFramesLost &+= UInt64(skipped)
+                }
                 onCorruptFrameRange?(expectedNext, endMissing)
             }
         }
 
-        // Reconstruct missing source shards via ARM64 NEON Cauchy Reed-Solomon if needed
         if slot.sourceReceived < slot.sourceExpected {
             let totalShards = slot.sourceExpected + slot.fecExpected
+            guard totalShards <= 256 else {
+                retireFailedFECSlotLocked(slot, nowNs: nowNs)
+                return
+            }
             for i in 0..<totalShards {
                 presentFlagsScratch[i] = slot.unitDataSizes[i] > 0 ? 1 : 0
             }
@@ -409,11 +412,10 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             }
 
             guard rc == 0 else {
-                retireFailedFECSlot(slot, nowNs: nowNs)
+                retireFailedFECSlotLocked(slot, nowNs: nowNs)
                 return
             }
 
-            // Restore exact payload length of each reconstructed source shard from its 2-byte BE padding prefix
             var validLengths = true
             slot.slab.withUnsafeBufferPointer { slabBuf in
                 guard let slabBase = slabBuf.baseAddress else { validLengths = false; return }
@@ -429,17 +431,16 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             }
 
             guard validLengths else {
-                retireFailedFECSlot(slot, nowNs: nowNs)
+                retireFailedFECSlotLocked(slot, nowNs: nowNs)
                 return
             }
 
             usedFEC = true
-            stateLock.lock()
-            totalFramesRecoveredByFEC &+= 1
-            stateLock.unlock()
+            stateLock.withLock {
+                totalFramesRecoveredByFEC &+= 1
+            }
         }
 
-        // Assemble contiguous Annex-B bitstream from source shards (skipping 2-byte padding header per shard)
         var totalPayloadBytes = 0
         for i in 0..<slot.sourceExpected {
             let sz = slot.unitDataSizes[i]
@@ -449,7 +450,7 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         }
         guard totalPayloadBytes > 0 else {
             lastRetiredFrameIndex = Int(slot.frameIndex)
-            markFrameAccountedFor(slot.frameIndex)
+            markFrameAccountedForLocked(slot.frameIndex)
             return
         }
 
@@ -472,18 +473,13 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             }
         }
 
-        let isKeyframe = slot.contiguousOutput.withUnsafeBufferPointer { buf in
-            inspectIsKeyframe(ptr: buf.baseAddress!, count: writeCursor)
+        let isKeyframe = slot.contiguousOutput.withUnsafeBufferPointer { buf -> Bool in
+            guard let base = buf.baseAddress else { return false }
+            return inspectIsKeyframe(ptr: base, count: writeCursor)
         }
 
-        // NOTE: frames are never withheld while waiting for an IDR. Freezing the picture until a
-        // keyframe round-trip completes was the main source of visible stutter. The console reacts to
-        // our corrupt-frame report with an intra refresh; meanwhile we keep decoding (brief artifacts
-        // instead of a frozen image), exactly like chiaki-ng.
         if isKeyframe {
-            stateLock.lock()
-            waitingForIDR = false
-            stateLock.unlock()
+            stateLock.withLock { waitingForIDR = false }
         }
 
         let meta = DSAssembledVideoFrame(
@@ -499,11 +495,10 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         }
 
         lastRetiredFrameIndex = Int(slot.frameIndex)
-        markFrameAccountedFor(slot.frameIndex)
+        markFrameAccountedForLocked(slot.frameIndex)
         if decodedOK {
             pendingLostFramesCount = 0
         } else {
-            // Decoder rejected the frame: report it once and ask for a refresh.
             onCorruptFrameRange?(slot.frameIndex, slot.frameIndex)
             if requestIDROnFECFailure {
                 requestImmediateIDR(nowNs: nowNs)
@@ -511,54 +506,53 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         }
     }
 
-    /// Advances the "last accounted" frame so the same gap is never reported or counted twice.
     @inline(__always)
-    private func markFrameAccountedFor(_ frameIndex: UInt16) {
+    private func markFrameAccountedForLocked(_ frameIndex: UInt16) {
         if !hasCompletedAnyFrame || DSSeq16.greaterThan(frameIndex, lastCompletedFrameIndex) {
             hasCompletedAnyFrame = true
             lastCompletedFrameIndex = frameIndex
         }
     }
 
-    private func retireIncompleteSlot(_ slot: FrameSlot, nowNs: UInt64) {
+    private func retireIncompleteSlotLocked(_ slot: FrameSlot, nowNs: UInt64) {
+        stragglerWaitStartNs = 0
         if slot.flushed || !slot.active {
             slot.active = false
             return
         }
         slot.flushed = true
         slot.active = false
-        retireFailedFECSlot(slot, nowNs: nowNs)
+        retireFailedFECSlotLocked(slot, nowNs: nowNs)
     }
 
-    private func retireFailedFECSlot(_ slot: FrameSlot, nowNs: UInt64) {
+    private func retireFailedFECSlotLocked(_ slot: FrameSlot, nowNs: UInt64) {
         let startCorrupt = hasCompletedAnyFrame ? (lastCompletedFrameIndex &+ 1) : slot.frameIndex
         var lostCount = 1
         if DSSeq16.lessOrEqual(startCorrupt, slot.frameIndex) {
             lostCount = Int(slot.frameIndex &- startCorrupt) + 1
         }
-        // One report for the whole gap; the console answers with an intra refresh.
         onCorruptFrameRange?(startCorrupt, slot.frameIndex)
 
         pendingLostFramesCount += lostCount
-        stateLock.lock()
-        totalFramesLost &+= UInt64(lostCount)
-        waitingForIDR = true // telemetry only: "recovering", frames keep flowing
-        stateLock.unlock()
+        stateLock.withLock {
+            totalFramesLost &+= UInt64(lostCount)
+            waitingForIDR = true
+        }
 
         lastRetiredFrameIndex = Int(slot.frameIndex)
-        markFrameAccountedFor(slot.frameIndex)
+        markFrameAccountedForLocked(slot.frameIndex)
+        _ = nowNs
     }
 
     private func requestImmediateIDR(nowNs: UInt64) {
-        var shouldSend = false
-        stateLock.lock()
-        if lastIDRRequestNs == 0 || nowNs &- lastIDRRequestNs >= Self.idrRequestSpacingNs {
-            waitingForIDR = true
-            lastIDRRequestNs = nowNs
-            shouldSend = true
+        let shouldSend = stateLock.withLock { () -> Bool in
+            if lastIDRRequestNs == 0 || (nowNs >= lastIDRRequestNs && (nowNs - lastIDRRequestNs) >= Self.idrRequestSpacingNs) {
+                waitingForIDR = true
+                lastIDRRequestNs = nowNs
+                return true
+            }
+            return false
         }
-        stateLock.unlock()
-
         if shouldSend {
             onRequestIDR?()
         }
@@ -575,33 +569,29 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             DSNALUnitSpan(), DSNALUnitSpan(), DSNALUnitSpan(), DSNALUnitSpan()
         )
 
-        // The C scanner writes up to 16 spans: give it the whole tuple's storage, not a pointer to `.0`.
         return withUnsafeMutableBytes(of: &spans) { raw in
-            let spansBase = raw.baseAddress!.assumingMemoryBound(to: DSNALUnitSpan.self)
-            // The scanner returns the TOTAL number of NAL units but fills at most 16 spans: a PS4
-            // H.264 frame often has more slices than that, so only the filled spans may be read.
+            guard let base = raw.baseAddress else { return false }
+            let spansBase = base.assumingMemoryBound(to: DSNALUnitSpan.self)
             let found = min(ds_scan_annexb_units(ptr, count, spansBase, 16), 16)
             guard found > 0 else { return false }
 
             for i in 0..<found {
                 let span = spansBase[i]
-                guard span.length > 0, Int(span.offset) + Int(span.length) <= count else { continue }
+                guard span.length > 0, Int(span.offset) <= count - Int(span.length) else { continue }
                 let nalPtr = ptr + Int(span.offset)
                 let nalHeader = nalPtr[0]
 
                 if codec.isHEVC {
                     let hevcType = (nalHeader >> 1) & 0x3F
-                    // IRAP NAL units (BLA_W_LP=16 .. CRA_NUT=21) or VPS/SPS (32/33)
                     if (16...21).contains(hevcType) {
                         return true
                     }
                 } else {
                     let avcType = nalHeader & 0x1F
-                    if avcType == 5 { // Coded slice of an IDR picture
+                    if avcType == 5 {
                         return true
                     }
                     if avcType == 1 && span.length >= 4 {
-                        // Check Exp-Golomb slice_type on non-IDR slice: I-slice has slice_type 2 or 7
                         if Self.isAVCSliceIntra(nalPayload: nalPtr + 1, count: Int(span.length) - 1) {
                             return true
                         }

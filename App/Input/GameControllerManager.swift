@@ -1,7 +1,6 @@
 import Foundation
 @preconcurrency import GameController
 import CoreHaptics
-import AppKit
 import DualStreamKit
 
 @MainActor
@@ -10,19 +9,15 @@ public final class GameControllerManager: ObservableObject {
         public let id: ObjectIdentifier
         public let controller: GCController
         public var name: String { controller.vendorName ?? "Manette" }
-        public var isDualSense: Bool { controller.physicalInputProfile is GCDualSenseGamepad }
-        public var isDualShock: Bool { controller.physicalInputProfile is GCDualShockGamepad }
     }
 
     @Published public private(set) var connectedGamepads: [ConnectedGamepad] = []
-    public var onStateChanged: (() -> Void)?
     /// Receives every controller change directly on the input queue (not the main thread).
     public nonisolated let router = InputRouter()
-    /// Controller events are handled here, at the highest priority, so drawing the interface never
-    /// delays a button press.
     private nonisolated static let inputQueue = DispatchQueue(label: "com.nadhir.dualstream.controller-input", qos: .userInteractive)
-    public var onStreamMenuShortcut: (() -> Void)?
 
+    private var connectObserver: NSObjectProtocol?
+    private var disconnectObserver: NSObjectProtocol?
     private var hapticEngines: [ObjectIdentifier: CHHapticEngine] = [:]
     private var hapticPlayers: [ObjectIdentifier: CHHapticAdvancedPatternPlayer] = [:]
     private var lastRumbleTime: CFAbsoluteTime = 0
@@ -34,14 +29,14 @@ public final class GameControllerManager: ObservableObject {
 
     public init() {
         GCController.shouldMonitorBackgroundEvents = true
-        NotificationCenter.default.addObserver(
+        connectObserver = NotificationCenter.default.addObserver(
             forName: .GCControllerDidConnect,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.refreshControllers() }
         }
-        NotificationCenter.default.addObserver(
+        disconnectObserver = NotificationCenter.default.addObserver(
             forName: .GCControllerDidDisconnect,
             object: nil,
             queue: .main
@@ -49,6 +44,11 @@ public final class GameControllerManager: ObservableObject {
             Task { @MainActor in self?.refreshControllers() }
         }
         refreshControllers()
+    }
+
+    deinit {
+        if let connectObserver { NotificationCenter.default.removeObserver(connectObserver) }
+        if let disconnectObserver { NotificationCenter.default.removeObserver(disconnectObserver) }
     }
 
     public func refreshControllers() {
@@ -78,17 +78,6 @@ public final class GameControllerManager: ObservableObject {
             hapticEngines[key]?.stop(completionHandler: nil)
             hapticEngines.removeValue(forKey: key)
         }
-        onStateChanged?()
-    }
-
-    public func combinedControllerState() -> DSGamepadState {
-        var combined = DSGamepadState()
-
-        for item in connectedGamepads {
-            let single = Self.readState(from: item.controller)
-            combined = DSGamepadState.merged(combined, single)
-        }
-        return combined
     }
 
     public func applyRumble(left: UInt8, right: UInt8, multiplier: Float) {
@@ -104,30 +93,38 @@ public final class GameControllerManager: ObservableObject {
         lastRumbleTime = now
         lastRumbleValues = (left, right, multiplier)
 
-        let lowFreq = min(1.0, (Float(left) / 255.0) * multiplier)
-        let highFreq = min(1.0, (Float(right) / 255.0) * multiplier)
+        let lowFreq = min(1.0, max(0.0, (Float(left) / 255.0) * multiplier))
+        let highFreq = min(1.0, max(0.0, (Float(right) / 255.0) * multiplier))
         let targetIntensity = max(lowFreq, highFreq)
         let targetSharpness: Float = highFreq > lowFreq ? 0.75 : 0.25
 
         for item in connectedGamepads {
-            guard let engine = ensureHapticEngine(for: item.controller, locality: .default) else { continue }
             if targetIntensity <= 0.001 {
+                // Pause active continuous player without stopping CHHapticEngine (stopping invalidates the player!)
                 if let player = hapticPlayers[item.id] {
                     try? player.pause(atTime: CHHapticTimeImmediate)
-                } else {
-                    engine.stop(completionHandler: nil)
                 }
                 continue
             }
 
+            guard let engine = ensureHapticEngine(for: item.controller, locality: .default) else { continue }
+            try? engine.start()
             if let player = ensureHapticPlayer(for: item.id, engine: engine) {
-                try? engine.start()
                 let params = [
                     CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: targetIntensity, relativeTime: 0),
                     CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: targetSharpness, relativeTime: 0)
                 ]
                 try? player.sendParameters(params, atTime: CHHapticTimeImmediate)
-                try? player.start(atTime: CHHapticTimeImmediate)
+                do {
+                    try player.start(atTime: CHHapticTimeImmediate)
+                } catch {
+                    // Engine reset invalidated the player: rebuild once seamlessly.
+                    hapticPlayers.removeValue(forKey: item.id)
+                    if let fresh = ensureHapticPlayer(for: item.id, engine: engine) {
+                        try? fresh.sendParameters(params, atTime: CHHapticTimeImmediate)
+                        try? fresh.start(atTime: CHHapticTimeImmediate)
+                    }
+                }
             }
         }
     }
@@ -160,7 +157,7 @@ public final class GameControllerManager: ObservableObject {
             } else if let game = lastGameLEDColor {
                 setLight(r: game.r, g: game.g, b: game.b)
             } else {
-                setLight(r: 0, g: 0, b: 64) // PlayStation blue
+                setLight(r: 0, g: 0, b: 64)
             }
         }
     }
@@ -201,6 +198,8 @@ public final class GameControllerManager: ObservableObject {
         for player in hapticPlayers.values {
             try? player.stop(atTime: CHHapticTimeImmediate)
         }
+        // Always purge cached players before stopping engines so subsequent streams recreate valid players!
+        hapticPlayers.removeAll()
         for engine in hapticEngines.values {
             engine.stop(completionHandler: nil)
         }
@@ -223,14 +222,12 @@ public final class GameControllerManager: ObservableObject {
             motion.sensorsActive = true
             motion.valueChangedHandler = { [weak controller] _ in
                 guard let controller else { return }
-                // Motion fires up to ~1 kHz: 125 Hz is what the console samples.
                 let now = CFAbsoluteTimeGetCurrent()
                 guard now - motionGate.last >= 0.008 else { return }
                 motionGate.last = now
                 router.controllerChanged(oid, physical: Self.readState(from: controller))
             }
         }
-        // Publish the resting state right away (a newly connected pad releases everything).
         Self.inputQueue.async { [weak controller] in
             guard let controller else { return }
             router.controllerChanged(oid, physical: Self.readState(from: controller))
@@ -244,6 +241,16 @@ public final class GameControllerManager: ObservableObject {
         }
         guard let engine = controller.haptics?.createEngine(withLocality: locality) else {
             return nil
+        }
+        engine.resetHandler = { [weak self] in
+            Task { @MainActor in
+                self?.hapticPlayers.removeValue(forKey: oid)
+            }
+        }
+        engine.stoppedHandler = { [weak self] _ in
+            Task { @MainActor in
+                self?.hapticPlayers.removeValue(forKey: oid)
+            }
         }
         try? engine.start()
         hapticEngines[oid] = engine
@@ -271,21 +278,44 @@ public final class GameControllerManager: ObservableObject {
             trigger.setModeOff()
             return
         }
+        @inline(__always) func norm(_ b: UInt8) -> Float {
+            min(max(Float(b) / 255.0, 0.0), 1.0)
+        }
         switch type {
         case 0x01: // Feedback / Continuous resistance
-            let startPos = Float(data[0]) / 255.0
-            let strength = Float(data[1]) / 255.0
-            trigger.setModeFeedbackWithStartPosition(startPos, resistiveStrength: strength)
-        case 0x02: // Weapon / Section resistance
-            let startPos = Float(data[0]) / 255.0
-            let endPos = Float(max(data[1], data[0])) / 255.0
-            let strength = Float(data[2]) / 255.0
-            trigger.setModeWeaponWithStartPosition(startPos, endPosition: endPos, resistiveStrength: strength)
+            let startPos = min(norm(data[0]), 0.95)
+            let strength = norm(data[1])
+            if strength <= 0.001 {
+                trigger.setModeOff()
+            } else {
+                trigger.setModeFeedbackWithStartPosition(startPos, resistiveStrength: strength)
+            }
+        case 0x02: // Weapon / Section resistance (`endPosition` MUST strictly exceed `startPosition`)
+            let startPos = min(norm(data[0]), 0.85)
+            let rawEnd = norm(data[1])
+            let strength = norm(data[2])
+            if strength <= 0.001 {
+                trigger.setModeOff()
+            } else if rawEnd > startPos + 0.02 {
+                trigger.setModeWeaponWithStartPosition(startPos, endPosition: rawEnd, resistiveStrength: strength)
+            } else {
+                // Safe fallback when raw HID zone payload has `data[1] <= data[0]`
+                let safeEnd = min(startPos + 0.15, 1.0)
+                if safeEnd > startPos + 0.02 {
+                    trigger.setModeWeaponWithStartPosition(startPos, endPosition: safeEnd, resistiveStrength: strength)
+                } else {
+                    trigger.setModeFeedbackWithStartPosition(startPos, resistiveStrength: strength)
+                }
+            }
         case 0x06: // Vibration
-            let startPos = Float(data[0]) / 255.0
-            let amp = Float(data[1]) / 255.0
-            let freq = Float(data[2]) / 255.0
-            trigger.setModeVibrationWithStartPosition(startPos, amplitude: amp, frequency: freq)
+            let startPos = min(norm(data[0]), 0.95)
+            let amp = norm(data[1])
+            let freq = norm(data[2])
+            if amp <= 0.001 || freq <= 0.001 {
+                trigger.setModeOff()
+            } else {
+                trigger.setModeVibrationWithStartPosition(startPos, amplitude: amp, frequency: freq)
+            }
         default:
             trigger.setModeOff()
         }
@@ -356,7 +386,6 @@ public final class GameControllerManager: ObservableObject {
     }
 }
 
-/// Last motion forward time of one controller (only touched on the controller input queue).
 private final class MotionGate: @unchecked Sendable {
     var last: CFAbsoluteTime = 0
 }

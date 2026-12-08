@@ -70,6 +70,7 @@ public final class VideoContainerNSView: NSView {
     /// Metal output used for FSR / MetalFX upscaling and frame generation.
     public let metalLayer = CAMetalLayer()
     private weak var presenter: MetalVideoPresenter?
+    private var screenObserver: NSObjectProtocol?
     public var onMouseDown: ((NSEvent, CGSize) -> Void)?
     public var onMouseUp: ((NSEvent, CGSize) -> Void)?
     public var onMouseDragged: ((NSEvent, CGSize) -> Void)?
@@ -91,12 +92,23 @@ public final class VideoContainerNSView: NSView {
         layer?.addSublayer(metalLayer)
     }
 
+    deinit {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
+    }
+
     func setPresenter(_ newPresenter: MetalVideoPresenter?, displayMode: VideoDisplayMode) {
         if let newPresenter {
             newPresenter.displayMode = displayMode
             if presenter !== newPresenter {
                 presenter = newPresenter
+                updateScreenRefreshRate()
                 updateDrawableSize()
+                if window != nil {
+                    newPresenter.attach(layer: metalLayer)
+                }
+            } else if window != nil {
                 newPresenter.attach(layer: metalLayer)
             }
             if metalLayer.isHidden || !displayLayer.isHidden {
@@ -106,13 +118,50 @@ public final class VideoContainerNSView: NSView {
                 displayLayer.isHidden = true
                 CATransaction.commit()
             }
-        } else if !metalLayer.isHidden || displayLayer.isHidden {
-            presenter = nil
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            metalLayer.isHidden = true
-            displayLayer.isHidden = false
-            CATransaction.commit()
+        } else {
+            if let oldPresenter = presenter {
+                oldPresenter.stopDisplayLink()
+                presenter = nil
+            }
+            if !metalLayer.isHidden || displayLayer.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                metalLayer.isHidden = true
+                displayLayer.isHidden = false
+                CATransaction.commit()
+            }
+        }
+    }
+
+    private func updateScreenRefreshRate() {
+        let maxFPS = window?.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
+        if maxFPS > 0 {
+            presenter?.screenMaxFPS = maxFPS
+        }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+        if let window {
+            updateScreenRefreshRate()
+            updateDrawableSize()
+            if let presenter {
+                presenter.attach(layer: metalLayer)
+            }
+            screenObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeScreenNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                self?.updateScreenRefreshRate()
+                self?.updateDrawableSize()
+            }
+        } else {
+            presenter?.stopDisplayLink()
         }
     }
 
@@ -166,6 +215,10 @@ public final class VideoContainerNSView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        onMouseDragged?(event, bounds.size)
+    }
+
+    public override func rightMouseDragged(with event: NSEvent) {
         onMouseDragged?(event, bounds.size)
     }
 }

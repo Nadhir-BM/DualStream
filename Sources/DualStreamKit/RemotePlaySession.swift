@@ -1,7 +1,6 @@
 import Foundation
 import Darwin
 import Security
-import os
 import DualStreamCrypto
 
 // MARK: - LaunchSpec JSON Builder & Keystream Encryptor
@@ -44,7 +43,6 @@ internal enum DSLaunchSpecBuilder {
             + "\"handshakeKey\":\"\(handshakeB64)\""
             + "}"
 
-        // Include trailing null byte, then XOR against CFB128 encryption of an all-zero buffer at counter 0
         var plainBytes = Array(json.utf8)
         plainBytes.append(0)
 
@@ -66,177 +64,7 @@ internal enum DSLaunchSpecBuilder {
     }
 }
 
-// MARK: - Path MTU & RTT Prober (UDP 9297, Takion v7)
-
-internal final class DSPathMTUProber: @unchecked Sendable {
-    private static let probePort: UInt16 = 9297
-
-    static func probe(
-        hostAddress: String,
-        logger: DSTelemetryLogger?
-    ) -> (mtuIn: UInt32, mtuOut: UInt32, rttUs: UInt64, dontFragment: Bool) {
-        let transport = DSTakionTransport(
-            protocolVersion: 7,
-            hostAddress: hostAddress,
-            port: DSRemotePortMap.port(probePort, host: hostAddress),
-            expectCrypto: false,
-            dontFragment: true,
-            logger: logger
-        )
-
-        let sem = DispatchSemaphore(value: 0)
-        var connected = false
-        var finished = false
-        var mtuIn: UInt32 = 1454
-        var mtuOut: UInt32 = 1454
-        var rttUs: UInt64 = 1000
-        var pingSentNs: UInt64 = 0
-        var activeCommandID: UInt32?
-        var activeProbeTargetCount: UInt32 = 0
-        var receivedEchoFrames: Set<UInt16> = []
-        let stateLock = NSLock()
-
-        transport.onEvent = { event in
-            switch event {
-            case .connected:
-                stateLock.lock()
-                connected = true
-                stateLock.unlock()
-                sem.signal()
-            case .disconnected:
-                sem.signal()
-            case .controlData(let subtype, let payload):
-                guard subtype == .protobuf,
-                      let msg = TakionWireProtobuf.decode(payload),
-                      msg.type == .senkusha,
-                      let cmd = msg.senkushaCommand else { return }
-
-                switch cmd {
-                case .echo:
-                    let now = DispatchTime.now().uptimeNanoseconds
-                    stateLock.lock()
-                    if pingSentNs > 0 && now > pingSentNs {
-                        rttUs = max(250, (now - pingSentNs) / 1000)
-                    }
-                    stateLock.unlock()
-                    let ack = TakionWireProtobuf.encodeSenkushaEcho(enabled: false)
-                    _ = try? transport.sendControlData(channel: 1, payload: ack)
-                case .mtu:
-                    guard let mtuData = msg.senkushaMTU else { return }
-                    let reqID = mtuData.id
-                    let reqMTU = mtuData.mtuReq
-                    let reqNum = max(mtuData.num, 1)
-                    stateLock.lock()
-                    activeCommandID = reqID
-                    activeProbeTargetCount = reqNum
-                    receivedEchoFrames.removeAll()
-                    stateLock.unlock()
-
-                    for f in 0..<reqNum {
-                        _ = transport.sendV7ProbeFrame(
-                            packetIndex: UInt16(f),
-                            frameIndex: UInt16(f),
-                            unitIndex: 0,
-                            totalUnits: 1,
-                            payloadByte: 0x5A,
-                            totalDatagramSize: Int(reqMTU)
-                        )
-                    }
-
-                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(160)) {
-                        stateLock.lock()
-                        let stillCurrent = (activeCommandID == reqID)
-                        let gotAny = !receivedEchoFrames.isEmpty
-                        if stillCurrent && gotAny {
-                            mtuIn = reqMTU
-                        }
-                        stateLock.unlock()
-
-                        if stillCurrent {
-                            let reply = TakionWireProtobuf.encodeSenkushaMTU(
-                                id: reqID,
-                                mtuReq: gotAny ? reqMTU : 0,
-                                num: reqNum
-                            )
-                            _ = try? transport.sendControlData(channel: 1, payload: reply)
-                        }
-                    }
-                case .clientMtu:
-                    if let cmtu = msg.senkushaClientMTU, cmtu.mtuDown >= 576 {
-                        stateLock.lock()
-                        mtuOut = cmtu.mtuDown
-                        if mtuIn < 576 { mtuIn = cmtu.mtuDown }
-                        finished = true
-                        stateLock.unlock()
-                    } else {
-                        stateLock.lock()
-                        finished = true
-                        stateLock.unlock()
-                    }
-                    sem.signal()
-                case .bandwidth:
-                    break
-                }
-            case .dataAck:
-                break
-            }
-        }
-
-        transport.onMediaUnit = { unit in
-            stateLock.lock()
-            if activeProbeTargetCount > 0 {
-                receivedEchoFrames.insert(unit.frameIndex)
-            }
-            stateLock.unlock()
-        }
-
-        do {
-            try transport.connect()
-        } catch {
-            transport.close()
-            return (1454, 1454, 1000, false)
-        }
-
-        _ = sem.wait(timeout: .now() + .milliseconds(1500))
-        stateLock.lock()
-        let isConn = connected
-        stateLock.unlock()
-
-        guard isConn else {
-            transport.close()
-            return (1454, 1454, 1000, false)
-        }
-
-        stateLock.lock()
-        pingSentNs = DispatchTime.now().uptimeNanoseconds
-        stateLock.unlock()
-
-        let echoReq = TakionWireProtobuf.encodeSenkushaEcho(enabled: true)
-        _ = try? transport.sendControlData(channel: 1, payload: echoReq)
-
-        _ = sem.wait(timeout: .now() + .milliseconds(2200))
-        let disconnectMsg = TakionWireProtobuf.encodeDisconnect(reason: "Client Disconnecting")
-        _ = try? transport.sendControlData(channel: 1, payload: disconnectMsg)
-        transport.close()
-
-        stateLock.lock()
-        let ok = finished
-        let outIn = min(max(mtuIn, 576), 1454)
-        let outOut = min(max(mtuOut, 576), 1454)
-        let outRTT = rttUs
-        stateLock.unlock()
-
-        if ok {
-            logger?.log(.info, category: "Network", "Path MTU validé : \(outIn)/\(outOut) octets, RTT \(outRTT) µs")
-            return (outIn, outOut, outRTT, true)
-        } else {
-            logger?.log(.info, category: "Network", "Sonde MTU ignorée, utilisation du profil optimal LAN (1454 octets)")
-            return (1454, 1454, 1000, false)
-        }
-    }
-}
-
-// MARK: - Persistent TCP 9295 Control Channel (`sess/ctrl`)
+// MARK: - Persistent TCP / RUDP 9295 Control Channel (`sess/ctrl`)
 
 internal final class DSControlChannel: @unchecked Sendable {
     enum MessageType: UInt16 {
@@ -277,28 +105,39 @@ internal final class DSControlChannel: @unchecked Sendable {
     private let enableKeyboard: Bool
     private let logger: DSTelemetryLogger?
 
+    private let lock = DSUnfairLock()
+    private let sendLock = DSUnfairLock()
     private var socketFD: Int32 = -1
     private var wakePipeReadFD: Int32 = -1
     private var wakePipeWriteFD: Int32 = -1
-    private var workerThread: Thread?
+    private var rxThread: Thread?
+    private let rxExitSemaphore = DispatchSemaphore(value: 0)
+    private var rxLoopStarted = false
 
-    private let lock = DSUnfairLock()
     private var stopping = false
     private var localCounter: UInt64 = 0
     private var remoteCounter: UInt64 = 0
     private var keyboardCounter: UInt32 = 0
     private var sessionIDDelivered = false
-    /// Last login state sent by the console (0 = OK). Non-zero with no session ID means the
-    /// console refused to start the game session (screen waiting on the PS5 side).
-    private(set) var lastLoginStatus: UInt8?
-    private(set) var usedFallbackSessionID = false
+    private var lastHeartbeatSentNs: UInt64 = 0
+    private var receivedFirstHeartbeat = false
+
+    private var _lastLoginStatus: UInt8?
+    private var _usedFallbackSessionID = false
+    private var _detectedServerType: UInt8?
+
+    var lastLoginStatus: UInt8? { lock.withLock { _lastLoginStatus } }
+    var usedFallbackSessionID: Bool { lock.withLock { _usedFallbackSessionID } }
+    /// `0` = Base PS4, `1` = PS4 Pro, `2` = PS5.
+    var detectedServerType: UInt8? { lock.withLock { _detectedServerType } }
 
     var onSessionIDReceived: ((String) -> Void)?
     var onLoginPINRequested: ((Bool) -> Void)?
-    var onRemoteKeyboardOpened: (() -> Void)?
+    var onRemoteKeyboardOpened: ((String) -> Void)?
+    var onRemoteKeyboardTextChanged: ((String) -> Void)?
     var onRemoteKeyboardClosed: (() -> Void)?
+    var onVideoContentProtected: ((Bool) -> Void)?
     var onChannelClosed: ((String?) -> Void)?
-    /// Over the Internet: the console confirmed the move of the stream to the data socket.
     var onStreamConnectionSwitchAck: (() -> Void)?
 
     /// Internet mode: control frames travel as RUDP messages on the punched socket.
@@ -320,7 +159,7 @@ internal final class DSControlChannel: @unchecked Sendable {
     ) {
         self.rudp = rudp
         self.rudpHostHeader = rudpHostHeader
-        self.hostAddress = hostAddress
+        self.hostAddress = DSConsoleBeaconScanner.cleanHost(hostAddress)
         self.platform = platform
         self.codec = codec
         self.registKey = registKey
@@ -335,27 +174,37 @@ internal final class DSControlChannel: @unchecked Sendable {
         stop()
     }
 
+    private static func formatHTTPAuthority(host: String, port: UInt16) -> String {
+        if host.contains(":") && !host.hasPrefix("[") {
+            return "[\(host)]:\(port)"
+        }
+        return "\(host):\(port)"
+    }
+
     func connectAndStart() throws {
         var pfds: [Int32] = [-1, -1]
         guard Darwin.pipe(&pfds) == 0 else {
             throw DualStreamError.networkFailure("Pipe de contrôle indisponible")
         }
-        wakePipeReadFD = pfds[0]
-        wakePipeWriteFD = pfds[1]
-        _ = fcntl(wakePipeReadFD, F_SETFL, O_NONBLOCK)
-        _ = fcntl(wakePipeWriteFD, F_SETFL, O_NONBLOCK)
+        _ = fcntl(pfds[0], F_SETFL, O_NONBLOCK)
+        _ = fcntl(pfds[1], F_SETFL, O_NONBLOCK)
+        lock.withLock {
+            wakePipeReadFD = pfds[0]
+            wakePipeWriteFD = pfds[1]
+        }
 
         if let rudp {
             try connectOverRUDP(rudp)
             return
         }
 
+        let targetPort = DSRemotePortMap.port(Self.port, host: hostAddress)
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         hints.ai_socktype = SOCK_STREAM
         hints.ai_protocol = IPPROTO_TCP
         var resPtr: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(hostAddress, String(DSRemotePortMap.port(Self.port, host: hostAddress)), &hints, &resPtr) == 0,
+        guard getaddrinfo(hostAddress, String(targetPort), &hints, &resPtr) == 0,
               let info = resPtr else {
             stop()
             throw DualStreamError.networkFailure("Hôte de contrôle introuvable : \(hostAddress)")
@@ -365,76 +214,90 @@ internal final class DSControlChannel: @unchecked Sendable {
         let fd = Darwin.socket(info.pointee.ai_family, SOCK_STREAM, IPPROTO_TCP)
         guard fd >= 0 else {
             stop()
-            throw DualStreamError.networkFailure("Impossible d'ouvrir le socket TCP 9295")
+            throw DualStreamError.networkFailure("Impossible d'ouvrir le socket TCP \(targetPort)")
         }
-        socketFD = fd
         ds_tune_control_tcp_socket(fd)
 
         _ = fcntl(fd, F_SETFL, O_NONBLOCK)
         let rc = Darwin.connect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen)
         if rc < 0 && errno != EINPROGRESS {
+            Darwin.close(fd)
             stop()
-            throw DualStreamError.networkFailure("Connexion de contrôle refusée sur \(hostAddress):9295")
+            throw DualStreamError.networkFailure("Connexion de contrôle refusée sur \(hostAddress):\(targetPort)")
         }
 
         var wpfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
         guard Darwin.poll(&wpfd, 1, 5000) > 0, (wpfd.revents & Int16(POLLOUT)) != 0 else {
+            Darwin.close(fd)
             stop()
-            throw DualStreamError.timeout("Délai dépassé sur le canal de contrôle 9295")
+            throw DualStreamError.timeout("Délai dépassé sur le canal de contrôle \(targetPort)")
         }
 
         var soErr: Int32 = 0
         var soLen = socklen_t(MemoryLayout<Int32>.size)
         _ = getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen)
         guard soErr == 0 else {
+            Darwin.close(fd)
             stop()
             throw DualStreamError.networkFailure("Erreur socket contrôle (\(soErr))")
         }
 
         let curFlags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, curFlags & ~O_NONBLOCK)
+        var sndTimeout = timeval(tv_sec: 2, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTimeout, socklen_t(MemoryLayout<timeval>.size))
 
-        let httpReq = try buildControlRequest(hostHeader: "\(hostAddress):\(Self.port)")
-        try sendAll(Data(httpReq.utf8))
+        let stoppedNow = lock.withLock { () -> Bool in
+            if stopping { return true }
+            socketFD = fd
+            return false
+        }
+        if stoppedNow {
+            Darwin.close(fd)
+            throw DualStreamError.canceled
+        }
 
-        // Read HTTP 200 header, keeping any trailing binary ctrl frames that arrived in the same TCP segment
+        let httpReq = try sendLock.withLock {
+            try buildControlRequestLocked(hostHeader: Self.formatHTTPAuthority(host: hostAddress, port: targetPort))
+        }
+        try sendLock.withLock {
+            try sendAllLocked(Data(httpReq.utf8))
+        }
+
         var initialBuffer = Data()
         var chunk = [UInt8](repeating: 0, count: 1024)
         var headerEndOffset: Int?
-        let deadline = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ 5_000_000_000
+        let delimiter = Data("\r\n\r\n".utf8)
 
-        while DispatchTime.now().uptimeNanoseconds < deadline {
+        while true {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline else { break }
             var rpfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            guard Darwin.poll(&rpfd, 1, 1000) > 0 else { continue }
+            let prc = Darwin.poll(&rpfd, 1, 1000)
+            if prc < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if prc == 0 { continue }
             let n = chunk.withUnsafeMutableBytes { Darwin.recv(fd, $0.baseAddress, $0.count, 0) }
             guard n > 0 else { break }
             initialBuffer.append(contentsOf: chunk.prefix(n))
-            if let range = initialBuffer.range(of: Data("\r\n\r\n".utf8)) {
+            if let range = initialBuffer.range(of: delimiter) {
                 headerEndOffset = range.upperBound
                 break
             }
         }
 
         guard let bodyStart = headerEndOffset,
-              let parsedResp = DSWireHTTPMessage.parseResponse(from: initialBuffer.subdata(in: 0..<(bodyStart - 4))),
+              let parsedResp = DSWireHTTPMessage.parseResponse(from: initialBuffer.subdata(in: initialBuffer.startIndex..<(bodyStart - 4))),
               parsedResp.statusCode == 200 else {
             stop()
             throw DualStreamError.handshakeFailed("Échec d'ouverture du canal de contrôle (HTTP != 200)")
         }
 
         logger?.log(.debug, category: "Control", "Canal de contrôle ouvert (HTTP 200), \(initialBuffer.count - bodyStart) octets déjà reçus")
-        // The console encrypts RP-Server-Type with remote counter 0 (chiaki-ng ctrl.c): it must be
-        // consumed even if unused, otherwise every following control message is decrypted with
-        // the wrong keystream (garbage login status / session ID).
-        if let serverTypeB64 = parsedResp.value(caseInsensitive: "RP-Server-Type"),
-           let serverTypeEnc = Data(base64Encoded: serverTypeB64), serverTypeEnc.count == 16 {
-            let serverType = try? cipher.decrypt(counter: nextRemoteCounter(), data: serverTypeEnc)
-            logger?.log(.debug, category: "Control", "Type de console : \(serverType?.first.map { String($0) } ?? "?") (0 = PS4, 1 = PS4 Pro, 2 = PS5)")
-        }
-        if parsedResp.value(caseInsensitive: "RP-Prohibit") == "1" {
-            stop()
-            throw DualStreamError.handshakeFailed("Lecture à distance temporairement interdite par l'écran actif de la console")
-        }
+        consumeServerTypeAndProhibitHeaders(parsedResp)
 
         let leftover = bodyStart < initialBuffer.count
             ? initialBuffer.subdata(in: bodyStart..<initialBuffer.count)
@@ -445,15 +308,28 @@ internal final class DSControlChannel: @unchecked Sendable {
         }
         thread.name = "com.nadhir.dualstream.ctrl"
         thread.qualityOfService = .userInitiated
-        workerThread = thread
-        thread.start()
+        let shouldStart = lock.withLock { () -> Bool in
+            if stopping { return false }
+            rxThread = thread
+            rxLoopStarted = true
+            return true
+        }
+        if shouldStart {
+            thread.start()
+        } else {
+            throw DualStreamError.canceled
+        }
     }
 
     private func connectOverRUDP(_ rudp: DSRUDPChannel) throws {
         var remoteCounterRUDP = try rudp.handshake()
-        let httpReq = try buildControlRequest(hostHeader: rudpHostHeader)
-        // chiaki-ng ctrl.c: over RUDP a PS5 expects one extra local crypt counter step here.
-        if platform.isPS5 { _ = nextLocalCounter() }
+        let httpReq = try sendLock.withLock { () -> String in
+            let req = try buildControlRequestLocked(hostHeader: rudpHostHeader)
+            if platform.isPS5 {
+                _ = nextLocalCounterLocked()
+            }
+            return req
+        }
         let (header, rest) = try rudp.sendReceiveHTTP(remoteCounter: &remoteCounterRUDP, request: Array(httpReq.utf8))
         rudp.sendAck(remoteCounter: remoteCounterRUDP)
 
@@ -463,15 +339,7 @@ internal final class DSControlChannel: @unchecked Sendable {
             throw DualStreamError.handshakeFailed("Échec d'ouverture du canal de contrôle via Internet")
         }
         logger?.log(.debug, category: "Control", "Canal de contrôle ouvert via Internet (RUDP)")
-        if let serverTypeB64 = parsedResp.value(caseInsensitive: "RP-Server-Type"),
-           let serverTypeEnc = Data(base64Encoded: serverTypeB64), serverTypeEnc.count == 16 {
-            _ = try? cipher.decrypt(counter: nextRemoteCounter(), data: serverTypeEnc)
-        }
-        if parsedResp.value(caseInsensitive: "RP-Prohibit") == "1" {
-            // chiaki-ng only flags "can't display" here and keeps going: the console sends it
-            // while waking up and lifts it once the stream starts.
-            logger?.log(.info, category: "Control", "La console signale un affichage temporairement indisponible")
-        }
+        consumeServerTypeAndProhibitHeaders(parsedResp)
 
         let leftover = Data(rest)
         let thread = Thread { [weak self] in
@@ -479,28 +347,64 @@ internal final class DSControlChannel: @unchecked Sendable {
         }
         thread.name = "com.nadhir.dualstream.ctrl.rudp"
         thread.qualityOfService = .userInitiated
-        workerThread = thread
-        thread.start()
+        let shouldStart = lock.withLock { () -> Bool in
+            if stopping { return false }
+            rxThread = thread
+            rxLoopStarted = true
+            return true
+        }
+        if shouldStart {
+            thread.start()
+        } else {
+            throw DualStreamError.canceled
+        }
     }
 
-    /// chiaki-ng ctrl.c RUDP branch: ack every console message, extract control frames, re-send
-    /// our unacknowledged messages and send a heartbeat every ~5 s.
+    private func consumeServerTypeAndProhibitHeaders(_ parsedResp: DSWireHTTPMessage) {
+        if let serverTypeB64 = parsedResp.value(caseInsensitive: "RP-Server-Type"),
+           let serverTypeEnc = Data(base64Encoded: serverTypeB64), serverTypeEnc.count == 16 {
+            let serverType = try? cipher.decrypt(counter: nextRemoteCounter(), data: serverTypeEnc)
+            if let typeByte = serverType?.first {
+                lock.withLock { _detectedServerType = typeByte }
+                logger?.log(.debug, category: "Control", "Type de console : \(typeByte) (0 = PS4, 1 = PS4 Pro, 2 = PS5)")
+            }
+        }
+        if parsedResp.value(caseInsensitive: "RP-Prohibit") == "1" {
+            // Consoles waking from Rest Mode or showing a temporary system overlay send RP-Prohibit=1
+            // initially and lift it once streaming begins. Do not abort the session!
+            logger?.log(.info, category: "Control", "La console signale un affichage temporairement protégé")
+            onVideoContentProtected?(true)
+        }
+    }
+
     private func rudpReceiveLoop(_ rudp: DSRUDPChannel, initialBytes: Data) {
+        defer { rxExitSemaphore.signal() }
         var streamBuf = Data(initialBytes)
-        drainFrames(from: &streamBuf)
-        var lastHeartbeat = DispatchTime.now().uptimeNanoseconds
-        var errorSince: UInt64 = 0
         var closeReason: String? = "Le canal de contrôle avec la console a été interrompu"
 
+        if !drainFrames(from: &streamBuf) {
+            if !lock.withLock({ stopping }) {
+                onChannelClosed?("Trame de contrôle RUDP corrompue")
+            }
+            return
+        }
+
+        lock.withLock { lastHeartbeatSentNs = DispatchTime.now().uptimeNanoseconds }
+        var errorSince: UInt64 = 0
+
         loop: while true {
-            lock.lock()
-            let isStop = stopping
-            lock.unlock()
-            if isStop { break }
+            if lock.withLock({ stopping }) { break }
 
             let now = DispatchTime.now().uptimeNanoseconds
-            if now - lastHeartbeat >= 4_950_000_000 {
-                lastHeartbeat = now
+            let shouldHeartbeat = lock.withLock { () -> Bool in
+                guard receivedFirstHeartbeat || sessionIDDelivered else { return false }
+                if now >= lastHeartbeatSentNs && (now - lastHeartbeatSentNs) >= 4_950_000_000 {
+                    lastHeartbeatSentNs = now
+                    return true
+                }
+                return false
+            }
+            if shouldHeartbeat {
                 try? sendFramedMessage(type: .heartbeatReply, payload: nil)
             }
             rudp.resendDue()
@@ -510,8 +414,9 @@ internal final class DSControlChannel: @unchecked Sendable {
                 messages = try rudp.receive(timeoutMs: 200)
                 errorSince = 0
             } catch {
+                if lock.withLock({ stopping }) { break }
                 if errorSince == 0 { errorSince = now }
-                if now - errorSince > 10_000_000_000 { break }
+                if now >= errorSince && (now - errorSince) > 10_000_000_000 { break }
                 Thread.sleep(forTimeInterval: 0.05)
                 continue
             }
@@ -539,13 +444,13 @@ internal final class DSControlChannel: @unchecked Sendable {
                     appendControlFrame(from: data, offset: 4, into: &streamBuf)
                 }
             }
-            drainFrames(from: &streamBuf)
+            if !drainFrames(from: &streamBuf) {
+                closeReason = "Désynchronisation du canal de contrôle chiffré"
+                break loop
+            }
         }
 
-        lock.lock()
-        let intentional = stopping
-        lock.unlock()
-        if !intentional {
+        if !lock.withLock({ stopping }) {
             onChannelClosed?(closeReason)
         }
     }
@@ -557,22 +462,21 @@ internal final class DSControlChannel: @unchecked Sendable {
         buffer.append(contentsOf: data[offset...])
     }
 
-    private func buildControlRequest(hostHeader: String) throws -> String {
-        // Build encrypted headers using incrementing localCounter
+    private func buildControlRequestLocked(hostHeader: String) throws -> String {
         var paddedRegKey = Data(count: 16)
         let copyReg = min(registKey.count, 16)
         paddedRegKey.replaceSubrange(0..<copyReg, with: registKey.prefix(copyReg))
 
-        let authEnc = try cipher.encrypt(counter: nextLocalCounter(), data: paddedRegKey)
-        let didEnc = try cipher.encrypt(counter: nextLocalCounter(), data: didBytes.prefix(32))
+        let authEnc = try cipher.encrypt(counter: nextLocalCounterLocked(), data: paddedRegKey)
+        let didEnc = try cipher.encrypt(counter: nextLocalCounterLocked(), data: didBytes.prefix(32))
         var osTypeData = Data("Win10.0.0".utf8)
         osTypeData.append(0)
-        let osTypeEnc = try cipher.encrypt(counter: nextLocalCounter(), data: osTypeData)
+        let osTypeEnc = try cipher.encrypt(counter: nextLocalCounterLocked(), data: osTypeData)
 
         let haveBitrate = (platform.rawValue >= DSConsolePlatform.ps4Modern.rawValue)
         var bitrateHeaderLine = ""
         if haveBitrate {
-            let brEnc = try cipher.encrypt(counter: nextLocalCounter(), data: Data([0, 0, 0, 0]))
+            let brEnc = try cipher.encrypt(counter: nextLocalCounterLocked(), data: Data([0, 0, 0, 0]))
             bitrateHeaderLine = "RP-StartBitrate: \(brEnc.base64EncodedString())\r\n"
         }
 
@@ -586,7 +490,7 @@ internal final class DSControlChannel: @unchecked Sendable {
             }
             var le = stVal.littleEndian
             let stRaw = withUnsafeBytes(of: &le) { Data($0) }
-            let stEnc = try cipher.encrypt(counter: nextLocalCounter(), data: stRaw)
+            let stEnc = try cipher.encrypt(counter: nextLocalCounterLocked(), data: stRaw)
             streamingTypeHeaderLine = "RP-StreamingType: \(stEnc.base64EncodedString())\r\n"
         }
 
@@ -602,7 +506,7 @@ internal final class DSControlChannel: @unchecked Sendable {
         let rpVer = platform.rpVersionHeader ?? "1.0"
         let padProcLine = platform.isPS5 ? "RP-PadProcNo: 3\r\n" : ""
 
-        let httpReq = "GET \(ctrlPath) HTTP/1.1\r\n"
+        return "GET \(ctrlPath) HTTP/1.1\r\n"
             + "Host: \(hostHeader)\r\n"
             + "User-Agent: remoteplay Windows\r\n"
             + "Connection: keep-alive\r\n"
@@ -618,32 +522,37 @@ internal final class DSControlChannel: @unchecked Sendable {
             + bitrateHeaderLine
             + streamingTypeHeaderLine
             + "\r\n"
-
-        return httpReq
     }
 
     func stop() {
-        lock.lock()
-        let wasStopping = stopping
-        stopping = true
-        lock.unlock()
+        let (wasStopping, pipeWrite, activeThread, started) = lock.withLock {
+            () -> (Bool, Int32, Thread?, Bool) in
+            let prev = stopping
+            stopping = true
+            return (prev, wakePipeWriteFD, rxThread, rxLoopStarted)
+        }
 
-        if !wasStopping && wakePipeWriteFD >= 0 {
+        if !wasStopping && pipeWrite >= 0 {
             var b: UInt8 = 1
-            _ = Darwin.write(wakePipeWriteFD, &b, 1)
+            _ = Darwin.write(pipeWrite, &b, 1)
         }
-        if socketFD >= 0 {
-            Darwin.close(socketFD)
-            socketFD = -1
+
+        if !wasStopping, started, let activeThread, Thread.current !== activeThread {
+            _ = rxExitSemaphore.wait(timeout: .now() + .milliseconds(120))
         }
-        if wakePipeReadFD >= 0 {
-            Darwin.close(wakePipeReadFD)
-            wakePipeReadFD = -1
+
+        let (sock, readP, writeP) = sendLock.withLock {
+            lock.withLock { () -> (Int32, Int32, Int32) in
+                let s = socketFD; socketFD = -1
+                let r = wakePipeReadFD; wakePipeReadFD = -1
+                let w = wakePipeWriteFD; wakePipeWriteFD = -1
+                rxThread = nil
+                return (s, r, w)
+            }
         }
-        if wakePipeWriteFD >= 0 {
-            Darwin.close(wakePipeWriteFD)
-            wakePipeWriteFD = -1
-        }
+        if sock >= 0 { Darwin.close(sock) }
+        if readP >= 0 { Darwin.close(readP) }
+        if writeP >= 0 { Darwin.close(writeP) }
     }
 
     func sendStandbyCommand() {
@@ -676,10 +585,10 @@ internal final class DSControlChannel: @unchecked Sendable {
     func submitRemoteKeyboardText(_ text: String) {
         let utf8 = Data(text.utf8)
         let lenBE = UInt32(utf8.count).bigEndian
-        lock.lock()
-        keyboardCounter &+= 1
-        let cntBE = keyboardCounter.bigEndian
-        lock.unlock()
+        let cntBE: UInt32 = lock.withLock {
+            keyboardCounter &+= 1
+            return keyboardCounter.bigEndian
+        }
 
         var packet = Data(count: 36 + utf8.count)
         packet.withUnsafeMutableBytes { raw in
@@ -697,55 +606,67 @@ internal final class DSControlChannel: @unchecked Sendable {
         try? sendFramedMessage(type: .keyboardCloseReq, payload: Data(payload))
     }
 
-    private func nextLocalCounter() -> UInt64 {
-        lock.lock()
+    /// Must only be called while holding `sendLock`.
+    private func nextLocalCounterLocked() -> UInt64 {
         let c = localCounter
         localCounter &+= 1
-        lock.unlock()
         return c
     }
 
     private func nextRemoteCounter() -> UInt64 {
-        lock.lock()
-        let c = remoteCounter
-        remoteCounter &+= 1
-        lock.unlock()
-        return c
+        lock.withLock {
+            let c = remoteCounter
+            remoteCounter &+= 1
+            return c
+        }
     }
 
+    /// Strictly serializes counter allocation + AES-CFB128 encryption + TCP/RUDP wire write
+    /// so concurrent callers can never reorder encrypted frames on the wire.
     private func sendFramedMessage(type: MessageType, payload: Data?) throws {
-        var wire = Data(capacity: 8 + (payload?.count ?? 0))
-        let sizeBE = UInt32(payload?.count ?? 0).bigEndian
-        let typeBE = type.rawValue.bigEndian
-        let zeroBE: UInt16 = 0
-        withUnsafeBytes(of: sizeBE) { wire.append(contentsOf: $0) }
-        withUnsafeBytes(of: typeBE) { wire.append(contentsOf: $0) }
-        withUnsafeBytes(of: zeroBE) { wire.append(contentsOf: $0) }
+        try sendLock.withLock {
+            if lock.withLock({ stopping }) {
+                throw DualStreamError.disconnected("Canal de contrôle arrêté")
+            }
 
-        if let payload, !payload.isEmpty {
-            var counter = nextLocalCounter()
-            // chiaki-ng ctrl.c: over RUDP the login PIN reply is encrypted with the previous counter.
-            if rudp != nil && type == .loginPinReply { counter &-= 1 }
-            let encrypted = try cipher.encrypt(counter: counter, data: payload)
-            wire.append(encrypted)
-        }
+            var wire = Data(capacity: 8 + (payload?.count ?? 0))
+            let sizeBE = UInt32(payload?.count ?? 0).bigEndian
+            let typeBE = type.rawValue.bigEndian
+            let zeroBE: UInt16 = 0
+            withUnsafeBytes(of: sizeBE) { wire.append(contentsOf: $0) }
+            withUnsafeBytes(of: typeBE) { wire.append(contentsOf: $0) }
+            withUnsafeBytes(of: zeroBE) { wire.append(contentsOf: $0) }
 
-        if let rudp {
-            rudp.sendCtrl(Array(wire))
-            return
+            if let payload, !payload.isEmpty {
+                var counter = nextLocalCounterLocked()
+                // Over RUDP the login PIN reply is encrypted with the previous counter.
+                if rudp != nil && type == .loginPinReply && counter > 0 {
+                    counter &-= 1
+                }
+                let encrypted = try cipher.encrypt(counter: counter, data: payload)
+                wire.append(encrypted)
+            }
+
+            if let rudp {
+                rudp.sendCtrl(Array(wire))
+            } else {
+                try sendAllLocked(wire)
+            }
         }
-        try sendAll(wire)
     }
 
-    private func sendAll(_ data: Data) throws {
-        let fd = socketFD
+    /// Must only be called while holding `sendLock`.
+    private func sendAllLocked(_ data: Data) throws {
+        let fd = lock.withLock { stopping ? -1 : socketFD }
         guard fd >= 0 else { throw DualStreamError.disconnected("Canal de contrôle fermé") }
         try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
             var sent = 0
             while sent < data.count {
-                let s = Darwin.send(fd, raw.baseAddress! + sent, data.count - sent, 0)
+                let s = Darwin.send(fd, base + sent, data.count - sent, 0)
+                if s < 0 && errno == EINTR { continue }
                 if s <= 0 {
-                    throw DualStreamError.networkFailure("Échec d'envoi sur TCP 9295")
+                    throw DualStreamError.networkFailure("Échec d'envoi sur le canal de contrôle")
                 }
                 sent += s
             }
@@ -753,47 +674,54 @@ internal final class DSControlChannel: @unchecked Sendable {
     }
 
     private func receiveLoop(initialBytes: Data) {
-        var streamBuf = Data(initialBytes) // re-based copy: initialBytes is a slice of the HTTP response
+        defer { rxExitSemaphore.signal() }
+        var streamBuf = Data(initialBytes)
         var rxChunk = [UInt8](repeating: 0, count: 2048)
 
-        drainFrames(from: &streamBuf)
+        if !drainFrames(from: &streamBuf) {
+            if !lock.withLock({ stopping }) {
+                onChannelClosed?("Trame de contrôle TCP corrompue")
+            }
+            return
+        }
 
         while true {
-            lock.lock()
-            let isStop = stopping
-            lock.unlock()
-            if isStop { break }
+            let (isStop, sock, pipeFD) = lock.withLock { (stopping, socketFD, wakePipeReadFD) }
+            if isStop || sock < 0 { break }
 
             var pfds = (
-                pollfd(fd: socketFD, events: Int16(POLLIN), revents: 0),
-                pollfd(fd: wakePipeReadFD, events: Int16(POLLIN), revents: 0)
+                pollfd(fd: sock, events: Int16(POLLIN), revents: 0),
+                pollfd(fd: pipeFD, events: Int16(POLLIN), revents: 0)
             )
-            let rc = withUnsafeMutableBytes(of: &pfds) { raw in
-                Darwin.poll(raw.baseAddress!.assumingMemoryBound(to: pollfd.self), 2, 1000)
+            let nfds: nfds_t = pipeFD >= 0 ? 2 : 1
+            let rc = withUnsafeMutableBytes(of: &pfds) { raw -> Int32 in
+                guard let base = raw.baseAddress else { return -1 }
+                return Darwin.poll(base.assumingMemoryBound(to: pollfd.self), nfds, 1000)
             }
             if rc < 0 {
                 if errno == EINTR { continue }
                 break
             }
             if rc == 0 { continue }
-            if (pfds.1.revents & Int16(POLLIN)) != 0 { break }
+            if pipeFD >= 0 && (pfds.1.revents & Int16(POLLIN)) != 0 { break }
+            if (pfds.0.revents & Int16(POLLNVAL)) != 0 { break }
             if (pfds.0.revents & Int16(POLLIN)) != 0 {
-                let n = rxChunk.withUnsafeMutableBytes { Darwin.recv(socketFD, $0.baseAddress, $0.count, 0) }
+                let activeSock = lock.withLock { stopping ? -1 : socketFD }
+                guard activeSock >= 0 else { break }
+                let n = rxChunk.withUnsafeMutableBytes { Darwin.recv(activeSock, $0.baseAddress, $0.count, 0) }
                 if n <= 0 { break }
                 streamBuf.append(contentsOf: rxChunk.prefix(n))
-                drainFrames(from: &streamBuf)
+                if !drainFrames(from: &streamBuf) { break }
             }
         }
 
-        lock.lock()
-        let intentional = stopping
-        lock.unlock()
-        if !intentional {
+        if !lock.withLock({ stopping }) {
             onChannelClosed?("Le canal de contrôle avec la console a été interrompu")
         }
     }
 
-    private func drainFrames(from buffer: inout Data) {
+    @discardableResult
+    private func drainFrames(from buffer: inout Data) -> Bool {
         while buffer.count >= 8 {
             let payloadLen: Int = buffer.withUnsafeBytes {
                 Int($0.loadUnaligned(fromByteOffset: 0, as: UInt32.self).bigEndian)
@@ -803,23 +731,36 @@ internal final class DSControlChannel: @unchecked Sendable {
             }
             guard payloadLen <= 65_536 else {
                 buffer.removeAll()
-                return
+                return false
             }
-            guard buffer.count >= 8 + payloadLen else { return }
+            guard buffer.count >= 8 + payloadLen else { return true }
 
             var plainPayload = Data()
             if payloadLen > 0 {
-                // Data indices are absolute: after removeFirst() the buffer no longer starts at 0.
                 let base = buffer.startIndex
                 let encSlice = buffer.subdata(in: (base + 8)..<(base + 8 + payloadLen))
-                if let dec = try? cipher.decrypt(counter: nextRemoteCounter(), data: encSlice) {
-                    plainPayload = dec
+                guard let dec = try? cipher.decrypt(counter: nextRemoteCounter(), data: encSlice) else {
+                    buffer.removeAll()
+                    return false
                 }
+                plainPayload = dec
             }
             buffer.removeFirst(8 + payloadLen)
 
             handleControlFrame(rawType: rawType, payload: plainPayload)
         }
+        return true
+    }
+
+    private static func decodeKeyboardPayload(_ payload: Data, headerSize: Int) -> String {
+        guard payload.count > headerSize else { return "" }
+        let base = payload.startIndex
+        let textSlice = payload.subdata(in: (base + headerSize)..<payload.endIndex)
+            .prefix(while: { $0 != 0 })
+        if let utf8 = String(data: textSlice, encoding: .utf8) {
+            return utf8
+        }
+        return String(data: textSlice, encoding: .utf16LittleEndian) ?? ""
     }
 
     private func handleControlFrame(rawType: UInt16, payload: Data) {
@@ -828,7 +769,6 @@ internal final class DSControlChannel: @unchecked Sendable {
 
         switch msgType {
         case .sessionID:
-            // First byte is length prefix (0x4A), followed by ASCII session key
             let sessionKey: String
             if payload.count >= 2 {
                 let body = payload.dropFirst().prefix(while: { $0 != 0 })
@@ -839,6 +779,10 @@ internal final class DSControlChannel: @unchecked Sendable {
             deliverSessionID(sessionKey)
 
         case .heartbeatRequest:
+            lock.withLock {
+                receivedFirstHeartbeat = true
+                lastHeartbeatSentNs = DispatchTime.now().uptimeNanoseconds
+            }
             try? sendFramedMessage(type: .heartbeatReply, payload: nil)
 
         case .loginPinRequest:
@@ -846,13 +790,23 @@ internal final class DSControlChannel: @unchecked Sendable {
 
         case .loginStatus:
             logger?.log(.debug, category: "Control", "Statut de connexion console : \(payload.first.map { String($0) } ?? "vide")")
-            lock.lock(); lastLoginStatus = payload.first; lock.unlock()
+            lock.withLock { _lastLoginStatus = payload.first }
             if let first = payload.first, first == 0x01 {
                 onLoginPINRequested?(true)
             }
 
+        case .displayA, .displayB:
+            // Console notifies protected scene state (0 = normal video resumed, non-zero = protected scene)
+            let isProtected = (payload.first ?? 0) != 0
+            onVideoContentProtected?(isProtected)
+
         case .keyboardOpen:
-            onRemoteKeyboardOpened?()
+            let initialText = Self.decodeKeyboardPayload(payload, headerSize: 32)
+            onRemoteKeyboardOpened?(initialText)
+
+        case .keyboardTextChangeRes:
+            let updatedText = Self.decodeKeyboardPayload(payload, headerSize: 36)
+            onRemoteKeyboardTextChanged?(updatedText)
 
         case .keyboardCloseRemote:
             onRemoteKeyboardClosed?()
@@ -865,26 +819,22 @@ internal final class DSControlChannel: @unchecked Sendable {
         }
     }
 
-    /// Delivers the session ID exactly once (real or fallback) and enables console features.
     private func deliverSessionID(_ sessionKey: String) {
-        lock.lock()
-        let alreadyDelivered = sessionIDDelivered
-        sessionIDDelivered = true
-        lock.unlock()
+        let alreadyDelivered = lock.withLock { () -> Bool in
+            let prev = sessionIDDelivered
+            sessionIDDelivered = true
+            return prev
+        }
         guard !alreadyDelivered else { return }
         enableConsoleFeatures()
         onSessionIDReceived?(sessionKey)
     }
 
-    /// Recent PS5 firmware may never send a session ID: like chiaki-ng, continue with a
-    /// locally generated one (seconds + 48 random bytes base64) so the stream can start.
     func applyFallbackSessionID() {
-        lock.lock()
-        let alreadyDelivered = sessionIDDelivered
-        lock.unlock()
+        let alreadyDelivered = lock.withLock { sessionIDDelivered }
         guard !alreadyDelivered else { return }
         logger?.log(.info, category: "Control", "Aucun identifiant de session reçu : utilisation d'un identifiant de secours")
-        lock.lock(); usedFallbackSessionID = true; lock.unlock()
+        lock.withLock { _usedFallbackSessionID = true }
         deliverSessionID(Self.generateFallbackSessionID())
     }
 
@@ -906,15 +856,16 @@ internal final class DSControlChannel: @unchecked Sendable {
             try? sendFramedMessage(type: .keyboardToggle, payload: Data([0x01]))
         }
         setMicrophoneMuted(true)
-        setMicrophoneMuted(true)
         try? sendFramedMessage(type: .displayDevices, payload: Data([0, 0, 0, 0]))
     }
 
     private static func generateFallbackSessionID() -> String {
         let secs = Int(ProcessInfo.processInfo.systemUptime)
-        var rand = Data(count: 48)
-        _ = rand.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 48, $0.baseAddress!) }
-        return "\(secs)\(rand.base64EncodedString())"
+        var rand = [UInt8](repeating: 0, count: 48)
+        if SecRandomCopyBytes(kSecRandomDefault, 48, &rand) != errSecSuccess {
+            for i in 0..<48 { rand[i] = UInt8.random(in: 0...255) }
+        }
+        return "\(secs)\(Data(rand).base64EncodedString())"
     }
 }
 
@@ -923,22 +874,18 @@ internal final class DSControlChannel: @unchecked Sendable {
 internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private static let historyCapacity = 16
     private static let stateIntervalNs: UInt64 = 8_000_000 // 8 ms = 125 Hz continuous motion/sticks
-    /// Changes are sent right away, but never more than once per millisecond.
     private static let minStateSpacingNs: UInt64 = 1_000_000
 
     private let transport: DSTakionTransport
     private let lock = DSUnfairLock()
     private var running = false
-    private var workerThread: Thread?
 
     private var previousState = DSGamepadState()
     private var latestState = DSGamepadState()
     private var stateSeq: UInt16 = 0
     private var historySeq: UInt16 = 0
     private var historyRing: [DSGamepadWireFormatter.HistoryEvent] = []
-    private var pendingImmediateHistory = false
     private var releaseResendDeadlinesNs: [UInt64] = []
-    /// Wakes the sender as soon as the controller moves (instead of waiting for the next 4 ms tick).
     private let wake = DispatchSemaphore(value: 0)
 
     init(transport: DSTakionTransport) {
@@ -947,27 +894,30 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     }
 
     func start() {
-        lock.lock()
-        if running {
-            lock.unlock()
-            return
+        let shouldStart = lock.withLock { () -> Bool in
+            if running { return false }
+            running = true
+            return true
         }
-        running = true
-        lock.unlock()
+        guard shouldStart else { return }
 
         let thread = Thread { [weak self] in
             self?.loop()
         }
         thread.name = "com.nadhir.dualstream.feedback"
         thread.qualityOfService = .userInteractive
-        workerThread = thread
         thread.start()
     }
 
     func stop() {
-        lock.lock()
-        running = false
-        lock.unlock()
+        let wasRunning = lock.withLock { () -> Bool in
+            let prev = running
+            running = false
+            return prev
+        }
+        if wasRunning {
+            wake.signal()
+        }
     }
 
     func updateGamepadState(_ newState: DSGamepadState) {
@@ -985,7 +935,6 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             .l1, .r1, .l3, .r3, .options, .share, .touchpad, .psHome
         ]
 
-        // Record releases first, then presses (matching console history expectation)
         for passPressed in [false, true] {
             for btn in allButtons {
                 let wasDown = prev.buttons.contains(btn)
@@ -1024,18 +973,14 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         }
 
         if hadButtonRelease {
-            // Schedule 20/50/100/200 ms tail resends so released buttons can never stick on Wi-Fi packet loss
             releaseResendDeadlinesNs = [
-                nowNs + 20_000_000,
-                nowNs + 50_000_000,
-                nowNs + 100_000_000,
-                nowNs + 200_000_000
+                nowNs &+ 20_000_000,
+                nowNs &+ 50_000_000,
+                nowNs &+ 100_000_000,
+                nowNs &+ 200_000_000
             ]
         }
 
-        if immediateFlush {
-            pendingImmediateHistory = true
-        }
         let changed = newState != prev
         lock.unlock()
 
@@ -1059,7 +1004,6 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         var seq: UInt16 = 0
 
         lock.lock()
-        pendingImmediateHistory = false
         if !historyRing.isEmpty {
             wireBytes.reserveCapacity(historyRing.count * 5)
             for ev in historyRing {
@@ -1096,7 +1040,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
                 dueHistoryTail = true
             }
             let sSeq: UInt16
-            let sinceLast = nowNs &- lastStateSentNs
+            let sinceLast = nowNs >= lastStateSentNs ? (nowNs - lastStateSentNs) : Self.stateIntervalNs
             let shouldSendState = sinceLast >= Self.stateIntervalNs
                 || (curState != previousState && sinceLast >= Self.minStateSpacingNs)
             if shouldSendState {
@@ -1118,7 +1062,6 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
                 try? transport.sendFeedbackState(sequence: sSeq, state: curState)
             }
 
-            // Sleep until the controller changes, at most 4 ms (periodic resend / release tail).
             _ = wake.wait(timeout: .now() + .milliseconds(4))
         }
     }
@@ -1135,13 +1078,14 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         case terminated
     }
 
-    public let configuration: DSSessionConfiguration
-    public let logger: DSTelemetryLogger
+    let configuration: DSSessionConfiguration
+    let logger: DSTelemetryLogger
 
     private let lock = DSUnfairLock()
     private var isStopped = false
     private var stage: StreamStage = .awaitingConnection
     private var negotiatedPlatform: DSConsolePlatform
+    private var effectiveVideoProfile: DSVideoEncodingProfile
 
     private var handshakeKey = Data(count: 16)
     private var didBytes = Data(count: 32)
@@ -1158,6 +1102,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private let audioReceiver = DSOpusAudioReceiver()
     private let microphoneSender = DSOpusMicrophoneSender()
     private var earlyStreamInfoPayload: Data?
+    private var lastRejectionReasonCode: UInt32 = 0
 
     private var heartbeatTimer: DispatchSourceTimer?
 
@@ -1172,17 +1117,21 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         self.configuration = configuration
         self.logger = logger
         self.negotiatedPlatform = configuration.platform
+        var initialProfile = configuration.videoProfile
+        if !configuration.platform.isPS5 && configuration.autoDowngradeProfile {
+            initialProfile.codec = .avc
+        }
+        self.effectiveVideoProfile = initialProfile
         self.videoAssembler = DSVideoFrameAssembler(
-            codec: configuration.videoProfile.codec,
-            requestIDROnFECFailure: configuration.requestIDROnFECFailure,
-            logger: logger
+            codec: initialProfile.codec,
+            requestIDROnFECFailure: configuration.requestIDROnFECFailure
         )
 
         setupMediaPipelines()
     }
 
     deinit {
-        stop()
+        stop(synchronous: true)
     }
 
     private func setupMediaPipelines() {
@@ -1194,12 +1143,12 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             return self.onVideoFrame?(frameSlice, meta) ?? true
         }
         videoAssembler.onCorruptFrameRange = { [weak self] startSeq, endSeq in
-            guard let self, let transport = self.takionTransport else { return }
+            guard let self, let transport = self.lock.withLock({ self.takionTransport }) else { return }
             let msg = TakionWireProtobuf.encodeCorruptFrame(start: startSeq, end: endSeq)
             _ = try? transport.sendControlData(channel: 2, payload: msg)
         }
         videoAssembler.onRequestIDR = { [weak self] in
-            guard let self, let transport = self.takionTransport else { return }
+            guard let self, let transport = self.lock.withLock({ self.takionTransport }) else { return }
             let msg = TakionWireProtobuf.encodeIDRRequest()
             _ = try? transport.sendControlData(channel: 2, payload: msg)
         }
@@ -1220,45 +1169,53 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         }
     }
 
-    public func stop(enterConsoleStandby: Bool = false) {
-        lock.lock()
-        let alreadyStopped = isStopped
-        isStopped = true
-        stage = .terminated
-        let ctrl = controlChannel
-        let transport = takionTransport
-        let fb = feedbackSender
-        let timer = heartbeatTimer
-        let internet = internetConnection
-        heartbeatTimer = nil
-        lock.unlock()
+    public func stop(enterConsoleStandby: Bool = false, synchronous: Bool = false) {
+        let components = lock.withLock {
+            () -> (Bool, DSControlChannel?, DSTakionTransport?, DSFeedbackLoopSender?, DispatchSourceTimer?, DSInternetConnection?) in
+            let alreadyStopped = isStopped
+            isStopped = true
+            stage = .terminated
+            let ctrl = controlChannel; controlChannel = nil
+            let transport = takionTransport; takionTransport = nil
+            let fb = feedbackSender; feedbackSender = nil
+            let timer = heartbeatTimer; heartbeatTimer = nil
+            let internet = internetConnection; internetConnection = nil
+            onLoginPasscodeSubmitted = nil
+            return (alreadyStopped, ctrl, transport, fb, timer, internet)
+        }
 
+        let (alreadyStopped, ctrl, transport, fb, timer, internet) = components
         guard !alreadyStopped else { return }
-        internet?.cancel()
 
+        internet?.cancel()
         timer?.cancel()
         fb?.stop()
 
-        if enterConsoleStandby {
-            ctrl?.sendStandbyCommand()
-            usleep(60_000)
+        let teardownWork = {
+            if enterConsoleStandby {
+                ctrl?.sendStandbyCommand()
+                usleep(60_000)
+            }
+            if let transport {
+                let bye = TakionWireProtobuf.encodeDisconnect(reason: "Client Disconnecting")
+                _ = try? transport.sendControlData(channel: 1, payload: bye)
+                usleep(25_000)
+                transport.close()
+            }
+            ctrl?.stop()
+            internet?.close()
         }
 
-        if let transport {
-            let bye = TakionWireProtobuf.encodeDisconnect(reason: "Client Disconnecting")
-            _ = try? transport.sendControlData(channel: 1, payload: bye)
-            usleep(25_000)
-            transport.close()
-        }
-
-        ctrl?.stop()
-        if let internet {
-            DispatchQueue.global(qos: .utility).async { internet.close() }
+        if synchronous || !Thread.isMainThread {
+            teardownWork()
+        } else {
+            DispatchQueue.global(qos: .userInitiated).async(execute: teardownWork)
         }
     }
 
     public func updateGamepadState(_ state: DSGamepadState) {
-        feedbackSender?.updateGamepadState(state)
+        let fb = lock.withLock { feedbackSender }
+        fb?.updateGamepadState(state)
     }
 
     public func requestIDRKeyframe() {
@@ -1266,33 +1223,47 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     public func submitLoginPasscode(_ passcode: String) {
-        controlChannel?.submitLoginPasscode(passcode)
-        onLoginPasscodeSubmitted?()
+        let (ctrl, callback) = lock.withLock { (controlChannel, onLoginPasscodeSubmitted) }
+        ctrl?.submitLoginPasscode(passcode)
+        callback?()
     }
 
     public func sendHomeButtonCommand() {
-        controlChannel?.sendHomeCommand()
+        let ctrl = lock.withLock { controlChannel }
+        DispatchQueue.global(qos: .userInteractive).async {
+            ctrl?.sendHomeCommand()
+        }
     }
 
     public func setMicrophoneMuted(_ muted: Bool) {
-        controlChannel?.setMicrophoneMuted(muted)
+        let ctrl = lock.withLock { controlChannel }
+        DispatchQueue.global(qos: .userInitiated).async {
+            ctrl?.setMicrophoneMuted(muted)
+        }
     }
 
     public func submitMicrophonePCM(_ samples: UnsafeBufferPointer<Int16>) {
-        guard let transport = takionTransport else { return }
+        let (transport, isPS5) = lock.withLock { (takionTransport, negotiatedPlatform.isPS5) }
+        guard let transport else { return }
         microphoneSender.submitPCMSamples(
             samples,
-            isPS5: negotiatedPlatform.isPS5,
+            isPS5: isPS5,
             transport: transport
         )
     }
 
     public func submitRemoteKeyboardText(_ text: String) {
-        controlChannel?.submitRemoteKeyboardText(text)
+        let ctrl = lock.withLock { controlChannel }
+        DispatchQueue.global(qos: .userInitiated).async {
+            ctrl?.submitRemoteKeyboardText(text)
+        }
     }
 
     public func closeRemoteKeyboard(accepted: Bool) {
-        controlChannel?.closeRemoteKeyboard(accepted: accepted)
+        let ctrl = lock.withLock { controlChannel }
+        DispatchQueue.global(qos: .userInitiated).async {
+            ctrl?.closeRemoteKeyboard(accepted: accepted)
+        }
     }
 
     public func telemetrySnapshot() -> (fecRecovered: UInt64, framesLost: UInt64, waitingForIDR: Bool) {
@@ -1303,7 +1274,6 @@ public final class DSRemotePlaySession: @unchecked Sendable {
 
     private func runSessionBootstrap() async {
         do {
-            // Check Apple Wireless Direct Link (`awdl0`) interference warning
             if ds_is_awdl_interface_running() {
                 logger.log(
                     .info,
@@ -1312,67 +1282,111 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 )
             }
 
-            // Prepare 32-byte client DID & 16-byte random session handshake key
             var did = [UInt8](repeating: 0, count: 32)
             let prefix: [UInt8] = [0x00, 0x18, 0x00, 0x00, 0x00, 0x07, 0x00, 0x40, 0x00, 0x80]
             for i in 0..<prefix.count { did[i] = prefix[i] }
-            _ = did.withUnsafeMutableBufferPointer {
-                SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress! + 10)
+            var randDid = [UInt8](repeating: 0, count: 16)
+            if SecRandomCopyBytes(kSecRandomDefault, 16, &randDid) != errSecSuccess {
+                for i in 0..<16 { randDid[i] = UInt8.random(in: 0...255) }
             }
-            self.didBytes = Data(did)
-            _ = handshakeKey.withUnsafeMutableBytes {
-                SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!)
+            for i in 0..<16 { did[10 + i] = randDid[i] }
+
+            var hsKeyBytes = [UInt8](repeating: 0, count: 16)
+            if SecRandomCopyBytes(kSecRandomDefault, 16, &hsKeyBytes) != errSecSuccess {
+                for i in 0..<16 { hsKeyBytes[i] = UInt8.random(in: 0...255) }
             }
 
-            // Internet: PSN session, control hole punch and PSN registration first.
+            lock.withLock {
+                self.didBytes = Data(did)
+                self.handshakeKey = Data(hsKeyBytes)
+            }
+
             var morningKey = configuration.morningKey
+            var activeInternet: DSInternetConnection?
+
             if let target = configuration.internetTarget {
-                if negotiatedPlatform == .ps5Unknown { negotiatedPlatform = .ps5 }
-                if negotiatedPlatform == .ps4Unknown { negotiatedPlatform = .ps4Modern }
-                let connection = DSInternetConnection(target: target, platform: negotiatedPlatform, logger: logger)
-                lock.lock()
-                internetConnection = connection
-                let stoppedEarly = isStopped
-                lock.unlock()
-                if stoppedEarly { connection.close(); return }
+                let plat = lock.withLock { () -> DSConsolePlatform in
+                    if negotiatedPlatform == .ps5Unknown { negotiatedPlatform = .ps5 }
+                    if negotiatedPlatform == .ps4Unknown { negotiatedPlatform = .ps4Modern }
+                    return negotiatedPlatform
+                }
+                let connection = DSInternetConnection(target: target, platform: plat, logger: logger)
+                let stoppedEarly = lock.withLock { () -> Bool in
+                    if isStopped { return true }
+                    internetConnection = connection
+                    return false
+                }
+                if stoppedEarly {
+                    connection.close()
+                    return
+                }
                 try connection.establish(accountIDBytes: target.accountIDBytes)
                 guard !checkStopped() else { return }
+
+                if let paired = connection.autoPairedConsole {
+                    onEvent?(.autoPaired(paired))
+                } else if let nick = connection.resolvedNickname {
+                    onEvent?(.consoleNicknameResolved(nick))
+                }
                 morningKey = connection.morningKey
+                activeInternet = connection
             }
 
-            // Step 1: Request Session Challenge Nonce over TCP 9295 (`/sie/ps5/rp/sess/init`)
-            let challengeNonce = try internetConnection.map { try requestSessionNonceInternet($0) }
+            // Step 1: Request Session Challenge Nonce
+            let challengeNonce = try activeInternet.map { try requestSessionNonceInternet($0) }
                 ?? requestSessionNonceWithAutoRetry()
             guard !checkStopped() else { return }
 
             // Step 2: Derive AES-CFB128 Handshake Cipher & secp256k1 Keypair
+            let plat = lock.withLock { negotiatedPlatform }
             let hsCipher = try DSHandshakeCipher(
-                authPlatform: negotiatedPlatform,
+                authPlatform: plat,
                 nonce: challengeNonce,
                 morningKey: morningKey
             )
-            self.handshakeCipher = hsCipher
-            self.ecdhAgreement = try DSECDHKeyAgreement()
+            let ecdh = try DSECDHKeyAgreement()
+            lock.withLock {
+                self.handshakeCipher = hsCipher
+                self.ecdhAgreement = ecdh
+            }
 
-            // Step 3: Connect Persistent Control Channel (`/sie/ps5/rp/sess/ctrl`) and await `session_id`
-            let sessionKey = try await connectControlChannelAndAwaitSessionKey(cipher: hsCipher)
-            self.sessionKeyString = sessionKey
+            // Step 3: Connect Persistent Control Channel & await session key
+            let sessionKey = try await connectControlChannelAndAwaitSessionKey(cipher: hsCipher, internet: activeInternet)
             guard !checkStopped() else { return }
 
-            // Step 4: Path-MTU / RTT. Our 9297 probe does not implement the full "senkusha" exchange
-            // (version + BIG/BANG), so the console never completed it and it only cost ~2.2 s per
-            // connection. chiaki-ng falls back to exactly these LAN values when senkusha fails.
-            var probeResult: (mtuIn: UInt32, mtuOut: UInt32, rttUs: UInt64, dontFragment: Bool) = (1454, 1454, 1000, false)
+            // Adapt video profile to actual console hardware if autoDowngradeProfile is enabled
+            lock.withLock {
+                self.sessionKeyString = sessionKey
+                if configuration.autoDowngradeProfile {
+                    if !negotiatedPlatform.isPS5 {
+                        effectiveVideoProfile.codec = .avc
+                    }
+                    if controlChannel?.detectedServerType == 0 {
+                        // Base (non-Pro) PS4 hardware maxes out at 720p Remote Play
+                        if effectiveVideoProfile.resolution == .p1080 {
+                            effectiveVideoProfile.resolution = .p720
+                            effectiveVideoProfile.bitrateKbps = min(effectiveVideoProfile.bitrateKbps, 15_000)
+                        }
+                    }
+                }
+            }
 
-            // Internet: punch the data hole and move the stream onto it.
+            // Step 4: MTU / RTT & Internet Data Socket
+            let cleanHost = DSConsoleBeaconScanner.cleanHost(configuration.hostAddress)
+            let isLocalPrivateLAN = Self.isPrivateRFC1918(cleanHost)
+            var probeResult: (mtuIn: UInt32, mtuOut: UInt32, rttUs: UInt64, dontFragment: Bool) = isLocalPrivateLAN
+                ? (1454, 1454, 1000, false)
+                : (1280, 1280, 15_000, false)
             var dataSocket: Int32?
-            if let connection = internetConnection {
+            if let connection = activeInternet {
                 let fd = try openInternetStreamSocket(connection)
                 dataSocket = fd
-                // The uplink (e.g. a phone hotspot) can carry less than the LAN's 1454-byte packets.
-                let limit = UInt32(min(1454, connection.udpPayloadLimit ?? 1280))
+                // When ICMP echo is filtered on 4G/5G/hotel/campus/VPN networks, `udpPayloadLimit` is nil -> use 1280 B safe minimum MTU.
+                let limit = UInt32(min(1454, max(1200, connection.udpPayloadLimit ?? 1280)))
                 probeResult = (limit, limit, 30_000, false)
                 logger.log(.info, category: "Internet", "Taille de paquet limitée à \(limit) octets")
+            } else if !isLocalPrivateLAN {
+                logger.log(.info, category: "Session", "Hôte distant / VPN détecté : MTU sécurisé à 1280 octets")
             }
 
             // Step 5: Connect High-Throughput Media Transport (UDP 9296, Takion v12 for PS5 / v9 for PS4)
@@ -1383,11 +1397,14 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 dontFragment: probeResult.dontFragment,
                 adoptedSocket: dataSocket
             )
+        } catch DualStreamError.canceled {
+            stop()
         } catch let dsErr as DualStreamError {
             guard !checkStopped() else { return }
+            let reason = classifyTerminationReason(for: dsErr)
             logger.log(.error, category: "Session", dsErr.localizedDescription)
             stop()
-            onEvent?(.terminated(reason: .networkFailure, detail: dsErr.localizedDescription))
+            onEvent?(.terminated(reason: reason, detail: dsErr.localizedDescription))
         } catch {
             guard !checkStopped() else { return }
             logger.log(.error, category: "Session", error.localizedDescription)
@@ -1396,90 +1413,163 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         }
     }
 
-    /// `/sess/init` over RUDP, retrying once with the console's RP-Version on mismatch.
+    private func classifyTerminationReason(for error: DualStreamError) -> DSSessionTerminationReason {
+        let code = lock.withLock { lastRejectionReasonCode }
+        switch code {
+        case 0x80108b09: return .pairingFailed
+        case 0x80108b10: return .remotePlayAlreadyInUse
+        case 0x80108b15: return .remotePlayCrashedOnConsole
+        case 0x80108b11: return .protocolVersionMismatch
+        default: break
+        }
+        switch error {
+        case .pairingFailed:
+            return .pairingFailed
+        case .authenticationFailed, .handshakeFailed:
+            return .sessionRefused
+        case .protocolError:
+            return .controlChannelFailed
+        default:
+            return .networkFailure
+        }
+    }
+
+    /// `/sess/init` over RUDP, retrying automatically when the console is still cleaning up a prior session (e.g. PS Portal).
     private func requestSessionNonceInternet(_ connection: DSInternetConnection) throws -> Data {
+        try retrySessionInitWhileBusy {
+            try requestSessionNonceInternetOnce(connection)
+        }
+    }
+
+    private func requestSessionNonceInternetOnce(_ connection: DSInternetConnection) throws -> Data {
         for attempt in 0..<2 {
-            let (nonce, response) = try connection.requestSessionNonce(platform: negotiatedPlatform)
+            let currentPlat = lock.withLock { negotiatedPlatform }
+            let (nonce, response) = try connection.requestSessionNonce(platform: currentPlat)
             if let nonce { return nonce }
             if attempt == 0, let serverVer = response.value(caseInsensitive: "RP-Version") {
-                let adapted = DSConsolePlatform.fromRPVersion(serverVer, isPS5: negotiatedPlatform.isPS5)
-                if !adapted.isUnknownVariant && adapted != negotiatedPlatform {
-                    negotiatedPlatform = adapted
+                let adapted = DSConsolePlatform.fromRPVersion(serverVer, isPS5: currentPlat.isPS5)
+                if !adapted.isUnknownVariant && adapted != currentPlat {
+                    lock.withLock { negotiatedPlatform = adapted }
                     continue
                 }
             }
             let reasonHex = response.value(caseInsensitive: "RP-Application-Reason") ?? ""
-            throw DualStreamError.handshakeFailed(Self.describeApplicationReason(reasonHex, httpCode: response.statusCode))
+            let reasonCode = UInt32(reasonHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
+            lock.withLock { lastRejectionReasonCode = reasonCode }
+            let message = Self.describeApplicationReason(reasonHex, httpCode: response.statusCode)
+            if reasonCode == 0x80108b10 || reasonCode == 0x80108b15 {
+                throw ConsoleBusyError(message: message)
+            }
+            throw DualStreamError.handshakeFailed(message)
         }
-        throw DualStreamError.handshakeFailed("Impossible de négocier la version Remote Play avec la console")
+        throw DualStreamError.handshakeFailed(DSL("Impossible de négocier la version Remote Play avec la console"))
     }
 
     /// Punches the data hole, then asks the console (over RUDP) to stream to it.
+    /// Ensures `fd` is closed if the switch ACK times out or the session is cancelled before handoff.
     private func openInternetStreamSocket(_ connection: DSInternetConnection) throws -> Int32 {
-        guard let ctrl = controlChannel else { throw DualStreamError.invalidState("Canal de contrôle absent") }
+        guard let ctrl = lock.withLock({ controlChannel }) else {
+            throw DualStreamError.invalidState("Canal de contrôle absent")
+        }
         logger.log(.info, category: "Internet", "Ouverture du canal vidéo…")
         let fd = try connection.punchDataHole()
+        var handedOff = false
+        defer {
+            if !handedOff && fd >= 0 {
+                Darwin.close(fd)
+            }
+        }
+
         let ack = DispatchSemaphore(value: 0)
         ctrl.onStreamConnectionSwitchAck = { ack.signal() }
         ctrl.sendSwitchToStreamConnection()
         guard ack.wait(timeout: .now() + 5) == .success else {
             throw DualStreamError.timeout("La console n'a pas basculé le flux vers le canal Internet")
         }
+        guard !checkStopped() else {
+            throw DualStreamError.canceled
+        }
+        handedOff = true
         return fd
     }
 
-    private func checkStopped() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isStopped
+    private static func isPrivateRFC1918(_ host: String) -> Bool {
+        let p = host.split(separator: ".").compactMap { Int($0) }
+        guard p.count == 4 else { return false }
+        return p[0] == 10
+            || (p[0] == 192 && p[1] == 168)
+            || (p[0] == 172 && (16...31).contains(p[1]))
+            || p[0] == 127
     }
 
-    /// The console still holds the previous session for a few seconds after a disconnect
-    /// (or refuses TCP 9295 briefly): wait and retry instead of failing.
+    private func checkStopped() -> Bool {
+        lock.withLock { isStopped }
+    }
+
     private struct ConsoleBusyError: Error { let message: String }
 
     private func requestSessionNonceWithAutoRetry() throws -> Data {
-        let deadline = Date().addingTimeInterval(20)
+        try retrySessionInitWhileBusy {
+            try requestSessionNonceOnce()
+        }
+    }
+
+    private func retrySessionInitWhileBusy(_ attempt: () throws -> Data) throws -> Data {
+        // PS5 holds a previous Remote Play / PS Portal session slot for ~30s after Rest Mode wake
+        // or an unclean disconnect; 45s covers the full console-side keepalive expiry.
+        let deadline = Date().addingTimeInterval(45)
         var announced = false
         while true {
             do {
-                return try requestSessionNonceOnce()
+                return try attempt()
             } catch let busy as ConsoleBusyError {
                 guard Date() < deadline, !checkStopped() else {
                     throw DualStreamError.handshakeFailed(busy.message)
                 }
                 if !announced {
                     announced = true
-                    logger.log(.info, category: "Session", "La console termine la session précédente, nouvelle tentative…")
+                    logger.log(.info, category: "Session", "La console termine la session précédente (ou finalise son réveil), nouvelle tentative…")
                 }
-                Thread.sleep(forTimeInterval: 1.5)
+                for _ in 0..<4 {
+                    guard !checkStopped() else { throw DualStreamError.canceled }
+                    Thread.sleep(forTimeInterval: 0.5)
+                }
             }
         }
     }
 
     private func requestSessionNonceOnce() throws -> Data {
-        if negotiatedPlatform == .ps4Unknown {
-            negotiatedPlatform = .ps4Modern
-        } else if negotiatedPlatform == .ps5Unknown {
-            negotiatedPlatform = .ps5
+        lock.withLock {
+            if negotiatedPlatform == .ps4Unknown {
+                negotiatedPlatform = .ps4Modern
+            } else if negotiatedPlatform == .ps5Unknown {
+                negotiatedPlatform = .ps5
+            }
         }
 
+        let cleanHost = DSConsoleBeaconScanner.cleanHost(configuration.hostAddress)
+        let targetPort = DSRemotePortMap.port(9295, host: cleanHost)
+        let hostAuthority = cleanHost.contains(":") && !cleanHost.hasPrefix("[")
+            ? "[\(cleanHost)]:\(targetPort)"
+            : "\(cleanHost):\(targetPort)"
+
         for attempt in 0..<2 {
+            let currentPlat = lock.withLock { negotiatedPlatform }
             let initPath: String
-            if negotiatedPlatform.isPS5 {
+            if currentPlat.isPS5 {
                 initPath = "/sie/ps5/rp/sess/init"
-            } else if negotiatedPlatform == .ps4Legacy8 || negotiatedPlatform == .ps4Legacy9 {
+            } else if currentPlat == .ps4Legacy8 || currentPlat == .ps4Legacy9 {
                 initPath = "/sce/rp/session"
             } else {
                 initPath = "/sie/ps4/rp/sess/init"
             }
 
             let trimmedRegKey = configuration.registKey.prefix(while: { $0 != 0 })
-            let regKeyHex = trimmedRegKey.hexString
-            let rpVer = negotiatedPlatform.rpVersionHeader ?? "1.0"
+            let regKeyHex = trimmedRegKey.hexLower
+            let rpVer = currentPlat.rpVersionHeader ?? "1.0"
 
             let reqText = "GET \(initPath) HTTP/1.1\r\n"
-                + "Host: \(configuration.hostAddress):9295\r\n"
+                + "Host: \(hostAuthority)\r\n"
                 + "User-Agent: remoteplay Windows\r\n"
                 + "Connection: close\r\n"
                 + "Content-Length: 0\r\n"
@@ -1489,14 +1579,13 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             let respData: Data
             do {
                 respData = try DSConsolePairingClient.sendTCPRequestAndReadAll(
-                    hostAddress: configuration.hostAddress,
-                    port: DSRemotePortMap.port(9295, host: configuration.hostAddress),
+                    hostAddress: cleanHost,
+                    port: targetPort,
                     request: Data(reqText.utf8),
                     timeoutMs: 5000
                 )
             } catch let err as DualStreamError {
-                // Port 9295 is briefly closed while the console tears down the previous session.
-                if err.localizedDescription.contains("refusée") {
+                if err.localizedDescription.localizedCaseInsensitiveContains("refusée") {
                     throw ConsoleBusyError(message: err.localizedDescription)
                 }
                 throw err
@@ -1504,7 +1593,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
 
             let headSlice: Data
             if let sep = respData.range(of: Data("\r\n\r\n".utf8)) {
-                headSlice = respData.subdata(in: 0..<sep.lowerBound)
+                headSlice = respData.subdata(in: respData.startIndex..<sep.lowerBound)
             } else {
                 headSlice = respData
             }
@@ -1520,21 +1609,21 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 return nonceData
             }
 
-            // Auto-adapt RP-Version if console reports its firmware protocol version
             if attempt == 0,
                let serverVer = parsed.value(caseInsensitive: "RP-Version") {
-                let adapted = DSConsolePlatform.fromRPVersion(serverVer, isPS5: negotiatedPlatform.isPS5)
-                if !adapted.isUnknownVariant && adapted != negotiatedPlatform {
-                    negotiatedPlatform = adapted
+                let adapted = DSConsolePlatform.fromRPVersion(serverVer, isPS5: currentPlat.isPS5)
+                if !adapted.isUnknownVariant && adapted != currentPlat {
+                    lock.withLock { negotiatedPlatform = adapted }
                     continue
-                } else if serverVer == "5.0" && !negotiatedPlatform.isPS5 {
-                    negotiatedPlatform = .ps4Legacy9
+                } else if serverVer == "5.0" && !currentPlat.isPS5 {
+                    lock.withLock { negotiatedPlatform = .ps4Legacy9 }
                     continue
                 }
             }
 
             let reasonHex = parsed.value(caseInsensitive: "RP-Application-Reason") ?? ""
             let reasonCode = UInt32(reasonHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
+            lock.withLock { lastRejectionReasonCode = reasonCode }
             let message = Self.describeApplicationReason(reasonHex, httpCode: parsed.statusCode)
             if reasonCode == 0x80108b10 || reasonCode == 0x80108b15 {
                 throw ConsoleBusyError(message: message)
@@ -1549,28 +1638,31 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let code = UInt32(hex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
         switch code {
         case 0x80108b09:
-            return "Console non associée à ce Mac. Relancez l'association PIN."
+            return DSL("Console non associée à ce Mac. Relancez l'association PIN.")
         case 0x80108b10:
-            return "Une autre session Remote Play est déjà active sur cette PlayStation."
+            return DSL("Une autre session Remote Play est déjà active sur cette PlayStation (si un PS Portal était connecté récemment, patientez ~30 s ou désactivez puis réactivez la Lecture à distance sur la console).")
         case 0x80108b15:
-            return "La dernière session sur la console a planté ; patientez quelques secondes ou redémarrez la console."
+            return DSL("La dernière session sur la console a planté ; patientez quelques secondes ou redémarrez la console.")
         case 0x80108b11:
-            return "Version du protocole Remote Play incompatible."
+            return DSL("Version du protocole Remote Play incompatible.")
         default:
             return hex.isEmpty
-                ? "Session refusée par la console (HTTP \(httpCode))"
-                : "Session refusée par la console (code 0x\(hex))"
+                ? String(format: DSL("Session refusée par la console (HTTP %ld)"), httpCode)
+                : String(format: DSL("Session refusée par la console (code 0x%@)"), hex)
         }
     }
 
-    private func connectControlChannelAndAwaitSessionKey(cipher: DSHandshakeCipher) async throws -> String {
-        let internet = internetConnection
+    private func connectControlChannelAndAwaitSessionKey(
+        cipher: DSHandshakeCipher,
+        internet: DSInternetConnection?
+    ) async throws -> String {
+        let (plat, did) = lock.withLock { (negotiatedPlatform, didBytes) }
         let ctrl = DSControlChannel(
             hostAddress: internet?.consoleAddress ?? configuration.hostAddress,
-            platform: negotiatedPlatform,
+            platform: plat,
             codec: configuration.videoProfile.codec,
             registKey: internet?.registKey ?? configuration.registKey,
-            didBytes: didBytes,
+            didBytes: did,
             cipher: cipher,
             enableDualSense: configuration.enableDualSenseFeatures,
             enableKeyboard: configuration.enableKeyboard,
@@ -1578,19 +1670,63 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             rudp: internet?.rudp,
             rudpHostHeader: internet.map { "\($0.consoleAddress):\($0.controlPort)" } ?? ""
         )
-        self.controlChannel = ctrl
+
+        let stoppedBeforeCtrl = lock.withLock { () -> Bool in
+            if isStopped { return true }
+            self.controlChannel = ctrl
+            return false
+        }
+        if stoppedBeforeCtrl {
+            throw DualStreamError.canceled
+        }
 
         return try await withCheckedThrowingContinuation { continuation in
-            let resumeLock = NSLock()
+            let resumeLock = DSUnfairLock()
             var resumed = false
+            var timerGeneration = 0
 
             func finishOnce(_ result: Result<String, Error>) {
-                resumeLock.lock()
-                let shouldResume = !resumed
-                resumed = true
-                resumeLock.unlock()
+                let shouldResume = resumeLock.withLock { () -> Bool in
+                    let ok = !resumed
+                    resumed = true
+                    timerGeneration &+= 1
+                    return ok
+                }
                 if shouldResume {
                     continuation.resume(with: result)
+                }
+            }
+
+            func scheduleSessionKeyTimers(fallbackSeconds: Double, hardTimeoutSeconds: Double) {
+                let gen = resumeLock.withLock { () -> Int in
+                    timerGeneration &+= 1
+                    return timerGeneration
+                }
+                // Over PSN Internet, give a slightly shorter fallback (2.5 s) so we don't stall the
+                // console's incoming data OFFER unnecessarily when recent PS5 firmware omits session_id.
+                DispatchQueue.global().asyncAfter(deadline: .now() + fallbackSeconds) { [weak self] in
+                    let stillValid = resumeLock.withLock { !resumed && gen == timerGeneration }
+                    guard stillValid, let self, !self.checkStopped() else { return }
+                    ctrl.applyFallbackSessionID()
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + hardTimeoutSeconds) {
+                    let stillValid = resumeLock.withLock { !resumed && gen == timerGeneration }
+                    guard stillValid else { return }
+                    finishOnce(.failure(DualStreamError.timeout("Délai dépassé en attente de l'identifiant de session PlayStation")))
+                }
+            }
+
+            func suspendTimersForUserPrompt() {
+                resumeLock.withLock {
+                    timerGeneration &+= 1
+                }
+            }
+
+            let defaultFallback = internet != nil ? 2.5 : 5.0
+
+            lock.withLock {
+                self.onLoginPasscodeSubmitted = {
+                    scheduleSessionKeyTimers(fallbackSeconds: defaultFallback, hardTimeoutSeconds: 20.0)
                 }
             }
 
@@ -1598,47 +1734,32 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 finishOnce(.success(sessionKey))
             }
 
-            // chiaki-ng waits 5 s for the session ID, then falls back to a local one.
-            // A PIN prompt suspends that wait until the PIN has been submitted.
-            let fallbackLock = NSLock()
-            var fallbackGeneration = 0
-            func scheduleFallback(after seconds: Double) {
-                fallbackLock.lock()
-                fallbackGeneration += 1
-                let generation = fallbackGeneration
-                fallbackLock.unlock()
-                DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
-                    fallbackLock.lock()
-                    let current = generation == fallbackGeneration
-                    fallbackLock.unlock()
-                    guard current, let self, !self.checkStopped() else { return }
-                    ctrl.applyFallbackSessionID()
-                }
-            }
-            func suspendFallback() {
-                fallbackLock.lock()
-                fallbackGeneration += 1
-                fallbackLock.unlock()
-            }
-            self.onLoginPasscodeSubmitted = { scheduleFallback(after: 5) }
-
             ctrl.onLoginPINRequested = { [weak self] incorrect in
                 guard let self else { return }
-                suspendFallback()
+                // Pause both the fallback timer AND the hard timeout while the user enters their 4-digit passcode!
+                suspendTimersForUserPrompt()
                 if !incorrect, let savedPin = self.configuration.loginPasscode, !savedPin.isEmpty {
                     ctrl.submitLoginPasscode(savedPin)
-                    scheduleFallback(after: 5)
+                    scheduleSessionKeyTimers(fallbackSeconds: defaultFallback, hardTimeoutSeconds: 20.0)
                 } else {
                     self.onEvent?(.loginPasscodeRequested(previousIncorrect: incorrect))
                 }
             }
 
-            ctrl.onRemoteKeyboardOpened = { [weak self] in
-                self?.onEvent?(.remoteKeyboardOpened(initialText: ""))
+            ctrl.onRemoteKeyboardOpened = { [weak self] initialText in
+                self?.onEvent?(.remoteKeyboardOpened(initialText: initialText))
+            }
+
+            ctrl.onRemoteKeyboardTextChanged = { [weak self] updatedText in
+                self?.onEvent?(.remoteKeyboardTextChanged(updatedText))
             }
 
             ctrl.onRemoteKeyboardClosed = { [weak self] in
                 self?.onEvent?(.remoteKeyboardClosed)
+            }
+
+            ctrl.onVideoContentProtected = { [weak self] isProtected in
+                self?.onEvent?(.videoContentProtected(isProtected))
             }
 
             ctrl.onChannelClosed = { [weak self] reason in
@@ -1654,11 +1775,8 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 finishOnce(.failure(error))
                 return
             }
-            scheduleFallback(after: 5)
 
-            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(15)) {
-                finishOnce(.failure(DualStreamError.timeout("Délai dépassé en attente de l'identifiant de session PS5/PS4")))
-            }
+            scheduleSessionKeyTimers(fallbackSeconds: defaultFallback, hardTimeoutSeconds: 18.0)
         }
     }
 
@@ -1671,17 +1789,28 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         dontFragment: Bool,
         adoptedSocket: Int32? = nil
     ) throws {
-        let protoVersion: UInt8 = negotiatedPlatform.isPS5 ? 12 : 9
+        let (plat, internet) = lock.withLock { (negotiatedPlatform, internetConnection) }
+        let cleanHost = DSConsoleBeaconScanner.cleanHost(configuration.hostAddress)
+        let protoVersion: UInt8 = plat.isPS5 ? 12 : 9
         let transport = DSTakionTransport(
             protocolVersion: protoVersion,
-            hostAddress: internetConnection?.consoleAddress ?? configuration.hostAddress,
-            port: internetConnection == nil ? DSRemotePortMap.port(9296, host: configuration.hostAddress) : 9296,
+            hostAddress: internet?.consoleAddress ?? cleanHost,
+            port: internet == nil ? DSRemotePortMap.port(9296, host: cleanHost) : 9296,
             expectCrypto: true,
             dontFragment: dontFragment,
             logger: logger,
             adoptedSocket: adoptedSocket
         )
-        self.takionTransport = transport
+
+        let stoppedBeforeTransport = lock.withLock { () -> Bool in
+            if isStopped { return true }
+            self.takionTransport = transport
+            return false
+        }
+        if stoppedBeforeTransport {
+            transport.close()
+            throw DualStreamError.canceled
+        }
 
         let pathMTU = min(mtuIn, mtuOut)
 
@@ -1692,10 +1821,8 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         transport.onMediaUnit = { [weak self] unit in
             guard let self else { return }
             if unit.isVideo {
-                if !self.configuration.mediaMuteFlags.contains(.videoMuted) {
-                    self.videoAssembler.ingestMediaUnit(unit)
-                }
-            } else if !self.configuration.mediaMuteFlags.contains(.audioMuted) || unit.isHaptics {
+                self.videoAssembler.ingestMediaUnit(unit)
+            } else {
                 self.audioReceiver.ingestMediaUnit(unit)
             }
         }
@@ -1708,19 +1835,19 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             case .disconnected:
                 guard !self.checkStopped() else { return }
                 var reason = transport?.lastDisconnectReason ?? "Flux UDP Takion interrompu"
-                if let ctrl = self.controlChannel, ctrl.usedFallbackSessionID,
+                let (ctrl, isPS5) = self.lock.withLock { (self.controlChannel, self.negotiatedPlatform.isPS5) }
+                let consoleLabel = isPS5 ? "PS5" : "PS4"
+                if let ctrl, ctrl.usedFallbackSessionID,
                    let status = ctrl.lastLoginStatus, status != 0 {
-                    reason = "la PS5 n'a pas ouvert la session de jeu (état \(status)). Regardez l'écran de la console "
+                    reason = "la \(consoleLabel) n'a pas ouvert la session de jeu (état \(status)). Regardez l'écran de la console "
                         + "(choix de l'utilisateur, message ou mise à jour en attente) puis réessayez ; "
-                        + "si rien ne s'affiche, redémarrez la PS5"
+                        + "si rien ne s'affiche, redémarrez la \(consoleLabel)"
                 }
                 self.logger.log(.error, category: "Session", "Flux interrompu : \(reason)")
                 self.stop()
                 self.onEvent?(.terminated(reason: .streamTransportDisconnected, detail: reason))
             case .controlData(let subtype, let payload):
                 self.handleStreamControlData(subtype: subtype, payload: payload)
-            case .dataAck:
-                break
             }
         }
 
@@ -1728,36 +1855,42 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     private func handleStreamTakionConnected(pathMTU: UInt32, rttUs: UInt64) {
-        guard let transport = takionTransport,
-              let hsCipher = handshakeCipher,
-              let ecdh = ecdhAgreement else { return }
+        let snapshot = lock.withLock {
+            (isStopped, takionTransport, handshakeCipher, ecdhAgreement, negotiatedPlatform, effectiveVideoProfile, handshakeKey, sessionKeyString)
+        }
+        let (stopped, transportOpt, hsCipherOpt, ecdhOpt, plat, profile, hsKey, sessKey) = snapshot
+        guard !stopped,
+              let transport = transportOpt,
+              let hsCipher = hsCipherOpt,
+              let ecdh = ecdhOpt else { return }
 
         do {
             let launchSpecB64 = try DSLaunchSpecBuilder.buildEncryptedBase64(
-                platform: negotiatedPlatform,
-                videoProfile: configuration.videoProfile,
+                platform: plat,
+                videoProfile: profile,
                 mtu: pathMTU,
                 rttMicroseconds: rttUs,
-                handshakeKey: handshakeKey,
+                handshakeKey: hsKey,
                 handshakeCipher: hsCipher
             )
 
-            let sig = ecdh.localPublicKeySignature(handshakeKey: handshakeKey)
+            let sig = ecdh.localPublicKeySignature(handshakeKey: hsKey)
             let bigData = TakionWireProtobuf.encodeBig(
                 clientVersion: UInt32(transport.protocolVersion),
-                sessionKey: sessionKeyString,
+                sessionKey: sessKey,
                 launchSpec: launchSpecB64,
                 encryptedKey: Data([0, 0, 0, 0]),
                 ecdhPubKey: ecdh.localPublicKey,
                 ecdhSignature: sig
             )
 
-            lock.lock()
-            stage = .awaitingBang
-            lock.unlock()
+            lock.withLock {
+                if !isStopped { stage = .awaitingBang }
+            }
 
             try transport.sendProtobufMessage(bigData, channel: 1, pathMTU: pathMTU)
         } catch {
+            guard !checkStopped() else { return }
             logger.log(.error, category: "Stream", "Échec d'envoi BIG : \(error.localizedDescription)")
             stop()
             onEvent?(.terminated(reason: .streamTransportDisconnected, detail: error.localizedDescription))
@@ -1765,27 +1898,26 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     private func handleStreamControlData(subtype: DSTakionControlSubtype, payload: Data) {
+        let b = payload.startIndex
         switch subtype {
         case .protobuf:
             handleStreamProtobuf(payload)
         case .rumble:
             guard payload.count >= 3 else { return }
-            onEvent?(.rumbleChanged(left: payload[1], right: payload[2]))
+            onEvent?(.rumbleChanged(left: payload[b + 1], right: payload[b + 2]))
         case .triggerEffects:
             guard payload.count >= 25 else { return }
-            let leftType = payload[1]
-            let rightType = payload[2]
-            let leftData = Array(payload.subdata(in: 5..<15))
-            let rightData = Array(payload.subdata(in: 15..<25))
+            let leftType = payload[b + 1]
+            let rightType = payload[b + 2]
+            let leftData = Array(payload.subdata(in: (b + 5)..<(b + 15)))
+            let rightData = Array(payload.subdata(in: (b + 15)..<(b + 25)))
             onEvent?(.adaptiveTriggersUpdated(leftMode: leftType, leftParams: leftData, rightMode: rightType, rightParams: rightData))
         case .padInfo:
             if payload.count >= 13 {
-                let idx = payload[8]
-                let r = payload[9]
-                let g = payload[10]
-                let b = payload[11]
-                onEvent?(.playerSlotChanged(idx))
-                onEvent?(.lightbarUpdated(red: r, green: g, blue: b))
+                let r = payload[b + 9]
+                let g = payload[b + 10]
+                let blue = payload[b + 11]
+                onEvent?(.lightbarUpdated(red: r, green: g, blue: blue))
             }
         }
     }
@@ -1804,61 +1936,69 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             return
         }
 
-        lock.lock()
-        let currentStage = stage
-        lock.unlock()
+        let currentStage = lock.withLock { stage }
 
         switch currentStage {
         case .awaitingBang:
             if decoded.type == .streamInfo {
-                earlyStreamInfoPayload = payload
+                lock.withLock { earlyStreamInfoPayload = payload }
                 return
             }
             guard decoded.type == .bang, let bang = decoded.bang else { return }
             guard bang.versionAccepted, bang.encryptedKeyAccepted else {
+                guard !checkStopped() else { return }
                 stop()
-                onEvent?(.terminated(reason: .streamTransportDisconnected, detail: "Paramètres de chiffrement Takion refusés par la console"))
+                let reason: DSSessionTerminationReason = !bang.versionAccepted
+                    ? .protocolVersionMismatch
+                    : .streamTransportDisconnected
+                onEvent?(.terminated(reason: reason, detail: "Paramètres Takion refusés par la console"))
                 return
             }
 
             do {
-                guard let ecdh = ecdhAgreement, let transport = takionTransport else { return }
+                let (stopped, ecdhOpt, transportOpt, hsKey) = lock.withLock {
+                    (isStopped, ecdhAgreement, takionTransport, handshakeKey)
+                }
+                guard !stopped, let ecdh = ecdhOpt, let transport = transportOpt else { return }
+
                 let secret = try ecdh.deriveSharedSecret(
                     remotePublicKey: bang.ecdhPubKey,
-                    handshakeKey: handshakeKey,
+                    handshakeKey: hsKey,
                     remoteSignature: bang.ecdhSignature
                 )
                 let localStreamCipher = try DSStreamCipher(
                     streamIndex: 2,
-                    handshakeKey: handshakeKey,
+                    handshakeKey: hsKey,
                     sharedSecret: secret
                 )
                 let remoteStreamCipher = try DSStreamCipher(
                     streamIndex: 3,
-                    handshakeKey: handshakeKey,
+                    handshakeKey: hsKey,
                     sharedSecret: secret
                 )
 
-                lock.lock()
-                stage = .awaitingStreamInfo
-                let pendingStreamInfo = earlyStreamInfoPayload
-                earlyStreamInfoPayload = nil
-                lock.unlock()
+                let pendingStreamInfo: Data? = lock.withLock {
+                    guard !isStopped else { return nil }
+                    stage = .awaitingStreamInfo
+                    let pending = earlyStreamInfoPayload
+                    earlyStreamInfoPayload = nil
+                    return pending
+                }
 
-                // Install hardware AES-CTR + GMAC stream ciphers IMMEDIATELY on the RX thread
                 transport.installStreamCiphers(local: localStreamCipher, remote: remoteStreamCipher)
 
                 if let pendingStreamInfo {
                     handleStreamProtobuf(pendingStreamInfo)
                 }
             } catch {
+                guard !checkStopped() else { return }
                 stop()
                 onEvent?(.terminated(reason: .streamTransportDisconnected, detail: "Échec de dérivation ECDH secp256k1 : \(error.localizedDescription)"))
             }
 
         case .awaitingStreamInfo:
             guard decoded.type == .streamInfo, let info = decoded.streamInfo else { return }
-            guard let transport = takionTransport else { return }
+            guard let transport = lock.withLock({ isStopped ? nil : takionTransport }) else { return }
 
             if let audioHead = DSAudioStreamHeader(wireData: info.audioHeader) {
                 audioReceiver.configure(with: audioHead)
@@ -1869,32 +2009,35 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             }
             videoAssembler.configureProfiles(videoProfiles)
 
-            // 1. Send STREAMINFOACK on SCTP channel 9
             let ackBytes = TakionWireProtobuf.encodeStreamInfoAck()
             _ = try? transport.sendControlData(channel: 9, payload: ackBytes)
 
-            // 2. Announce DualSense / DualShock 4 controller connection on channel 1
             let ctrlConn = TakionWireProtobuf.encodeControllerConnection(
                 isDualSense: configuration.enableDualSenseFeatures
             )
             _ = try? transport.sendControlData(channel: 1, payload: ctrlConn)
 
-            // 3. Announce upstream Opus 48 kHz microphone capability on channel 1
             let micInfo = TakionWireProtobuf.encodeMicStreamInfo(
                 audioHeader: DSAudioStreamHeader.microphoneDefaultWireBytes()
             )
             _ = try? transport.sendControlData(channel: 1, payload: micInfo)
 
-            // 4. Start 125 Hz Gamepad Feedback Sender + 200 ms Congestion / 1 s Heartbeat Timer
             let fb = DSFeedbackLoopSender(transport: transport)
-            self.feedbackSender = fb
+            let timer = makeHeartbeatTimer()
+            let activated = lock.withLock { () -> Bool in
+                if isStopped { return false }
+                self.feedbackSender = fb
+                self.heartbeatTimer = timer
+                self.stage = .activeStreaming
+                return true
+            }
+            guard activated else {
+                timer.cancel()
+                return
+            }
+
             fb.start()
-            startHeartbeatAndCongestionLoop()
-
-            lock.lock()
-            stage = .activeStreaming
-            lock.unlock()
-
+            timer.resume()
             onEvent?(.streamConnected)
 
         case .activeStreaming:
@@ -1918,28 +2061,28 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private var smoothedLossRatio: Double = 0
 
     private func recordNetworkSample(received: UInt16, lost: UInt16, bytes: UInt64, intervalSeconds: Double) {
+        guard intervalSeconds > 0 else { return }
         let mbps = Double(bytes) * 8.0 / intervalSeconds / 1_000_000.0
         let total = Double(received) + Double(lost)
         let loss = total > 0 ? Double(lost) / total : 0
-        networkStatsLock.lock()
-        smoothedBitrateMbps = smoothedBitrateMbps == 0 ? mbps : smoothedBitrateMbps * 0.8 + mbps * 0.2
-        smoothedLossRatio = smoothedLossRatio * 0.8 + loss * 0.2
-        networkStatsLock.unlock()
+        networkStatsLock.withLock {
+            smoothedBitrateMbps = smoothedBitrateMbps == 0 ? mbps : smoothedBitrateMbps * 0.8 + mbps * 0.2
+            smoothedLossRatio = smoothedLossRatio * 0.8 + loss * 0.2
+        }
     }
 
     /// Measured incoming media bitrate (Mbps) and real (uncapped) packet loss ratio, smoothed.
     public func networkSnapshot() -> (bitrateMbps: Double, packetLossRatio: Double) {
-        networkStatsLock.lock()
-        defer { networkStatsLock.unlock() }
-        return (smoothedBitrateMbps, smoothedLossRatio)
+        networkStatsLock.withLock { (smoothedBitrateMbps, smoothedLossRatio) }
     }
 
-    private func startHeartbeatAndCongestionLoop() {
+    private func makeHeartbeatTimer() -> DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
         var tickCount = 0
         timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200), leeway: .milliseconds(5))
         timer.setEventHandler { [weak self] in
-            guard let self, !self.checkStopped(), let transport = self.takionTransport else { return }
+            guard let self,
+                  let transport = self.lock.withLock({ self.isStopped ? nil : self.takionTransport }) else { return }
             tickCount += 1
 
             let stats = transport.drainCongestionCountersWithBytes()
@@ -1951,12 +2094,11 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             )
             try? transport.sendCongestionReport(received: stats.received, lost: reportedLost)
 
-            if tickCount % 5 == 0 { // Every 1.0 second
+            if tickCount % 5 == 0 {
                 let hb = TakionWireProtobuf.encodeHeartbeat()
                 _ = try? transport.sendControlData(channel: 1, payload: hb)
             }
         }
-        self.heartbeatTimer = timer
-        timer.resume()
+        return timer
     }
 }
