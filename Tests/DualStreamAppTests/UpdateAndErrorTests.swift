@@ -14,6 +14,11 @@ final class UpdateBuildDetectionTests: XCTestCase {
         XCTAssertFalse(UpdateManager.isRemoteBuildNewer(releaseName: "DualStream v1.0.6 (build 30)", than: 30))
         XCTAssertFalse(UpdateManager.isRemoteBuildNewer(releaseName: "DualStream v1.0.6", than: 29))
     }
+
+    func testBuildUpdateIsLabelledWithItsBuild() {
+        XCTAssertEqual(UpdateManager.versionLabel("1.0.6", build: UpdateManager.remoteBuild(fromReleaseName: "DualStream v1.0.6 (build 32)")), "1.0.6 (build 32)")
+        XCTAssertEqual(UpdateManager.versionLabel("1.0.7", build: UpdateManager.remoteBuild(fromReleaseName: "DualStream v1.0.7")), "1.0.7")
+    }
 }
 
 @MainActor

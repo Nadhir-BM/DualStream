@@ -1157,7 +1157,7 @@ public struct StudioWorkspaceView: View {
                 HStack {
                     Text("DualStream")
                     Spacer()
-                    Text("v\(updateManager.currentAppVersion)")
+                    Text("v\(updateManager.installedVersionLabel)")
                         .font(.body.monospaced())
                         .foregroundStyle(.secondary)
                 }
@@ -1235,6 +1235,15 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("Mises à jour"))
+        .onAppear {
+            // Opening this panel always looks for a newer version or a newer build of this version.
+            switch updateManager.state {
+            case .idle, .upToDate, .error:
+                updateManager.checkForUpdates(manual: true)
+            default:
+                break
+            }
+        }
     }
 
     // MARK: - 5b. App Icon & Appearance

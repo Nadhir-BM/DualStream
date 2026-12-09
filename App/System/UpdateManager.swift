@@ -405,23 +405,25 @@ public final class UpdateManager: NSObject, ObservableObject {
                     && Self.isRemoteBuildNewer(releaseName: json["name"] as? String, than: currentAppBuild))
 
             lastChecked = Date()
+            // Shown everywhere (settings, banner, notifications) so a newer build of the same version is visible as such.
+            let remoteLabel = Self.versionLabel(cleanRemoteVersion, build: Self.remoteBuild(fromReleaseName: json["name"] as? String))
 
             if isNewer {
                 let targetUrl = directAssetUrl ?? htmlUrl
-                state = .updateAvailable(version: cleanRemoteVersion, notes: releaseNotes, downloadUrl: targetUrl)
+                state = .updateAvailable(version: remoteLabel, notes: releaseNotes, downloadUrl: targetUrl)
                 if !manual {
                     sendNotification(
-                        identifier: "dualstream.update.available.\(cleanRemoteVersion)",
+                        identifier: "dualstream.update.available.\(remoteLabel)",
                         title: L("DualStream — Mise à jour disponible"),
-                        subtitle: "Version \(cleanRemoteVersion)",
+                        subtitle: "Version \(remoteLabel)",
                         body: L("Une nouvelle version de DualStream est disponible. Cliquez pour mettre à jour.")
                     )
                 }
             } else {
-                clearUpdateNotifications(forVersion: cleanRemoteVersion)
+                clearUpdateNotifications(forVersion: remoteLabel)
                 if manual {
-                    state = .upToDate(version: currentVersion)
-                    scheduleUpToDateDismiss(forVersion: currentVersion)
+                    state = .upToDate(version: installedVersionLabel)
+                    scheduleUpToDateDismiss(forVersion: installedVersionLabel)
                 } else {
                     state = .idle
                 }
@@ -441,6 +443,16 @@ public final class UpdateManager: NSObject, ObservableObject {
 
     public var currentAppBuild: Int {
         Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+    }
+
+    /// "1.0.6 (build 32)", or "1.0.6" when the build is unknown.
+    public nonisolated static func versionLabel(_ version: String, build: Int?) -> String {
+        guard let build, build > 0 else { return version }
+        return "\(version) (build \(build))"
+    }
+
+    public var installedVersionLabel: String {
+        Self.versionLabel(currentAppVersion, build: currentAppBuild)
     }
 
     // MARK: - Téléchargement et installation
