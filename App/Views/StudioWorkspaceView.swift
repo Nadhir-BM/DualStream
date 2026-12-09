@@ -142,7 +142,7 @@ public struct StudioWorkspaceView: View {
                 ForEach(StudioSection.playGroup) { sidebarRow($0) }
             }
             Section("Réglages") {
-                ForEach(StudioSection.settingsGroup.filter { $0 != .advanced || appState.settings.preferences.advancedSettings }) { sidebarRow($0) }
+                ForEach(StudioSection.settingsGroup.filter { ($0 != .advanced && $0 != .controls) || appState.settings.preferences.advancedSettings }) { sidebarRow($0) }
             }
             Section("Application") {
                 ForEach(StudioSection.appGroup) { sidebarRow($0) }
@@ -246,6 +246,7 @@ public struct StudioWorkspaceView: View {
             set: { on in
                 appState.settings.preferences.advancedSettings = on
                 if !on && selectedSection == .advanced { selectedSection = .general }
+                if !on && selectedSection == .controls { selectedSection = .controller }
             }
         )
     }
@@ -693,7 +694,9 @@ public struct StudioWorkspaceView: View {
                 LabeledContent("Écran", value: L("%@ • %ld Hz (bureau rendu en %@)", pixelSize(display.panelWidth, display.panelHeight),
                                                   display.maxFPS, pixelSize(display.backingWidth, display.backingHeight)))
                 LabeledContent("Recommandé", value: L("Sortie %@ • profil %@ • performances automatiques", Self.outputName(rec.output, display: display), rec.profile.label))
-                caption(rec.reason + " " + L("C'est un point de départ, pas une garantie : si le Mac n'arrive pas à suivre en jeu, la résolution automatique baisse et cette mesure est retenue."))
+                if isAdvanced {
+                    caption(rec.reason + " " + L("C'est un point de départ, pas une garantie : si le Mac n'arrive pas à suivre en jeu, la résolution automatique baisse et cette mesure est retenue."))
+                }
                 HStack {
                     if appState.settings.isRecommendedConfiguration {
                         Label("Configuration recommandée active", systemImage: "checkmark.circle.fill")
@@ -710,19 +713,25 @@ public struct StudioWorkspaceView: View {
                     }
                     .disabled(!appState.settings.canRestorePreviousConfiguration)
                 }
-                caption(L("Appliquer la recommandation règle la qualité vidéo, la résolution de sortie et les performances sur « Automatique ». Vous pouvez ensuite tout personnaliser."))
+                caption(isAdvanced
+                        ? L("Appliquer la recommandation règle la qualité vidéo, la résolution de sortie et les performances sur « Automatique ». Vous pouvez ensuite tout personnaliser.")
+                        : L("Le plus simple : appliquez la recommandation, puis choisissez un profil de jeu dans Performances si besoin."))
             } header: {
                 Text("Recommandation pour ce Mac")
             }
 
             Section("Pendant le jeu") {
                 Toggle("Ouvrir le jeu en plein écran", isOn: $appState.settings.preferences.startInFullscreen)
-                Toggle("Ouvrir l'accueil PlayStation au lancement", isOn: $appState.settings.preferences.openHomeOnConnect)
-                Toggle("Empêcher la mise en veille du Mac pendant le jeu", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
                 Toggle("Afficher les statistiques (FPS, débit, pertes) pendant le jeu", isOn: $appState.settings.preferences.showHUDStats)
-                Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
-                    .disabled(!prefs.showHUDStats)
+                if isAdvanced {
+                    Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
+                        .disabled(!prefs.showHUDStats)
+                    Toggle("Ouvrir l'accueil PlayStation au lancement", isOn: $appState.settings.preferences.openHomeOnConnect)
+                    Toggle("Empêcher la mise en veille du Mac pendant le jeu", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
+                }
             }
+
+            if isAdvanced {
 
             Section {
                 HStack {
@@ -775,6 +784,7 @@ public struct StudioWorkspaceView: View {
             } message: {
                 Text("Vos consoles, votre compte PSN et la langue sont conservés.")
             }
+            }
 
             resetSection(.general)
         }
@@ -787,8 +797,8 @@ public struct StudioWorkspaceView: View {
     private var videoSettingsView: some View {
         Form {
             videoQualitySection
-            pictureChainSection
             if isAdvanced {
+                pictureChainSection
                 imageProcessingSection
                 streamRequestSection
             }
@@ -819,8 +829,10 @@ public struct StudioWorkspaceView: View {
                 .pickerStyle(.radioGroup)
                 caption(current?.summary ?? L("Réglages modifiés à la main en mode Avancé."))
                 LabeledContent("Résultat", value: fpsResultText)
-                Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
-                caption(L("Affiche en jeu les mesures réelles : résolutions, FPS reçus et affichés, images perdues, temps de décodage et de rendu GPU, processeur, mémoire, latence réseau, synchronisation audio/vidéo."))
+                if isAdvanced {
+                    Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
+                    caption(L("Affiche en jeu les mesures réelles : résolutions, FPS reçus et affichés, images perdues, temps de décodage et de rendu GPU, processeur, mémoire, latence réseau, synchronisation audio/vidéo."))
+                }
             } header: {
                 Text("Fluidité et réactivité")
             } footer: {
@@ -933,6 +945,7 @@ public struct StudioWorkspaceView: View {
                 Toggle("Activer le microphone au démarrage de la session", isOn: $appState.settings.preferences.enableMicrophone)
             }
 
+            if isAdvanced {
             Section {
                 LabeledContent("Synchronisation audio/vidéo", value: L("Automatique"))
                 caption(L("Le son est aligné en continu sur le retard mesuré de l'image, par de très légers changements de vitesse (±0,6 % au plus), sans retard fixe ajouté."))
@@ -948,7 +961,6 @@ public struct StudioWorkspaceView: View {
                 Text("Synchronisation")
             }
 
-            if isAdvanced {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -985,14 +997,18 @@ public struct StudioWorkspaceView: View {
         return Form {
             Section {
                 LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? L("Câble Ethernet") : "Wi-Fi")
-                LabeledContent("Flux demandé", value: L("PS5 : %ld Mbps • PS4 : %ld Mbps", Int(ps5.bitrateKbps / 1000),
-                    Int(appState.settings.effectiveVideoProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork).bitrateKbps / 1000)))
-                caption(L("En débit automatique, il dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
+                if isAdvanced {
+                    LabeledContent("Flux demandé", value: L("PS5 : %ld Mbps • PS4 : %ld Mbps", Int(ps5.bitrateKbps / 1000),
+                        Int(appState.settings.effectiveVideoProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork).bitrateKbps / 1000)))
+                    caption(L("En débit automatique, il dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
+                }
                 Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
                     Text("Couper AirDrop / Handoff pendant le jeu en Wi-Fi")
                 }
-                caption(L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. DualStream les coupe au lancement du jeu (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture."))
-                if appState.isStreaming, let rtt = appState.roundTripIfMeasured {
+                caption(isAdvanced
+                        ? L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. DualStream les coupe au lancement du jeu (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture.")
+                        : L("Recommandé en Wi-Fi : évite la cause n°1 des saccades."))
+                if isAdvanced, appState.isStreaming, let rtt = appState.roundTripIfMeasured {
                     LabeledContent("Latence réseau", value: L("%.1f ms • gigue %.1f ms", rtt.smoothedMs, rtt.variationMs))
                 }
             } header: {
@@ -1004,7 +1020,9 @@ public struct StudioWorkspaceView: View {
                               choices: SettingsStore.StoredPreferences.ps5BitrateChoices)
                 bitratePicker(L("Débit PS4"), isPS5: false, selection: $appState.settings.preferences.ps4BitrateKbps,
                               choices: SettingsStore.StoredPreferences.ps4BitrateChoices)
-                caption(L("Plus de débit donne une image plus propre, si le réseau suit. Sinon : paquets perdus et saccades (le tableau de bord des performances affiche les pertes). En Wi-Fi, montez par paliers. S'applique à la connexion suivante."))
+                caption(isAdvanced
+                        ? L("Plus de débit donne une image plus propre, si le réseau suit. Sinon : paquets perdus et saccades (le tableau de bord des performances affiche les pertes). En Wi-Fi, montez par paliers. S'applique à la connexion suivante.")
+                        : L("« Automatique » convient presque toujours. Plus de débit = image plus propre, si le réseau suit."))
             } header: {
                 Text("Débit")
             }
@@ -1049,8 +1067,10 @@ public struct StudioWorkspaceView: View {
                     }
                     Slider(value: $appState.settings.preferences.rumbleIntensity, in: 0...1.0, step: 0.1)
                 }
-                Toggle("Activer le clavier distant PlayStation", isOn: $appState.settings.preferences.enableRemoteKeyboard)
-                caption(L("Quand un jeu demande du texte, vous pouvez le taper avec le clavier du Mac."))
+                if isAdvanced {
+                    Toggle("Activer le clavier distant PlayStation", isOn: $appState.settings.preferences.enableRemoteKeyboard)
+                    caption(L("Quand un jeu demande du texte, vous pouvez le taper avec le clavier du Mac."))
+                }
                 Button {
                     selectedSection = .controls
                 } label: {
@@ -1058,7 +1078,9 @@ public struct StudioWorkspaceView: View {
                 }
             }
 
-            lightBarSection
+            if isAdvanced {
+                lightBarSection
+            }
 
             resetSection(.controller)
         }
@@ -1129,16 +1151,18 @@ public struct StudioWorkspaceView: View {
                 }
             }
             caption(L("Taille de l'image calculée sur le Mac. Elle ne change pas la résolution envoyée par la console."))
-            if let picture = effective.pictureSize, let size = effective.size, picture != size {
-                caption(L("Image 16:9 rendue en %@ dans la sortie %@ (bandes noires en haut et en bas).", pixelSize(picture.width, picture.height), pixelSize(size.width, size.height)))
-            }
-
-            Picker("Remplissage de la fenêtre", selection: $appState.settings.preferences.displayMode) {
-                ForEach(VideoDisplayMode.allCases) { mode in
-                    Text(mode.label).tag(mode)
+            if isAdvanced {
+                if let picture = effective.pictureSize, let size = effective.size, picture != size {
+                    caption(L("Image 16:9 rendue en %@ dans la sortie %@ (bandes noires en haut et en bas).", pixelSize(picture.width, picture.height), pixelSize(size.width, size.height)))
                 }
+
+                Picker("Remplissage de la fenêtre", selection: $appState.settings.preferences.displayMode) {
+                    ForEach(VideoDisplayMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                caption(L("« Ajuster » garde toute l'image ; « Remplir » coupe les bords ; « Étirer » déforme l'image."))
             }
-            caption(L("« Ajuster » garde toute l'image ; « Remplir » coupe les bords ; « Étirer » déforme l'image."))
         } header: {
             Text("Qualité")
         }
@@ -1565,6 +1589,36 @@ public struct StudioWorkspaceView: View {
 
     // MARK: - 5. Native GitHub Releases Updater
 
+    @AppStorage("DualStreamShowReleaseNotes") private var showReleaseNotes = true
+
+    /// Release notes stay in the Updates panel: what is new when an update is waiting, otherwise the
+    /// notes of the latest release. They can be hidden.
+    private var releaseNotesSection: some View {
+        let notes = updateManager.latestReleaseNotes
+        let updateWaiting = updateManager.state.hasUpdateAvailable
+        return Section {
+            Toggle("Afficher les notes de version", isOn: $showReleaseNotes.animation(.easeInOut(duration: 0.2)))
+            if showReleaseNotes {
+                if notes.isEmpty {
+                    Text("Les notes apparaîtront après la prochaine recherche de mise à jour.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ReleaseNotesView(notes: notes, installedBuild: updateWaiting ? updateManager.currentAppBuild : nil)
+                        .padding(.vertical, 4)
+                }
+            }
+        } header: {
+            if updateWaiting {
+                Text(L("Nouveautés de v%@", updateManager.latestReleaseLabel))
+            } else if !updateManager.latestReleaseLabel.isEmpty {
+                Text(L("Notes de version — v%@", updateManager.latestReleaseLabel))
+            } else {
+                Text("Notes de version")
+            }
+        }
+    }
+
     private var updatesView: some View {
         Form {
             Section("Version installée") {
@@ -1591,14 +1645,11 @@ public struct StudioWorkspaceView: View {
                 case .upToDate(let version):
                     Label(L("DualStream v%@ est à jour.", version), systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
-                case .updateAvailable(let version, let notes, _):
+                case .updateAvailable(let version, _, _):
                     VStack(alignment: .leading, spacing: 10) {
                         Label(L("Nouvelle version disponible : v%@", version), systemImage: "sparkles")
                             .font(.headline)
                             .foregroundStyle(.tint)
-                        if !notes.isEmpty {
-                            ReleaseNotesView(notes: notes, installedBuild: updateManager.currentAppBuild)
-                        }
                         Button(L("Télécharger et installer v%@", version)) {
                             updateManager.downloadAndInstall()
                         }
@@ -1644,6 +1695,8 @@ public struct StudioWorkspaceView: View {
                     updateManager.checkForUpdates(manual: true)
                 }
             }
+
+            releaseNotesSection
         }
         .formStyle(.grouped)
         .navigationTitle(L("Mises à jour"))
@@ -2090,12 +2143,14 @@ struct AnimatedVerifiedBadge: View {
 /// (Translation framework, macOS 15+). The notes are written in English on GitHub.
 struct ReleaseNotesView: View {
     let notes: String
-    let installedBuild: Int
+    /// Show only the builds newer than this one; nil shows every build of the release.
+    let installedBuild: Int?
     @ObservedObject private var languages = LanguageManager.shared
     @State private var translated: [Int: (lead: String?, text: String)] = [:]
     @State private var translatedFor: String = ""
     @State private var translationRequested = false
     @State private var translationState: TranslationState = .notNeeded
+    @State private var showOriginal = false
 
     enum TranslationState: Equatable { case notNeeded, available, translating, done, unavailable }
 
@@ -2104,8 +2159,9 @@ struct ReleaseNotesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            translationBar
             ForEach(parsed.blocks) { block in
-                let t = translatedFor == targetCode ? translated[block.id] : nil
+                let t = translatedFor == targetCode && !showOriginal ? translated[block.id] : nil
                 let lead = t?.lead ?? block.lead
                 let text = t?.text ?? block.text
                 switch block.kind {
@@ -2128,7 +2184,6 @@ struct ReleaseNotesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            translationFooter
         }
         .modifier(ReleaseNotesTranslation(blocks: parsed.blocks, target: targetCode, requested: translationRequested,
                                           state: $translationState) { result in
@@ -2137,24 +2192,50 @@ struct ReleaseNotesView: View {
         })
     }
 
-    @ViewBuilder private var translationFooter: some View {
-        switch translationState {
-        case .available:
-            Button {
-                translationRequested = true
-            } label: {
-                Label("Traduire les notes", systemImage: "character.bubble")
+    private var targetLanguageName: String {
+        Locale(identifier: targetCode).localizedString(forLanguageCode: targetCode) ?? targetCode
+    }
+
+    /// Translate / show original, always offered when the app language is not English.
+    @ViewBuilder private var translationBar: some View {
+        if !targetCode.hasPrefix("en") {
+            HStack(spacing: 8) {
+                switch translationState {
+                case .translating:
+                    ProgressView().controlSize(.mini)
+                    Text("Traduction…").foregroundStyle(.secondary)
+                case .done:
+                    Image(systemName: "character.bubble").foregroundStyle(.tint)
+                    Text(showOriginal ? L("Texte original (anglais)") : L("Traduit par macOS"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(showOriginal ? L("Traduire en %@", targetLanguageName) : L("Afficher l'original")) {
+                        withAnimation(.easeInOut(duration: 0.15)) { showOriginal.toggle() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                case .unavailable:
+                    Image(systemName: "character.bubble").foregroundStyle(.secondary)
+                    Text("Traduction indisponible pour cette langue sur ce Mac.").foregroundStyle(.secondary)
+                case .available, .notNeeded:
+                    if #available(macOS 15.0, *) {
+                        Image(systemName: "character.bubble").foregroundStyle(.tint)
+                        Text("Notes rédigées en anglais").foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L("Traduire en %@", targetLanguageName)) {
+                            showOriginal = false
+                            translationRequested.toggle()   // each click asks again
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    } else {
+                        Image(systemName: "character.bubble").foregroundStyle(.secondary)
+                        Text("La traduction des notes nécessite macOS 15 ou plus récent.").foregroundStyle(.secondary)
+                    }
+                }
             }
-            .buttonStyle(.link)
             .font(.caption)
-        case .translating:
-            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Traduction…") }
-                .font(.caption).foregroundStyle(.secondary)
-        case .done:
-            Label("Traduit automatiquement par macOS", systemImage: "character.bubble")
-                .font(.caption2).foregroundStyle(.tertiary)
-        case .notNeeded, .unavailable:
-            EmptyView()
+            .padding(.bottom, 2)
         }
     }
 }
@@ -2191,7 +2272,7 @@ private struct ReleaseNotesTranslator: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: "\(target)|\(blocks.count)") { await prepare() }
-            .onChange(of: requested) { _, now in if now { start() } }
+            .onChange(of: requested) { _, _ in start() }
             .translationTask(configuration) { session in
                 var requests: [TranslationSession.Request] = []
                 for block in blocks {

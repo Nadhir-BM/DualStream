@@ -279,24 +279,29 @@ public enum DSPSNCloudService {
         )
     }
 
-    /// Public profile of the signed-in account (online ID and avatar), for display only.
-    /// Tries Sony's profile service, then the token information (online ID only). Never throws:
+    /// Public profile of the signed-in account (online ID and avatar), for display only. Never throws:
     /// missing fields just leave the card with initials.
+    /// The Remote Play token is accepted by the community profile service (`profile2`), not by the newer
+    /// `m.np` userProfile API (403), so `profile2` comes first.
     public static func fetchProfile(accessToken: String, userIDDecimal: String) async -> DSPSNProfile? {
         var onlineID: String?
         var avatar: URL?
-        let ids = [userIDDecimal, "me"].filter { !$0.isEmpty && $0.allSatisfy { $0.isNumber || $0.isLetter } }
-        for id in ids {
-            guard let url = URL(string: "https://m.np.playstation.com/api/userProfile/v1/internal/users/\(id)/profiles") else { continue }
+        let candidates = [
+            "https://us-prof.np.community.playstation.net/userProfile/v1/users/me/profile2?fields=onlineId,avatarUrls&avatarSizes=m,xl",
+        ] + (userIDDecimal.allSatisfy(\.isNumber) && !userIDDecimal.isEmpty
+             ? ["https://m.np.playstation.com/api/userProfile/v1/internal/users/\(userIDDecimal)/profiles"] : [])
+        for raw in candidates {
+            guard let url = URL(string: raw) else { continue }
             var req = URLRequest(url: url, timeoutInterval: requestTimeout)
             req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             guard let (data, resp) = try? await URLSession.shared.data(for: req),
                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            onlineID = json["onlineId"] as? String
-            avatar = profileAvatarURL(from: json)
-            if onlineID != nil { break }
+            let profile = (json["profile"] as? [String: Any]) ?? json
+            onlineID = onlineID ?? (profile["onlineId"] as? String)
+            avatar = avatar ?? profileAvatarURL(from: profile)
+            if onlineID != nil && avatar != nil { break }
         }
         if onlineID == nil {
             var allowed = CharacterSet.urlPathAllowed
@@ -317,13 +322,19 @@ public enum DSPSNCloudService {
         return DSPSNProfile(onlineID: onlineID, avatarURL: avatar?.absoluteString, fetchedAt: Date())
     }
 
-    /// Largest HTTPS avatar in a userProfile answer (`avatars: [{size, url}]`).
+    /// Largest avatar of a profile answer, as HTTPS. Accepts `avatarUrls: [{size, avatarUrl}]` (profile2,
+    /// served as http:// but also available over https) and `avatars: [{size, url}]` (userProfile v1).
     static func profileAvatarURL(from json: [String: Any]) -> URL? {
         let order = ["xl": 4, "l": 3, "m": 2, "s": 1]
-        let avatars = (json["avatars"] as? [[String: Any]]) ?? []
-        let best = avatars
+        let entries = ((json["avatarUrls"] as? [[String: Any]]) ?? []) + ((json["avatars"] as? [[String: Any]]) ?? [])
+        let best = entries
             .compactMap { a -> (Int, URL)? in
-                guard let raw = a["url"] as? String, let url = URL(string: raw), url.scheme == "https" else { return nil }
+                guard let raw = (a["avatarUrl"] as? String) ?? (a["url"] as? String),
+                      var comps = URLComponents(string: raw), let host = comps.host,
+                      host.hasSuffix("playstation.net") || host.hasSuffix("playstation.com") || comps.scheme == "https"
+                else { return nil }
+                if comps.scheme == "http" { comps.scheme = "https" }
+                guard comps.scheme == "https", let url = comps.url else { return nil }
                 return (order[(a["size"] as? String ?? "").lowercased()] ?? 0, url)
             }
             .max { $0.0 < $1.0 }

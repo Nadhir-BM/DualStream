@@ -71,6 +71,17 @@ public final class UpdateManager: NSObject, ObservableObject {
             }
         }
     }
+    /// Notes of the latest GitHub release and its label ("1.0.6 (build 37)"), kept between launches so the
+    /// Updates panel can show them even when the app is up to date or offline.
+    @Published public private(set) var latestReleaseNotes: String {
+        didSet { UserDefaults.standard.set(latestReleaseNotes, forKey: Self.latestNotesKey) }
+    }
+    @Published public private(set) var latestReleaseLabel: String {
+        didSet { UserDefaults.standard.set(latestReleaseLabel, forKey: Self.latestLabelKey) }
+    }
+    private static let latestNotesKey = "DualStreamLatestReleaseNotes"
+    private static let latestLabelKey = "DualStreamLatestReleaseLabel"
+
     @Published public var autoCheckEnabled: Bool {
         didSet {
             UserDefaults.standard.set(autoCheckEnabled, forKey: Self.autoCheckKey)
@@ -93,6 +104,8 @@ public final class UpdateManager: NSObject, ObservableObject {
             self.autoCheckEnabled = UserDefaults.standard.bool(forKey: Self.autoCheckKey)
         }
         self.lastChecked = UserDefaults.standard.object(forKey: Self.lastCheckDateKey) as? Date
+        self.latestReleaseNotes = UserDefaults.standard.string(forKey: Self.latestNotesKey) ?? ""
+        self.latestReleaseLabel = UserDefaults.standard.string(forKey: Self.latestLabelKey) ?? ""
         super.init()
 
         setupNotifications()
@@ -407,6 +420,10 @@ public final class UpdateManager: NSObject, ObservableObject {
             lastChecked = Date()
             // Shown everywhere (settings, banner, notifications) so a newer build of the same version is visible as such.
             let remoteLabel = Self.versionLabel(cleanRemoteVersion, build: Self.remoteBuild(fromReleaseName: json["name"] as? String))
+            if !releaseNotes.isEmpty {
+                latestReleaseNotes = releaseNotes
+                latestReleaseLabel = remoteLabel
+            }
 
             if isNewer {
                 let targetUrl = directAssetUrl ?? htmlUrl

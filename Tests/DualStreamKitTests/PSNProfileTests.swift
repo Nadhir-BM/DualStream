@@ -11,6 +11,15 @@ final class PSNProfileTests: XCTestCase {
         XCTAssertEqual(DSPSNCloudService.profileAvatarURL(from: json)?.absoluteString, "https://example.com/xl.png")
     }
 
+    func testProfile2HTTPAvatarIsUpgradedToHTTPS() {
+        let profile: [String: Any] = ["onlineId": "Player", "avatarUrls": [
+            ["size": "m", "avatarUrl": "http://static-resource.np.community.playstation.net/avatar/m.png"],
+            ["size": "xl", "avatarUrl": "http://static-resource.np.community.playstation.net/avatar/xl.png"],
+        ]]
+        XCTAssertEqual(DSPSNCloudService.profileAvatarURL(from: profile)?.absoluteString,
+                       "https://static-resource.np.community.playstation.net/avatar/xl.png")
+    }
+
     func testInsecureOrMissingAvatarIsIgnored() {
         XCTAssertNil(DSPSNCloudService.profileAvatarURL(from: ["avatars": [["size": "l", "url": "http://example.com/a.png"]]]))
         XCTAssertNil(DSPSNCloudService.profileAvatarURL(from: [:]))

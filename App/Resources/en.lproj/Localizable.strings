@@ -711,3 +711,18 @@
 "Traduire les notes" = "Translate the notes";
 "Traduction…" = "Translating…";
 "Traduit automatiquement par macOS" = "Automatically translated by macOS";
+"Afficher les notes de version" = "Show release notes";
+"Les notes apparaîtront après la prochaine recherche de mise à jour." = "The notes will appear after the next update check.";
+"Nouveautés de v%@" = "What's new in v%@";
+"Notes de version — v%@" = "Release notes — v%@";
+"Notes de version" = "Release notes";
+"Texte original (anglais)" = "Original text (English)";
+"Traduit par macOS" = "Translated by macOS";
+"Traduire en %@" = "Translate to %@";
+"Afficher l'original" = "Show original";
+"Traduction indisponible pour cette langue sur ce Mac." = "Translation is not available for this language on this Mac.";
+"Notes rédigées en anglais" = "Notes written in English";
+"La traduction des notes nécessite macOS 15 ou plus récent." = "Translating the notes requires macOS 15 or later.";
+"Le plus simple : appliquez la recommandation, puis choisissez un profil de jeu dans Performances si besoin." = "The simplest: apply the recommendation, then pick a game profile in Performance if needed.";
+"Recommandé en Wi-Fi : évite la cause n°1 des saccades." = "Recommended on Wi-Fi: avoids the main cause of stutters.";
+"« Automatique » convient presque toujours. Plus de débit = image plus propre, si le réseau suit." = "“Automatic” fits almost always. More bitrate = cleaner picture, if the network keeps up.";
