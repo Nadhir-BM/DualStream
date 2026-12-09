@@ -323,12 +323,21 @@ public struct StreamStageView: View {
             lines.append(L("Affichées : jeu %.0f + générées %.0f • abandonnées %ld", d.sourcePresentedFPS, d.generatedFPS, d.droppedFrames))
         }
         lines.append(L("Décodage %@ %@ • %.2f ms (moy.)", v.codecName, v.isHardwareAccelerated ? L("matériel") : L("logiciel"), v.decodeTimeMs))
-        lines.append(L("Flux reçu %ld×%ld • %@", v.width, v.height, v.colorDescription.isEmpty ? "—" : v.colorDescription))
+        lines.append(L("Flux reçu %@ • %@", pixelSize(v.width, v.height), v.colorDescription.isEmpty ? "—" : v.colorDescription))
         if metal {
-            let upscaler = q.upscaler == .off ? L("aucun") : (q.upscaler == .fsr1 || !d.metalFXAvailable ? "FSR 1" : "MetalFX")
-            lines.append(L("Rendu %ld×%ld (%@) → écran %ld×%ld", d.renderWidth, d.renderHeight, d.upscalerActive ? upscaler : L("sans agrandissement"), d.outputWidth, d.outputHeight))
-            lines.append(L("Artefacts %@ • temporel %@ • GPU %.2f ms", q.artifactReduction.label, q.temporalDenoise ? L("oui") : L("non"), d.gpuMs))
+            let out = appState.settings.preferences.effectiveOutputResolution
+            lines.append(L("Source %@ → rendu %@ (%@) → écran %@ • sortie %@", pixelSize(d.sourceWidth, d.sourceHeight),
+                           pixelSize(d.renderWidth, d.renderHeight), d.upscalerName.isEmpty ? "—" : d.upscalerName,
+                           pixelSize(d.outputWidth, d.outputHeight), out == .native ? L("native") : out.label))
+            lines.append(L("Artefacts %@ • débruitage %@ • temporel %@ • netteté %ld %% • %ld passes GPU", q.artifactReduction.label,
+                           q.denoise.label, q.temporalDenoise ? L("oui") : L("non"), Int((q.sharpness * 100).rounded()), d.passes))
+            let usage = appState.gpuUtilizationPercent.map { L("%ld %% (tout le système)", $0) } ?? L("indisponible")
+            lines.append(L("GPU %.2f ms par image traitée (%.2f ms en moyenne) sur %.1f ms par rafraîchissement • occupation %@",
+                           d.processedGPUMs, d.gpuMs, d.refreshPeriodMs, usage))
             lines.append(L("Latence pipeline %.1f ms (dont tampon %.1f ms)", d.latencyMs, d.jitterBufferMs))
+            if let note = appState.outputStepDownNote {
+                lines.append(note)
+            }
         } else {
             lines.append(L("Affichage AVSampleBufferDisplayLayer (HDR10) : traitements Metal inactifs"))
         }

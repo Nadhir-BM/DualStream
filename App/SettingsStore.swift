@@ -3,6 +3,7 @@ import Combine
 import AppKit
 import Metal
 import MetalFX
+import IOKit
 import DualStreamKit
 
 public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
@@ -91,23 +92,77 @@ public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, S
 
 // MARK: - Video quality profiles
 
-/// What this Mac's GPU can do for the video pipeline (detected once at launch).
-public struct MacVideoCapabilities: Sendable {
+/// What this Mac can do for the video pipeline (detected once at launch, from IOKit / sysctl / Metal).
+public struct MacVideoCapabilities: Sendable, Equatable {
     /// e.g. "Apple M3", "Apple M1 Pro".
-    public let chipName: String
+    public var chipName: String
+    /// Marketing name, e.g. "MacBook Air (13-inch, M3, 2024)" (empty when unknown).
+    public var productName: String = ""
+    /// e.g. "Mac15,12".
+    public var modelIdentifier: String = ""
     /// Apple GPU family: 7 = M1, 8 = M2, 9 = M3 / M4 and later (0 = unknown).
-    public let gpuFamily: Int
-    public let isProClass: Bool
-    public let metalFXSpatial: Bool
+    public var gpuFamily: Int
+    /// GPU cores (0 = unknown). A better guide to GPU throughput than the chip generation alone.
+    public var gpuCores: Int = 0
+    public var memoryGB: Int = 0
+    public var isProClass: Bool
+    public var metalFXSpatial: Bool
+
+    public init(chipName: String, productName: String = "", modelIdentifier: String = "", gpuFamily: Int, gpuCores: Int = 0,
+                memoryGB: Int = 0, isProClass: Bool, metalFXSpatial: Bool) {
+        self.chipName = chipName
+        self.productName = productName
+        self.modelIdentifier = modelIdentifier
+        self.gpuFamily = gpuFamily
+        self.gpuCores = gpuCores
+        self.memoryGB = memoryGB
+        self.isProClass = isProClass
+        self.metalFXSpatial = metalFXSpatial
+    }
 
     public static let current = MacVideoCapabilities.detect()
 
-    private static func detect() -> MacVideoCapabilities {
+    /// Apple silicon generation from the chip name ("Apple M3 Pro" → 3), 0 when unknown.
+    public var chipGeneration: Int {
+        guard let r = chipName.range(of: #"M(\d+)"#, options: .regularExpression) else { return 0 }
+        return Int(chipName[r].dropFirst()) ?? 0
+    }
+
+    public var isMacBookAir: Bool { productName.contains("MacBook Air") }
+    public var isMacBookPro: Bool { productName.contains("MacBook Pro") }
+
+    private static func sysctlString(_ name: String) -> String {
         var size = 0
-        sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0)
-        var buffer = [CChar](repeating: 0, count: max(size, 1))
-        sysctlbyname("machdep.cpu.brand_string", &buffer, &size, nil, 0)
-        let name = String(cString: buffer).trimmingCharacters(in: .whitespaces)
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return "" }
+        return String(cString: buffer).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A property of the first IORegistry entry of `className` (service plane) or at `path` (device tree).
+    private static func ioProperty(className: String? = nil, path: String? = nil, key: String) -> Any? {
+        let entry: io_registry_entry_t
+        if let className {
+            entry = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(className))
+        } else if let path {
+            entry = IORegistryEntryFromPath(kIOMainPortDefault, path)
+        } else { return nil }
+        guard entry != 0 else { return nil }
+        defer { IOObjectRelease(entry) }
+        return IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    }
+
+    private static func detect() -> MacVideoCapabilities {
+        let name = sysctlString("machdep.cpu.brand_string")
+        let model = sysctlString("hw.model")
+        var memsize: UInt64 = 0
+        var len = MemoryLayout<UInt64>.size
+        sysctlbyname("hw.memsize", &memsize, &len, nil, 0)
+        var product = ""
+        if let data = ioProperty(path: "IODeviceTree:/product", key: "product-name") as? Data {
+            product = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let cores = (ioProperty(className: "AGXAccelerator", key: "gpu-core-count") as? NSNumber)?.intValue ?? 0
         var family = 0
         var metalFX = false
         if let device = MTLCreateSystemDefaultDevice() {
@@ -117,44 +172,107 @@ public struct MacVideoCapabilities: Sendable {
             metalFX = MTLFXSpatialScalerDescriptor.supportsDevice(device)
         }
         let pro = name.contains("Pro") || name.contains("Max") || name.contains("Ultra")
-        return MacVideoCapabilities(chipName: name.isEmpty ? "Mac" : name, gpuFamily: family, isProClass: pro, metalFXSpatial: metalFX)
+        return MacVideoCapabilities(chipName: name.isEmpty ? "Mac" : name, productName: product, modelIdentifier: model,
+                                    gpuFamily: family, gpuCores: cores, memoryGB: Int(memsize / 1_073_741_824),
+                                    isProClass: pro, metalFXSpatial: metalFX)
     }
 
     public var summary: String {
-        let fx = metalFXSpatial ? L("MetalFX spatial disponible") : L("MetalFX indisponible (FSR 1 utilisé)")
-        return gpuFamily > 0 ? "\(chipName) • GPU Apple \(gpuFamily) • \(fx)" : "\(chipName) • \(fx)"
+        var parts = [productName.isEmpty ? chipName : "\(productName) • \(chipName)"]
+        if gpuCores > 0 { parts.append(L("GPU %ld cœurs", gpuCores)) }
+        if memoryGB > 0 { parts.append(L("%ld Go", memoryGB)) }
+        parts.append(metalFXSpatial ? L("MetalFX spatial disponible") : L("MetalFX indisponible (FSR 1 utilisé)"))
+        return parts.joined(separator: " • ")
     }
 }
 
-/// One-click combinations of the image-quality options.
+/// A screen the picture can be shown on: its physical panel (largest native mode), the pixel size macOS
+/// renders the desktop at (backing store, larger than the panel in "scaled" modes) and its refresh rate.
+public struct DisplayInfo: Sendable, Equatable {
+    public var panelWidth: Int
+    public var panelHeight: Int
+    public var backingWidth: Int
+    public var backingHeight: Int
+    public var maxFPS: Int
+
+    public init(panelWidth: Int, panelHeight: Int, backingWidth: Int = 0, backingHeight: Int = 0, maxFPS: Int = 60) {
+        self.panelWidth = panelWidth
+        self.panelHeight = panelHeight
+        self.backingWidth = backingWidth > 0 ? backingWidth : panelWidth
+        self.backingHeight = backingHeight > 0 ? backingHeight : panelHeight
+        self.maxFPS = maxFPS
+    }
+
+    public var aspect: Double { Double(panelWidth) / Double(max(panelHeight, 1)) }
+
+    /// MacBook-style panel (16:10 or the notched ~1.54 panels).
+    public var isSixteenByTenLike: Bool { aspect >= 1.5 && aspect <= 1.65 }
+
+    @MainActor
+    public static func of(_ screen: NSScreen) -> DisplayInfo {
+        let scale = screen.backingScaleFactor
+        let bw = Int((screen.frame.width * scale).rounded()), bh = Int((screen.frame.height * scale).rounded())
+        var pw = bw, ph = bh
+        if let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
+            let options = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+            if let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode],
+               let best = modes.max(by: { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }) {
+                pw = best.pixelWidth
+                ph = best.pixelHeight
+            }
+        }
+        return DisplayInfo(panelWidth: pw, panelHeight: ph, backingWidth: bw, backingHeight: bh, maxFPS: screen.maximumFramesPerSecond)
+    }
+
+    /// Screens currently connected (refreshed by `refresh()` on the main thread).
+    nonisolated(unsafe) public private(set) static var connected: [DisplayInfo] = [DisplayInfo(panelWidth: 1920, panelHeight: 1080)]
+    /// The screen the stream window is on (or the main screen), refreshed with `connected`.
+    nonisolated(unsafe) public private(set) static var primary = DisplayInfo(panelWidth: 1920, panelHeight: 1080)
+
+    @MainActor
+    public static func refresh(preferred: NSScreen? = nil) {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return }
+        connected = screens.map { of($0) }
+        if let s = preferred ?? NSScreen.main { primary = of(s) }
+    }
+}
+
+/// One-click combinations of the image-quality options. Each one really changes the GPU chain.
 public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Sendable {
-    case automatic
-    case maximumQuality
-    case balanced
     case performance
-    case minimumLatency
+    case balanced
+    case highQuality
+    case maximumQuality
     case custom
 
     public var id: String { rawValue }
 
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "automatic": self = VideoQualityAdvisor.recommendation(for: .current, display: DisplayInfo.primary).profile
+        case "minimumLatency": self = .performance
+        default: self = VideoQualityProfile(rawValue: raw) ?? .balanced
+        }
+    }
+
     public var label: String {
         switch self {
-        case .automatic: return L("Automatique (selon ce Mac)")
-        case .maximumQuality: return L("Qualité maximale")
+        case .performance: return L("Performance")
         case .balanced: return L("Équilibré")
-        case .performance: return L("Performance (Wi-Fi chargé)")
-        case .minimumLatency: return L("Latence minimale")
+        case .highQuality: return L("Haute qualité")
+        case .maximumQuality: return L("Qualité maximale")
         case .custom: return L("Personnalisé")
         }
     }
 
     public var summary: String {
         switch self {
-        case .automatic: return L("Choisit les traitements que le GPU de ce Mac tient sans retard.")
-        case .maximumQuality: return L("FSR 1 vers l'écran, réduction d'artefacts légère et débit plus élevé en qualité automatique (26 Mbps Wi-Fi, 40 Mbps Ethernet).")
-        case .balanced: return L("FSR 1 vers l'écran et réduction d'artefacts légère.")
-        case .performance: return L("FSR 1 ×2 : la console envoie un flux environ deux fois plus petit que la sortie (720p pour une sortie 1440p, 1080p au-delà) ; à débit égal, chaque pixel reçoit plus de données, donc moins de blocs.")
-        case .minimumLatency: return L("Aucun traitement : mise à l'échelle bicubique seule.")
+        case .performance: return L("2 passes GPU : conversion puis agrandissement bicubique avec netteté légère. Aucun filtre. Résolution automatique un cran sous la recommandation.")
+        case .balanced: return L("3 passes : conversion, agrandissement FSR 1 (le plus fidèle mesuré), netteté RCAS légère. Aucun filtre.")
+        case .highQuality: return L("3 passes : conversion avec réduction d'artefacts légère intégrée, agrandissement FSR 1, netteté RCAS.")
+        case .maximumQuality: return L("Comme Haute qualité, avec un débit plus élevé en qualité automatique (26 Mbps Wi-Fi, 40 Mbps Ethernet) : le débit reste le premier levier de qualité.")
         case .custom: return L("Vos propres réglages ci-dessous.")
         }
     }
@@ -166,9 +284,132 @@ public struct ResolvedVideoQuality: Equatable, Sendable {
     public var fsrLevel: FSRQualityLevel
     public var sharpness: Float
     public var artifactReduction: ArtifactReductionLevel
+    public var denoise: DenoiseLevel = .off
     public var temporalDenoise: Bool
     /// Higher automatic bitrate (quality priority).
     public var highBitrate: Bool
+}
+
+/// Recommended output resolution and profile for a Mac and a screen. The hardware gives a starting point;
+/// what the GPU really sustained in past sessions (`measuredCeilingHeight`) lowers it when needed.
+public enum VideoQualityAdvisor {
+    public struct Recommendation: Equatable, Sendable {
+        /// A fixed preset, or `.native` (the window's own pixels).
+        public var output: OutputResolution
+        public var profile: VideoQualityProfile
+        /// Why (shown under the setting).
+        public var reason: String
+    }
+
+    /// Presets offered on these screens: not larger than the biggest panel, 16:9 always (the picture's own
+    /// shape), 16:10 only when a connected panel is 16:10-like.
+    public static func availablePresets(displays: [DisplayInfo]) -> [OutputResolution] {
+        let maxW = displays.map(\.panelWidth).max() ?? 1920
+        let maxH = displays.map(\.panelHeight).max() ?? 1080
+        let tenLike = displays.contains { $0.isSixteenByTenLike }
+        return OutputResolution.presets.filter { preset in
+            guard let size = preset.size else { return false }
+            if preset.isSixteenByTen && !tenLike { return false }
+            return size.width <= maxW && size.height <= maxH
+        }
+    }
+
+    /// Largest available preset whose height is at most `height`.
+    static func largestPreset(atMost height: Int, in presets: [OutputResolution]) -> OutputResolution? {
+        presets.filter { ($0.size?.height ?? .max) <= height }.last
+    }
+
+    public static func recommendation(for caps: MacVideoCapabilities, display: DisplayInfo,
+                                      measuredCeilingHeight: Int = 0) -> Recommendation {
+        let presets = availablePresets(displays: [display])
+        let gen = caps.chipGeneration
+        var targetHeight: Int
+        var profile: VideoQualityProfile
+        var why: String
+        if caps.isMacBookAir {
+            if gen > 0 && gen <= 2 {
+                targetHeight = 1080; profile = .balanced
+                why = L("MacBook Air M1/M2 : 1080p, GPU sans ventilateur.")
+            } else {
+                targetHeight = 1600; profile = .highQuality
+                why = L("MacBook Air M3 ou plus récent : 1440p/1600p.")
+            }
+        } else if caps.isMacBookPro || caps.isProClass || caps.gpuCores >= 14 {
+            targetHeight = .max; profile = .highQuality
+            why = L("GPU %ld cœurs : résolution native de l'écran.", caps.gpuCores)
+        } else if caps.gpuCores >= 10 {
+            targetHeight = 1440; profile = .highQuality
+            why = L("GPU %ld cœurs : 1440p.", caps.gpuCores)
+        } else {
+            targetHeight = 1080; profile = .balanced
+            why = caps.gpuCores > 0 ? L("GPU %ld cœurs : 1080p.", caps.gpuCores) : L("GPU non identifié : 1080p par prudence.")
+        }
+        if caps.memoryGB > 0 && caps.memoryGB <= 8 && targetHeight > 1440 {
+            targetHeight = 1440
+            why += " " + L("8 Go de mémoire : 1440p au plus.")
+        }
+        if measuredCeilingHeight > 0 && measuredCeilingHeight < targetHeight {
+            targetHeight = measuredCeilingHeight
+            why += " " + L("Abaissée d'après les mesures : le GPU n'a pas tenu au-delà de %@p.", String(measuredCeilingHeight))
+        }
+        // Native only when the screen itself is within the target (otherwise the largest preset that is).
+        let output: OutputResolution
+        if targetHeight == .max || display.panelHeight <= targetHeight {
+            output = .native
+        } else if let preset = largestPreset(atMost: targetHeight, in: presets) {
+            output = preset
+        } else {
+            output = presets.first ?? .p1080
+        }
+        return Recommendation(output: output, profile: profile, reason: why)
+    }
+
+    /// Output box (width, height) for the presenter: (0, 0) = the window's pixels.
+    public static func box(for output: OutputResolution, recommended: OutputResolution) -> (Int, Int) {
+        let resolved = output == .automatic ? recommended : output
+        guard let size = resolved.size else { return (0, 0) }
+        return size
+    }
+
+    /// The preset one step below `output` (for the Performance profile and the overload fallback).
+    public static func stepDown(from output: OutputResolution, display: DisplayInfo) -> OutputResolution {
+        let presets = availablePresets(displays: [display]).filter { !$0.isSixteenByTen }
+        // Compare 16:9 picture heights: 2560×1600 shows a 1440-high picture, native the window's pixels.
+        let height = output.pictureSize?.height ?? min(display.backingHeight, display.backingWidth * 9 / 16)
+        return presets.last { ($0.size?.height ?? 0) < height } ?? .p720
+    }
+}
+
+/// Lowers the automatic output resolution during a session when the GPU cannot keep up: GPU time of a whole
+/// frame above 80 % of the refresh period while frames are being dropped, for 3 s in a row. It never raises
+/// it mid-session (no oscillation); a lower result is remembered for the next recommendation.
+public struct OutputResolutionGovernor: Sendable {
+    public private(set) var overloadedTime: Double = 0
+    private var lastDropped = -1
+
+    public init() {}
+
+    /// Returns true when the resolution should step down now.
+    public mutating func update(processedGPUMs: Double, refreshPeriodMs: Double, droppedFrames: Int, interval: Double) -> Bool {
+        let newDrops = lastDropped < 0 ? 0 : max(0, droppedFrames - lastDropped)
+        lastDropped = droppedFrames
+        let heavy = refreshPeriodMs > 0 && processedGPUMs > refreshPeriodMs * 0.8
+        if heavy && newDrops > 0 {
+            overloadedTime += interval
+        } else if !heavy {
+            overloadedTime = 0
+        }
+        if overloadedTime >= 3 {
+            overloadedTime = 0
+            return true
+        }
+        return false
+    }
+
+    public mutating func reset() {
+        overloadedTime = 0
+        lastDropped = -1
+    }
 }
 
 /// Dedicated update-proof vault for paired consoles, manual endpoints, and PSN credentials.
@@ -260,13 +501,17 @@ public final class SettingsStore: ObservableObject {
         /// Selected PlayStation Portal 3D app icon (1...6).
         public var selectedAppIcon: Int = 1
 
-        /// Image-quality profile (new installs: automatic; existing installs keep their own settings).
-        public var videoQualityProfile: VideoQualityProfile = .automatic
+        /// Image-quality profile (new installs: the one recommended for this Mac; existing installs keep their own settings).
+        public var videoQualityProfile: VideoQualityProfile = VideoQualityAdvisor.recommendation(for: .current, display: DisplayInfo.primary).profile
         public var fsrLevel: FSRQualityLevel = .automatic
         public var artifactReduction: ArtifactReductionLevel = .off
+        public var denoise: DenoiseLevel = .off
         public var temporalDenoise: Bool = false
         /// Local render resolution (never the stream's: the console encodes 1080p at most).
-        public var outputResolution: OutputResolution = .native
+        public var outputResolution: OutputResolution = .automatic
+        /// Highest output height the GPU sustained when the automatic resolution had to step down (0 = never).
+        public var measuredOutputCeiling: Int = 0
+        /// Custom output height of older versions (read once to migrate to the closest preset).
         public var customOutputHeight: Int = 1440
         /// Automatic quality asks the PS5 for HDR10 when the screen can show HDR (EDR).
         public var autoHDR: Bool = false
@@ -275,35 +520,47 @@ public final class SettingsStore: ObservableObject {
 
         /// Options actually applied: from the profile, or the custom fields.
         public var resolvedQuality: ResolvedVideoQuality {
-            let caps = MacVideoCapabilities.current
+            // Profiles follow the offline measurements (VIDEO_QUALITY.fr.md): FSR 1 gave the most faithful
+            // enlargement, MetalFX spatial the least (it stays a manual choice); the spatial denoise showed no
+            // gain on our test clip, so it stays manual too.
             switch videoQualityProfile {
             case .custom:
                 return ResolvedVideoQuality(upscaler: upscaler, fsrLevel: fsrLevel, sharpness: upscalerSharpness,
-                                            artifactReduction: artifactReduction, temporalDenoise: temporalDenoise, highBitrate: false)
+                                            artifactReduction: artifactReduction, denoise: denoise,
+                                            temporalDenoise: temporalDenoise, highBitrate: false)
+            case .performance:
+                return ResolvedVideoQuality(upscaler: .off, fsrLevel: .automatic, sharpness: 0.3,
+                                            artifactReduction: .off, denoise: .off, temporalDenoise: false, highBitrate: false)
+            case .balanced:
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.3,
+                                            artifactReduction: .off, denoise: .off, temporalDenoise: false, highBitrate: false)
+            case .highQuality:
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
+                                            artifactReduction: .low, denoise: .off, temporalDenoise: false, highBitrate: false)
             case .maximumQuality:
                 return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
-                                            artifactReduction: .low, temporalDenoise: false, highBitrate: true)
-            case .balanced:
-                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
-                                            artifactReduction: .low, temporalDenoise: false, highBitrate: false)
-            case .performance:
-                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .performance, sharpness: 0.6,
-                                            artifactReduction: .low, temporalDenoise: false, highBitrate: false)
-            case .minimumLatency:
-                return ResolvedVideoQuality(upscaler: .off, fsrLevel: .automatic, sharpness: 0,
-                                            artifactReduction: .off, temporalDenoise: false, highBitrate: false)
-            case .automatic:
-                // Measured on an M3 (1080p → 1440p): conversion + light artifact reduction + FSR 1 ≈ 3.9 ms GPU.
-                // Older / unknown GPUs (M1 family or earlier) keep FSR but skip the artifact pass (~1 ms).
-                let capable = caps.gpuFamily >= 8 || caps.isProClass
-                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
-                                            artifactReduction: capable ? .low : .off, temporalDenoise: false, highBitrate: false)
+                                            artifactReduction: .low, denoise: .off, temporalDenoise: false, highBitrate: true)
             }
         }
 
-        /// Height cap of the local render (0 = window pixel size).
-        public var outputHeightCap: Int {
-            outputResolution == .custom ? max(360, min(4320, customOutputHeight)) : (outputResolution.fixedHeight ?? 0)
+        /// Recommendation for this Mac and the current screen.
+        public var recommendation: VideoQualityAdvisor.Recommendation {
+            VideoQualityAdvisor.recommendation(for: .current, display: DisplayInfo.primary, measuredCeilingHeight: measuredOutputCeiling)
+        }
+
+        /// Output resolution actually used: the automatic choice resolved (Performance: one step lower).
+        public var effectiveOutputResolution: OutputResolution {
+            guard outputResolution == .automatic else { return outputResolution }
+            let rec = recommendation.output
+            if videoQualityProfile == .performance {
+                return VideoQualityAdvisor.stepDown(from: rec, display: DisplayInfo.primary)
+            }
+            return rec
+        }
+
+        /// Output box (width, height) in pixels; (0, 0) = the window's pixels.
+        public var outputBox: (Int, Int) {
+            VideoQualityAdvisor.box(for: effectiveOutputResolution, recommended: effectiveOutputResolution)
         }
 
         public var frameEnhancement: FrameEnhancementSettings {
@@ -311,8 +568,11 @@ public final class SettingsStore: ObservableObject {
             var settings = FrameEnhancementSettings(upscaler: q.upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: q.sharpness, strongPacing: strongFramePacing)
             settings.fsrLevel = q.fsrLevel
             settings.artifactReduction = q.artifactReduction
+            settings.denoise = q.denoise
             settings.temporalDenoise = q.temporalDenoise
-            settings.outputHeight = outputHeightCap
+            let box = outputBox
+            settings.outputWidth = box.0
+            settings.outputHeight = box.1
             if lowLatencyMode {
                 // Frame generation stays available (useful on 120 Hz screens); only the jitter
                 // buffer is kept small.
@@ -377,9 +637,17 @@ public final class SettingsStore: ObservableObject {
             self.videoQualityProfile = (try? c.decodeIfPresent(VideoQualityProfile.self, forKey: .videoQualityProfile)) ?? .custom
             self.fsrLevel = (try? c.decodeIfPresent(FSRQualityLevel.self, forKey: .fsrLevel)) ?? .automatic
             self.artifactReduction = (try? c.decodeIfPresent(ArtifactReductionLevel.self, forKey: .artifactReduction)) ?? .off
+            self.denoise = (try? c.decodeIfPresent(DenoiseLevel.self, forKey: .denoise)) ?? .off
             self.temporalDenoise = (try? c.decodeIfPresent(Bool.self, forKey: .temporalDenoise)) ?? false
-            self.outputResolution = (try? c.decodeIfPresent(OutputResolution.self, forKey: .outputResolution)) ?? .native
-            self.customOutputHeight = (try? c.decodeIfPresent(Int.self, forKey: .customOutputHeight)) ?? 1440
+            self.measuredOutputCeiling = (try? c.decodeIfPresent(Int.self, forKey: .measuredOutputCeiling)) ?? 0
+            // Older versions: "custom" height → the closest preset not above it.
+            let rawOutput = (try? c.decodeIfPresent(String.self, forKey: .outputResolution)) ?? "native"
+            if let res = OutputResolution(rawValue: rawOutput) {
+                self.outputResolution = res
+            } else {
+                let height = (try? c.decodeIfPresent(Int.self, forKey: .customOutputHeight)) ?? 1440
+                self.outputResolution = OutputResolution.presets.filter { !$0.isSixteenByTen && ($0.size?.height ?? 0) <= height }.last ?? .p720
+            }
             self.autoHDR = (try? c.decodeIfPresent(Bool.self, forKey: .autoHDR)) ?? false
             self.showVideoDiagnostics = (try? c.decodeIfPresent(Bool.self, forKey: .showVideoDiagnostics)) ?? false
         }
@@ -572,7 +840,7 @@ public final class SettingsStore: ObservableObject {
 
     /// Height of the 16:9 picture on the main screen (or the chosen output resolution), in pixels.
     public func outputHeightForStream() -> Int {
-        if preferences.outputHeightCap > 0 { return preferences.outputHeightCap }
+        if let picture = preferences.effectiveOutputResolution.pictureSize { return picture.height }
         guard let screen = NSScreen.main else { return 1080 }
         let scale = screen.backingScaleFactor
         let w = screen.frame.width * scale, h = screen.frame.height * scale
@@ -594,6 +862,15 @@ public final class SettingsStore: ObservableObject {
         NSScreen.screens.contains { $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0 }
     }
 
+    /// Back to what this Mac is recommended: profile and automatic output resolution. Measurements of past
+    /// sessions are kept (they are facts about this Mac, not preferences).
+    public func resetVideoQualityToRecommended() {
+        var p = preferences
+        p.videoQualityProfile = p.recommendation.profile
+        p.outputResolution = .automatic
+        preferences = p
+    }
+
     /// Switches to the custom profile, starting from the options currently applied, then applies `change`.
     public func customizeQuality(_ change: (inout StoredPreferences) -> Void) {
         var p = preferences
@@ -603,6 +880,7 @@ public final class SettingsStore: ObservableObject {
             p.fsrLevel = q.fsrLevel
             p.upscalerSharpness = q.sharpness
             p.artifactReduction = q.artifactReduction
+            p.denoise = q.denoise
             p.temporalDenoise = q.temporalDenoise
             p.videoQualityProfile = .custom
         }

@@ -693,31 +693,70 @@ public struct StudioWorkspaceView: View {
         let prefs = appState.settings.preferences
         let q = prefs.resolvedQuality
         let caps = MacVideoCapabilities.current
+        let display = DisplayInfo.primary
+        let rec = prefs.recommendation
+        let effective = prefs.effectiveOutputResolution
+        let presets = VideoQualityAdvisor.availablePresets(displays: DisplayInfo.connected)
         let outputH = appState.settings.outputHeightForStream()
         let streamPreview = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
         let streamH = Int(streamPreview.height)
+        let renderH = Self.renderHeight(stream: streamH, output: outputH, quality: q)
 
         Section {
+            LabeledContent("Mac détecté", value: caps.summary)
+            LabeledContent("Écran", value: L("%@ • %ld Hz (bureau rendu en %@)", pixelSize(display.panelWidth, display.panelHeight),
+                                              display.maxFPS, pixelSize(display.backingWidth, display.backingHeight)))
+            LabeledContent("Recommandé pour ce Mac", value: "\(Self.outputName(rec.output, display: display)) • \(rec.profile.label)")
+            Text(rec.reason)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if prefs.videoQualityProfile != rec.profile || prefs.outputResolution != .automatic {
+                Button("Rétablir les réglages recommandés") {
+                    appState.settings.resetVideoQualityToRecommended()
+                }
+            }
+            if prefs.measuredOutputCeiling > 0 {
+                HStack {
+                    Text(L("Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique.", String(prefs.measuredOutputCeiling)))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Oublier cette mesure") {
+                        appState.settings.preferences.measuredOutputCeiling = 0
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Picker("Résolution de sortie", selection: $appState.settings.preferences.outputResolution) {
+                Text(L("Automatique (%@)", Self.outputName(prefs.videoQualityProfile == .performance ? effective : rec.output, display: display)))
+                    .tag(OutputResolution.automatic)
+                Text(L("Native de l'écran (%@)", pixelSize(display.backingWidth, display.backingHeight))).tag(OutputResolution.native)
+                ForEach(presets) { res in
+                    Text(res == rec.output ? L("%@ — recommandée", res.label) : res.label).tag(res)
+                }
+                // A preset chosen on a larger screen stays selectable (and is clamped to the window).
+                if let size = prefs.outputResolution.size, !presets.contains(prefs.outputResolution) {
+                    Text(L("%@ (plus grande que cet écran)", prefs.outputResolution.label)).tag(prefs.outputResolution)
+                        .help("\(size.width)×\(size.height)")
+                }
+            }
+            if let picture = effective.pictureSize, let size = effective.size, picture != size {
+                Text(L("Image 16:9 rendue en %@ dans la sortie %@ (bandes noires en haut et en bas).", pixelSize(picture.width, picture.height), pixelSize(size.width, size.height)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            LabeledContent("Flux reçu de la console", value: Self.sourceText(appState: appState, prefs: prefs, preview: streamPreview))
+
             Picker("Profil", selection: $appState.settings.preferences.videoQualityProfile) {
                 ForEach(VideoQualityProfile.allCases) { profile in
-                    Text(profile.label).tag(profile)
+                    Text(profile == rec.profile ? L("%@ — recommandé", profile.label) : profile.label).tag(profile)
                 }
             }
             Text(prefs.videoQualityProfile.summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            LabeledContent("Mac détecté", value: caps.summary)
-
-            Picker("Résolution de sortie (rendu local)", selection: $appState.settings.preferences.outputResolution) {
-                ForEach(OutputResolution.allCases) { res in
-                    Text(res.label).tag(res)
-                }
-            }
-            if prefs.outputResolution == .custom {
-                Stepper(value: $appState.settings.preferences.customOutputHeight, in: 360...4320, step: 60) {
-                    LabeledContent("Hauteur personnalisée", value: L("%ld pixels", prefs.customOutputHeight))
-                }
-            }
 
             Picker("Mise à l'échelle", selection: qualityBinding({ $0.upscaler }, { $0.upscaler = $1 })) {
                 ForEach(VideoUpscaler.allCases) { up in
@@ -736,22 +775,24 @@ public struct StudioWorkspaceView: View {
                     }
                 }
             }
-            if q.upscaler != .off {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(q.upscaler == .fsr1 ? L("Netteté (FSR RCAS, anti-bruit actif)") : L("Netteté"))
-                        Spacer()
-                        Text("\(Int(q.sharpness * 100)) %")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: qualityBinding({ Double($0.sharpness) }, { $0.upscalerSharpness = Float($1) }), in: 0...1, step: 0.05)
-                        .disabled(q.upscaler == .metalFXSpatial)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(q.upscaler == .metalFXSpatial ? L("Netteté (en plus de celle de MetalFX)") : L("Netteté (RCAS adaptative, sans halo)"))
+                    Spacer()
+                    Text("\(Int((q.sharpness * 100).rounded())) %")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
+                Slider(value: qualityBinding({ Double($0.sharpness) }, { $0.upscalerSharpness = Float($1) }), in: 0...1, step: 0.05)
             }
 
             Picker("Réduction des artefacts de compression", selection: qualityBinding({ $0.artifactReduction }, { $0.artifactReduction = $1 })) {
                 ForEach(ArtifactReductionLevel.allCases) { level in
+                    Text(level.label).tag(level)
+                }
+            }
+            Picker("Débruitage des zones unies", selection: qualityBinding({ $0.denoise }, { $0.denoise = $1 })) {
+                ForEach(DenoiseLevel.allCases) { level in
                     Text(level.label).tag(level)
                 }
             }
@@ -764,13 +805,31 @@ public struct StudioWorkspaceView: View {
                 ? "\(streamH)p • \(streamPreview.bitrateKbps / 1000) Mbps • \(streamPreview.codec.shortBadge)"
                 : L("réglage manuel (ci-dessous)"))
             LabeledContent("Rendu local", value: q.upscaler == .off
-                ? L("bicubique vers l'écran (%ldp)", outputH)
-                : L("%ldp → %ldp (×%@)", streamH, Self.renderHeight(stream: streamH, output: outputH, quality: q), Self.ratioText(stream: streamH, output: Self.renderHeight(stream: streamH, output: outputH, quality: q))))
+                ? L("%@p → %@p, bicubique dans la passe d'affichage", String(streamH), String(outputH))
+                : L("%@p → %@p (×%@), %@", String(streamH), String(renderH), Self.ratioText(stream: streamH, output: renderH),
+                    q.upscaler == .fsr1 || !caps.metalFXSpatial ? "FSR 1" : "MetalFX"))
+            LabeledContent("Passes GPU par image", value: "\(MetalImagePipeline.passCount(prefs.frameEnhancement, upscaling: renderH > streamH))")
+            let d = appState.presenterDiagnostics
+            if d.processedGPUMs > 0 {
+                LabeledContent("Dernière mesure en jeu", value: L("GPU %.2f ms par image • %@ → %@ (%@)", d.processedGPUMs,
+                                                                   pixelSize(d.sourceWidth, d.sourceHeight), pixelSize(d.renderWidth, d.renderHeight), d.upscalerName))
+            }
         } header: {
             Text("Qualité vidéo")
         } footer: {
-            Text("Le protocole Remote Play limite le flux de la console à 1080p (360p, 540p, 720p ou 1080p) : 1440p et 4K sont des résolutions de rendu sur le Mac, obtenues par agrandissement, jamais des résolutions de flux. FSR 2/3 et MetalFX temporel exigent la profondeur et les vecteurs de mouvement du jeu, absents d'un flux vidéo : seuls FSR 1 et MetalFX spatial sont utilisables. Aucun filtre ne recrée le détail détruit par l'encodeur de la console : le débit reste le premier levier de qualité. Ces traitements sont ignorés en HDR10.")
+            Text("Le protocole Remote Play limite le flux de la console à 1080p (360p, 540p, 720p ou 1080p) : les résolutions de sortie au-delà sont rendues sur le Mac par agrandissement GPU, jamais par la console. MetalFX temporel et FSR 2/3 exigent la profondeur et les vecteurs de mouvement du jeu, absents d'un flux vidéo : seuls MetalFX spatial et FSR 1 sont utilisables, et jamais l'un après l'autre. Aucun filtre ne recrée le détail détruit par l'encodeur de la console : le débit reste le premier levier de qualité. Ces traitements sont ignorés en HDR10.")
         }
+    }
+
+    private static func outputName(_ output: OutputResolution, display: DisplayInfo) -> String {
+        output == .native ? L("native %@", pixelSize(display.backingWidth, display.backingHeight)) : output.label
+    }
+
+    private static func sourceText(appState: AppState, prefs: SettingsStore.StoredPreferences, preview: DSVideoEncodingProfile) -> String {
+        if let src = appState.lastStreamSource {
+            return L("%@ %@ (%@)", pixelSize(src.width, src.height), src.codec, appState.isStreaming ? L("en cours") : L("dernière session"))
+        }
+        return L("pas encore de session (demandé : %@p)", String(preview.height))
     }
 
     private static func renderHeight(stream: Int, output: Int, quality: ResolvedVideoQuality) -> Int {

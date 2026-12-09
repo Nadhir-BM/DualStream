@@ -69,16 +69,16 @@ final class MetalPipelineMemoryTests: XCTestCase {
               let work = pipeline.makeTexture(width: 1920, height: 1080) else { return XCTFail("setup") }
         for _ in 0..<3 {
             let cb = try XCTUnwrap(pipeline.queue.makeCommandBuffer())
-            _ = pipeline.encodeConversion(pb, into: work, commandBuffer: cb)
-            var image = pipeline.encodeArtifactReduction(work, level: .low, commandBuffer: cb)
-            image = pipeline.encodeTemporalDenoise(image, commandBuffer: cb)
-            _ = pipeline.encodeUpscale(image, upscaler: .fsr1, width: 3840, height: 2160, sharpness: 0.5, commandBuffer: cb)
+            _ = pipeline.encodeConversion(pb, into: work, artifacts: .low, denoise: .low, commandBuffer: cb)
+            let image = pipeline.encodeTemporalDenoise(work, commandBuffer: cb)
+            _ = pipeline.encodeUpscale(image, upscaler: .fsr1, width: 3840, height: 2160, commandBuffer: cb)
+            _ = pipeline.encodeUpscale(image, upscaler: .metalFXSpatial, width: 3840, height: 2160, commandBuffer: cb)
             cb.commit()
             cb.waitUntilCompleted()
         }
         let held = pipeline.intermediateTextureBytes
         let inUse = device.currentAllocatedSize
-        XCTAssertGreaterThan(held, 100_000_000, "FSR at 4K keeps two 66 MB rgba16Float targets")
+        XCTAssertGreaterThan(held, 100_000_000, "FSR (EASU) and MetalFX at 4K each keep a 66 MB rgba16Float target")
 
         pipeline.releaseIntermediateTextures()
         let after = device.currentAllocatedSize
@@ -89,7 +89,7 @@ final class MetalPipelineMemoryTests: XCTestCase {
 
         // Still works after the release (textures are recreated on demand).
         let cb = try XCTUnwrap(pipeline.queue.makeCommandBuffer())
-        let out = pipeline.encodeUpscale(work, upscaler: .fsr1, width: 2560, height: 1440, sharpness: 0.5, commandBuffer: cb)
+        let out = pipeline.encodeUpscale(work, upscaler: .fsr1, width: 2560, height: 1440, commandBuffer: cb)
         cb.commit()
         cb.waitUntilCompleted()
         XCTAssertEqual(out.width, 2560)

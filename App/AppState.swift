@@ -3,6 +3,7 @@ import AppKit
 import Combine
 import os
 import Network
+import IOKit
 import DualStreamKit
 import DualStreamCrypto
 
@@ -55,6 +56,13 @@ public final class AppState: ObservableObject {
     @Published public var roundTrip = DSRTTEstimator()
     /// Physical memory footprint of the app, in MB.
     @Published public var memoryFootprintMB: Double = 0
+    /// Whole-system GPU utilisation reported by the GPU driver (nil when unavailable).
+    @Published public var gpuUtilizationPercent: Int?
+    /// Size and codec of the last stream received (shown in Réglages › Vidéo once the session is over).
+    @Published public var lastStreamSource: (width: Int, height: Int, codec: String)?
+    /// Last automatic step-down of the output resolution (GPU overload), for the diagnostics.
+    @Published public var outputStepDownNote: String?
+    private var outputGovernor = OutputResolutionGovernor()
     private var enhancedPresenter: MetalVideoPresenter?
     /// True when the Mac reaches the network over a cable (used by automatic quality).
     @Published public var isWiredNetwork: Bool = false
@@ -117,6 +125,17 @@ public final class AppState: ObservableObject {
                 MainActor.assumeIsolated {
                     self?.flushPendingLogs()
                 }
+            }
+        }
+
+        DisplayInfo.refresh()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                DisplayInfo.refresh()
+                // A new screen can change the automatic output resolution: re-apply it live.
+                guard let self, self.usesEnhancedPresentation, let presenter = self.enhancedPresenter else { return }
+                presenter.configure(self.settings.preferences.frameEnhancement)
+                presenter.setNeedsRedraw()
             }
         }
 
@@ -1236,9 +1255,15 @@ public final class AppState: ObservableObject {
                     if shown > 0 && self.showVideoContentProtected {
                         self.showVideoContentProtected = false
                     }
+                    let diag = presenter.diagnostics
                     if self.settings.preferences.showVideoDiagnostics {
-                        self.presenterDiagnostics = presenter.diagnostics
+                        self.presenterDiagnostics = diag
                     }
+                    self.governOutputResolution(diag)
+                }
+                if self.videoStats.width > 0 {
+                    let src = (width: self.videoStats.width, height: self.videoStats.height, codec: self.videoStats.codecName)
+                    if self.lastStreamSource.map({ $0 != src }) ?? true { self.lastStreamSource = src }
                 }
                 if self.settings.preferences.showVideoDiagnostics {
                     let audio = self.audioEngine.diagnostics()
@@ -1249,6 +1274,8 @@ public final class AppState: ObservableObject {
                     if let rtt = session.roundTripStats(), rtt != self.roundTrip { self.roundTrip = rtt }
                     let mb = Self.physicalFootprintMB()
                     if abs(self.memoryFootprintMB - mb) >= 1 { self.memoryFootprintMB = mb }
+                    let gpu = Self.gpuUtilization()
+                    if gpu != self.gpuUtilizationPercent { self.gpuUtilizationPercent = gpu }
                 }
             }
         }
@@ -1274,6 +1301,9 @@ public final class AppState: ObservableObject {
             return
         }
         presenter.reset()
+        outputGovernor.reset()
+        outputStepDownNote = nil
+        DisplayInfo.refresh()
         presenter.streamFPS = profile.frameRate.rawValue
         presenter.screenMaxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         presenter.displayMode = settings.preferences.displayMode
@@ -1282,7 +1312,34 @@ public final class AppState: ObservableObject {
         usesEnhancedPresentation = true
         displayedFPS = 0
         let multiplier = enhancement.frameMultiplier(streamFPS: presenter.streamFPS, screenMaxFPS: presenter.screenMaxFPS)
-        telemetryLogger.info("Rendu amélioré : \(enhancement.upscaler.label) (\(enhancement.fsrLevel.rawValue)), artefacts \(enhancement.artifactReduction.rawValue), temporel \(enhancement.temporalDenoise), \(enhancement.frameGeneration.label), ×\(multiplier)", subsystem: "Video")
+        telemetryLogger.info("Rendu amélioré : \(enhancement.upscaler.label) (\(enhancement.fsrLevel.rawValue)), sortie \(settings.preferences.effectiveOutputResolution.rawValue), artefacts \(enhancement.artifactReduction.rawValue), débruitage \(enhancement.denoise.rawValue), temporel \(enhancement.temporalDenoise), \(enhancement.frameGeneration.label), ×\(multiplier)", subsystem: "Video")
+    }
+
+    /// Automatic output resolution only: when the GPU cannot keep up (see `OutputResolutionGovernor`), steps the
+    /// resolution down one preset and remembers it for the next recommendation. Smoothness before sharpness.
+    private func governOutputResolution(_ d: PresenterDiagnostics) {
+        let prefs = settings.preferences
+        guard prefs.outputResolution == .automatic else { outputGovernor.reset(); return }
+        guard outputGovernor.update(processedGPUMs: d.processedGPUMs, refreshPeriodMs: d.refreshPeriodMs,
+                                    droppedFrames: d.droppedFrames, interval: 0.5) else { return }
+        let current = prefs.effectiveOutputResolution
+        let lower = VideoQualityAdvisor.stepDown(from: current, display: DisplayInfo.primary)
+        guard let h = lower.size?.height, h < (current.size?.height ?? DisplayInfo.primary.panelHeight) else { return }
+        outputStepDownNote = L("Résolution abaissée à %@ : GPU %.1f ms par image pour %.1f ms disponibles, images abandonnées.",
+                               lower.label, d.processedGPUMs, d.refreshPeriodMs)
+        telemetryLogger.info("Sortie automatique abaissée à \(lower.label) (GPU \(String(format: "%.1f", d.processedGPUMs)) ms / \(String(format: "%.1f", d.refreshPeriodMs)) ms)", subsystem: "Video")
+        settings.preferences.measuredOutputCeiling = h
+    }
+
+    /// "Device Utilization %" of the GPU driver's performance statistics (whole system, not only DualStream).
+    nonisolated static func gpuUtilization() -> Int? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        guard let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? [String: Any],
+              let value = stats["Device Utilization %"] as? NSNumber else { return nil }
+        return value.intValue
     }
 
     /// phys_footprint of this process (what Activity Monitor shows as "Memory"), in MB.
