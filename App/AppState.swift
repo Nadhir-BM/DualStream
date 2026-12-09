@@ -380,7 +380,8 @@ public final class AppState: ObservableObject {
     /// Online ID and avatar for the account card (Compte PSN). Refreshed once a day; failures keep the cache.
     func refreshPSNProfileIfNeeded(accessToken: String, userID: String) async {
         // A cached profile without picture is retried at each sync; a complete one once a day.
-        if let cached = settings.preferences.psnProfile, cached.avatarURL != nil,
+        // Profiles cached before the profile picture was read (build 38 and older) hold the avatar: fetch again.
+        if let cached = settings.preferences.psnProfile, cached.avatarURL != nil, cached.checksProfilePicture == true,
            Date().timeIntervalSince(cached.fetchedAt) < 86_400 { return }
         guard let profile = await DSPSNCloudService.fetchProfile(accessToken: accessToken, userIDDecimal: userID) else {
             telemetryLogger.info("Profil PSN indisponible (pseudo et photo non récupérés)", subsystem: "PSN")

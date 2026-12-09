@@ -114,6 +114,17 @@ public struct StudioWorkspaceView: View {
         // Title and toolbar buttons are drawn by the window, above the blur: hide them while the prompt
         // is up; they come back once it is dismissed or the update is installed.
         .toolbar(showsUpdatePrompt ? .hidden : .automatic, for: .windowToolbar)
+        .background {
+            // Translates the waiting update's notes ahead of time (only if the language is already
+            // installed), so the card shows them translated at once.
+            if !showsUpdatePrompt, updateManager.state.hasUpdateAvailable, !updateManager.latestReleaseNotes.isEmpty {
+                ReleaseNotesView(notes: updateManager.latestReleaseNotes, installedBuild: updateManager.currentAppBuild, prefetchOnly: true)
+                    .frame(width: 1, height: 1)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .sheet(isPresented: $showPairingSheet) {
             ConsolePairingModal(
                 initialHost: pairingTargetHost,
@@ -1589,36 +1600,6 @@ public struct StudioWorkspaceView: View {
 
     // MARK: - 5. Native GitHub Releases Updater
 
-    @AppStorage("DualStreamShowReleaseNotes") private var showReleaseNotes = true
-
-    /// Release notes stay in the Updates panel: what is new when an update is waiting, otherwise the
-    /// notes of the latest release. They can be hidden.
-    private var releaseNotesSection: some View {
-        let notes = updateManager.latestReleaseNotes
-        let updateWaiting = updateManager.state.hasUpdateAvailable
-        return Section {
-            Toggle("Afficher les notes de version", isOn: $showReleaseNotes.animation(.easeInOut(duration: 0.2)))
-            if showReleaseNotes {
-                if notes.isEmpty {
-                    Text("Les notes apparaîtront après la prochaine recherche de mise à jour.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ReleaseNotesView(notes: notes, installedBuild: updateWaiting ? updateManager.currentAppBuild : nil)
-                        .padding(.vertical, 4)
-                }
-            }
-        } header: {
-            if updateWaiting {
-                Text(L("Nouveautés de v%@", updateManager.latestReleaseLabel))
-            } else if !updateManager.latestReleaseLabel.isEmpty {
-                Text(L("Notes de version — v%@", updateManager.latestReleaseLabel))
-            } else {
-                Text("Notes de version")
-            }
-        }
-    }
-
     private var updatesView: some View {
         Form {
             Section("Version installée") {
@@ -1635,8 +1616,14 @@ public struct StudioWorkspaceView: View {
             Section("État des mises à jour GitHub Releases") {
                 switch updateManager.state {
                 case .idle:
-                    Text("Aucune vérification effectuée récemment.")
-                        .foregroundStyle(.secondary)
+                    if let last = updateManager.lastChecked {
+                        Label(L("DualStream v%@ • vérifié %@", updateManager.installedVersionLabel,
+                                last.formatted(.relative(presentation: .named))), systemImage: "checkmark.circle")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(L("DualStream v%@ • pas encore vérifié", updateManager.installedVersionLabel))
+                            .foregroundStyle(.secondary)
+                    }
                 case .checking:
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -1650,10 +1637,18 @@ public struct StudioWorkspaceView: View {
                         Label(L("Nouvelle version disponible : v%@", version), systemImage: "sparkles")
                             .font(.headline)
                             .foregroundStyle(.tint)
-                        Button(L("Télécharger et installer v%@", version)) {
-                            updateManager.downloadAndInstall()
+                        Text(L("Vous avez v%@.", updateManager.installedVersionLabel))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        HStack {
+                            Button(L("Télécharger et installer v%@", version)) {
+                                updateManager.downloadAndInstall()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Button("Voir les nouveautés") {
+                                withAnimation(.easeOut(duration: 0.2)) { updatePromptDismissed = false }
+                            }
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 case .downloading(let progress):
                     VStack(alignment: .leading, spacing: 8) {
@@ -1695,8 +1690,6 @@ public struct StudioWorkspaceView: View {
                     updateManager.checkForUpdates(manual: true)
                 }
             }
-
-            releaseNotesSection
         }
         .formStyle(.grouped)
         .navigationTitle(L("Mises à jour"))
@@ -2058,13 +2051,19 @@ struct PSNProfileCard: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 26)
         .background {
-            // Halo only: no frame, no fill edge.
-            Ellipse()
-                .fill(Color.accentColor.opacity(0.32))
-                .frame(width: 380, height: 190)
-                .blur(radius: 70)
-                .offset(y: -10)
-                .allowsHitTesting(false)
+            // Halo only: it fades to fully transparent well inside the card's own bounds, so the list
+            // around it can never cut it into a visible edge.
+            GeometryReader { geo in
+                let radius = min(geo.size.height * 0.46, 140)
+                RadialGradient(stops: [
+                    .init(color: Color.accentColor.opacity(0.30), location: 0),
+                    .init(color: Color.accentColor.opacity(0.14), location: 0.45),
+                    .init(color: Color.accentColor.opacity(0.0), location: 1),
+                ], center: .center, startRadius: 0, endRadius: radius)
+                .scaleEffect(x: min(2.4, geo.size.width / max(radius * 2, 1)), y: 1)
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .allowsHitTesting(false)
         }
     }
 
@@ -2139,57 +2138,100 @@ struct AnimatedVerifiedBadge: View {
 
 // MARK: - Release notes
 
-/// Release notes laid out as headings and bullets, translated into the app language when macOS can
-/// (Translation framework, macOS 15+). The notes are written in English on GitHub.
+/// Translated release-note sentences, kept between launches: notes already seen appear translated at once.
+@MainActor
+final class NotesTranslationCache: ObservableObject {
+    static let shared = NotesTranslationCache()
+    @Published private(set) var entries: [String: String]
+    private static let defaultsKey = "DualStreamNotesTranslations"
+
+    private init() {
+        entries = (UserDefaults.standard.dictionary(forKey: Self.defaultsKey) as? [String: String]) ?? [:]
+    }
+
+    private static func key(_ text: String, _ language: String) -> String { language + "|" + text }
+
+    func translation(of text: String, to language: String) -> String? { entries[Self.key(text, language)] }
+
+    func store(_ translated: String, for text: String, language: String) {
+        entries[Self.key(text, language)] = translated
+    }
+
+    func save() {
+        if entries.count > 800 { entries = [:] }   // old builds' sentences; rebuilt on demand
+        UserDefaults.standard.set(entries, forKey: Self.defaultsKey)
+    }
+}
+
+/// Release notes laid out as headings and bullets, translated into the app language by macOS (Translation
+/// framework, macOS 15+). Sentences are translated as they arrive and cached for next time.
 struct ReleaseNotesView: View {
     let notes: String
     /// Show only the builds newer than this one; nil shows every build of the release.
     let installedBuild: Int?
+    /// Invisible copy that only fills the translation cache.
+    var prefetchOnly = false
     @ObservedObject private var languages = LanguageManager.shared
-    @State private var translated: [Int: (lead: String?, text: String)] = [:]
-    @State private var translatedFor: String = ""
-    @State private var translationRequested = false
-    @State private var translationState: TranslationState = .notNeeded
+    @ObservedObject private var cache = NotesTranslationCache.shared
+    @State private var requested = false
     @State private var showOriginal = false
+    @State private var state: TranslationState = .idle
 
-    enum TranslationState: Equatable { case notNeeded, available, translating, done, unavailable }
+    enum TranslationState: Equatable { case idle, available, translating, unavailable }
 
     private var parsed: ReleaseNotes { ReleaseNotes.parse(notes, newerThanBuild: installedBuild) }
     private var targetCode: String { languages.language.resolvedCode }
+    private var needsTranslation: Bool { !targetCode.hasPrefix("en") }
+
+    private var sentences: [String] {
+        var seen = Set<String>()
+        return parsed.blocks.flatMap { [$0.lead, $0.text].compactMap { $0 } }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+    private var missing: [String] { sentences.filter { cache.translation(of: $0, to: targetCode) == nil } }
+    private var fullyTranslated: Bool { needsTranslation && missing.isEmpty && !sentences.isEmpty }
+
+    private func shown(_ text: String) -> String {
+        guard needsTranslation, !showOriginal else { return text }
+        return cache.translation(of: text, to: targetCode) ?? text
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            translationBar
-            ForEach(parsed.blocks) { block in
-                let t = translatedFor == targetCode && !showOriginal ? translated[block.id] : nil
-                let lead = t?.lead ?? block.lead
-                let text = t?.text ?? block.text
-                switch block.kind {
-                case .heading:
-                    Text(text)
-                        .font(.headline)
-                        .padding(.top, block.id == 0 ? 0 : 6)
-                case .bullet:
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(Color.accentColor).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1.5 }
-                        (lead.map { Text($0 + (text.isEmpty ? "" : " — ")).bold() } ?? Text(""))
-                            + Text(text).foregroundColor(.secondary)
-                    }
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                case .paragraph:
-                    Text(text)
+        content
+            .modifier(ReleaseNotesTranslation(missing: missing, target: targetCode, requested: requested,
+                                              automaticOnly: prefetchOnly, state: $state))
+    }
+
+    @ViewBuilder private var content: some View {
+        if prefetchOnly {
+            Color.clear
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                translationBar
+                ForEach(parsed.blocks) { block in
+                    let lead = block.lead.map(shown)
+                    let text = shown(block.text)
+                    switch block.kind {
+                    case .heading:
+                        Text(text)
+                            .font(.headline)
+                            .padding(.top, block.id == 0 ? 0 : 6)
+                    case .bullet:
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Circle().fill(Color.accentColor).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1.5 }
+                            (lead.map { Text($0 + (text.isEmpty ? "" : " — ")).bold() } ?? Text(""))
+                                + Text(text).foregroundColor(.secondary)
+                        }
                         .font(.callout)
-                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    case .paragraph:
+                        Text(text)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
-        .modifier(ReleaseNotesTranslation(blocks: parsed.blocks, target: targetCode, requested: translationRequested,
-                                          state: $translationState) { result in
-            translated = result
-            translatedFor = targetCode
-        })
     }
 
     private var targetLanguageName: String {
@@ -2198,13 +2240,9 @@ struct ReleaseNotesView: View {
 
     /// Translate / show original, always offered when the app language is not English.
     @ViewBuilder private var translationBar: some View {
-        if !targetCode.hasPrefix("en") {
+        if needsTranslation {
             HStack(spacing: 8) {
-                switch translationState {
-                case .translating:
-                    ProgressView().controlSize(.mini)
-                    Text("Traduction…").foregroundStyle(.secondary)
-                case .done:
+                if fullyTranslated {
                     Image(systemName: "character.bubble").foregroundStyle(.tint)
                     Text(showOriginal ? L("Texte original (anglais)") : L("Traduit par macOS"))
                         .foregroundStyle(.secondary)
@@ -2214,24 +2252,25 @@ struct ReleaseNotesView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                case .unavailable:
+                } else if state == .translating {
+                    ProgressView().controlSize(.mini)
+                    Text("Traduction…").foregroundStyle(.secondary)
+                } else if state == .unavailable {
                     Image(systemName: "character.bubble").foregroundStyle(.secondary)
                     Text("Traduction indisponible pour cette langue sur ce Mac.").foregroundStyle(.secondary)
-                case .available, .notNeeded:
-                    if #available(macOS 15.0, *) {
-                        Image(systemName: "character.bubble").foregroundStyle(.tint)
-                        Text("Notes rédigées en anglais").foregroundStyle(.secondary)
-                        Spacer()
-                        Button(L("Traduire en %@", targetLanguageName)) {
-                            showOriginal = false
-                            translationRequested.toggle()   // each click asks again
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    } else {
-                        Image(systemName: "character.bubble").foregroundStyle(.secondary)
-                        Text("La traduction des notes nécessite macOS 15 ou plus récent.").foregroundStyle(.secondary)
+                } else if #available(macOS 15.0, *) {
+                    Image(systemName: "character.bubble").foregroundStyle(.tint)
+                    Text("Notes rédigées en anglais").foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Traduire en %@", targetLanguageName)) {
+                        showOriginal = false
+                        requested.toggle()   // each click asks again
                     }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else {
+                    Image(systemName: "character.bubble").foregroundStyle(.secondary)
+                    Text("La traduction des notes nécessite macOS 15 ou plus récent.").foregroundStyle(.secondary)
                 }
             }
             .font(.caption)
@@ -2243,15 +2282,16 @@ struct ReleaseNotesView: View {
 /// Runs the translation when macOS offers it: automatically if the language pair is already installed,
 /// after a click otherwise (macOS then asks to download the language).
 struct ReleaseNotesTranslation: ViewModifier {
-    let blocks: [ReleaseNotes.Block]
+    let missing: [String]
     let target: String
     let requested: Bool
+    let automaticOnly: Bool
     @Binding var state: ReleaseNotesView.TranslationState
-    let onResult: ([Int: (lead: String?, text: String)]) -> Void
 
     func body(content: Content) -> some View {
         if #available(macOS 15.0, *) {
-            content.modifier(ReleaseNotesTranslator(blocks: blocks, target: target, requested: requested, state: $state, onResult: onResult))
+            content.modifier(ReleaseNotesTranslator(missing: missing, target: target, requested: requested,
+                                                    automaticOnly: automaticOnly, state: $state))
         } else {
             content
         }
@@ -2260,56 +2300,49 @@ struct ReleaseNotesTranslation: ViewModifier {
 
 @available(macOS 15.0, *)
 private struct ReleaseNotesTranslator: ViewModifier {
-    let blocks: [ReleaseNotes.Block]
+    let missing: [String]
     let target: String
     let requested: Bool
+    let automaticOnly: Bool
     @Binding var state: ReleaseNotesView.TranslationState
-    let onResult: ([Int: (lead: String?, text: String)]) -> Void
     @State private var configuration: TranslationSession.Configuration?
 
     private static let source = Locale.Language(identifier: "en")
 
     func body(content: Content) -> some View {
         content
-            .task(id: "\(target)|\(blocks.count)") { await prepare() }
-            .onChange(of: requested) { _, _ in start() }
+            .task(id: "\(target)|\(missing.count)") { await prepare() }
+            .onChange(of: requested) { _, _ in if !automaticOnly { start() } }
             .translationTask(configuration) { session in
-                var requests: [TranslationSession.Request] = []
-                for block in blocks {
-                    if let lead = block.lead, !lead.isEmpty {
-                        requests.append(.init(sourceText: lead, clientIdentifier: "\(block.id)|l"))
-                    }
-                    if !block.text.isEmpty {
-                        requests.append(.init(sourceText: block.text, clientIdentifier: "\(block.id)|t"))
-                    }
-                }
+                let wanted = missing
+                guard !wanted.isEmpty else { await MainActor.run { state = .idle }; return }
+                let requests = wanted.enumerated().map { TranslationSession.Request(sourceText: $1, clientIdentifier: "\($0)") }
                 do {
-                    let responses = try await session.translations(from: requests)
-                    var result: [Int: (lead: String?, text: String)] = [:]
-                    for block in blocks { result[block.id] = (block.lead, block.text) }
-                    for response in responses {
-                        guard let tag = response.clientIdentifier else { continue }
-                        let parts = tag.split(separator: "|")
-                        guard parts.count == 2, let id = Int(parts[0]), var entry = result[id] else { continue }
-                        if parts[1] == "l" { entry.lead = response.targetText } else { entry.text = response.targetText }
-                        result[id] = entry
+                    // Sentences are shown as soon as each one is translated, not after the whole batch.
+                    for try await response in session.translate(batch: requests) {
+                        await MainActor.run {
+                            NotesTranslationCache.shared.store(response.targetText, for: response.sourceText, language: target)
+                        }
                     }
                     await MainActor.run {
-                        onResult(result)
-                        state = .done
+                        NotesTranslationCache.shared.save()
+                        state = .idle
                     }
                 } catch {
-                    await MainActor.run { state = .unavailable }
+                    await MainActor.run {
+                        NotesTranslationCache.shared.save()
+                        state = .unavailable
+                    }
                 }
             }
     }
 
     private func prepare() async {
-        guard !target.hasPrefix("en"), !blocks.isEmpty else { state = .notNeeded; return }
+        guard !target.hasPrefix("en"), !missing.isEmpty, state != .translating else { return }
         let status = await LanguageAvailability().status(from: Self.source, to: Locale.Language(identifier: target))
         switch status {
         case .installed: start()
-        case .supported: state = requested ? state : .available
+        case .supported: if state == .idle { state = .available }
         default: state = .unavailable
         }
     }

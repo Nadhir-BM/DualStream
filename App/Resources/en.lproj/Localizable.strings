@@ -726,3 +726,7 @@
 "Le plus simple : appliquez la recommandation, puis choisissez un profil de jeu dans Performances si besoin." = "The simplest: apply the recommendation, then pick a game profile in Performance if needed.";
 "Recommandé en Wi-Fi : évite la cause n°1 des saccades." = "Recommended on Wi-Fi: avoids the main cause of stutters.";
 "« Automatique » convient presque toujours. Plus de débit = image plus propre, si le réseau suit." = "“Automatic” fits almost always. More bitrate = cleaner picture, if the network keeps up.";
+"DualStream v%@ • vérifié %@" = "DualStream v%@ • checked %@";
+"DualStream v%@ • pas encore vérifié" = "DualStream v%@ • not checked yet";
+"Vous avez v%@." = "You have v%@.";
+"Voir les nouveautés" = "See what's new";

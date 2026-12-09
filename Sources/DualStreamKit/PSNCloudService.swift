@@ -41,11 +41,14 @@ public struct DSPSNProfile: Codable, Equatable, Sendable {
     public var onlineID: String
     public var avatarURL: String?
     public var fetchedAt: Date
+    /// True once the profile picture was looked for (nil in profiles saved by older builds).
+    public var checksProfilePicture: Bool?
 
-    public init(onlineID: String, avatarURL: String?, fetchedAt: Date) {
+    public init(onlineID: String, avatarURL: String?, fetchedAt: Date, checksProfilePicture: Bool? = true) {
         self.onlineID = onlineID
         self.avatarURL = avatarURL
         self.fetchedAt = fetchedAt
+        self.checksProfilePicture = checksProfilePicture
     }
 }
 
@@ -287,7 +290,7 @@ public enum DSPSNCloudService {
         var onlineID: String?
         var avatar: URL?
         let candidates = [
-            "https://us-prof.np.community.playstation.net/userProfile/v1/users/me/profile2?fields=onlineId,avatarUrls&avatarSizes=m,xl",
+            "https://us-prof.np.community.playstation.net/userProfile/v1/users/me/profile2?fields=onlineId,avatarUrls,personalDetail(@default,profilePictureUrls)&avatarSizes=m,xl&profilePictureSizes=m,xl",
         ] + (userIDDecimal.allSatisfy(\.isNumber) && !userIDDecimal.isEmpty
              ? ["https://m.np.playstation.com/api/userProfile/v1/internal/users/\(userIDDecimal)/profiles"] : [])
         for raw in candidates {
@@ -300,7 +303,9 @@ public enum DSPSNCloudService {
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             let profile = (json["profile"] as? [String: Any]) ?? json
             onlineID = onlineID ?? (profile["onlineId"] as? String)
-            avatar = avatar ?? profileAvatarURL(from: profile)
+            // The profile picture (a photo the user set) comes first; the PSN avatar is the fallback.
+            // Only the picture URL is kept from personalDetail: names are never read or stored.
+            avatar = avatar ?? profilePictureURL(from: profile) ?? profileAvatarURL(from: profile)
             if onlineID != nil && avatar != nil { break }
         }
         if onlineID == nil {
@@ -320,6 +325,14 @@ public enum DSPSNCloudService {
         }
         guard let onlineID, !onlineID.isEmpty else { return nil }
         return DSPSNProfile(onlineID: onlineID, avatarURL: avatar?.absoluteString, fetchedAt: Date())
+    }
+
+    /// Largest profile picture (`personalDetail.profilePictureUrls: [{size, profilePictureUrl}]`), as HTTPS.
+    static func profilePictureURL(from profile: [String: Any]) -> URL? {
+        guard let entries = (profile["personalDetail"] as? [String: Any])?["profilePictureUrls"] as? [[String: Any]] else { return nil }
+        return profileAvatarURL(from: ["avatarUrls": entries.map { e -> [String: Any] in
+            ["size": e["size"] ?? "", "avatarUrl": e["profilePictureUrl"] ?? ""]
+        }])
     }
 
     /// Largest avatar of a profile answer, as HTTPS. Accepts `avatarUrls: [{size, avatarUrl}]` (profile2,

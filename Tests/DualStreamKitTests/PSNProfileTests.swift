@@ -20,6 +20,19 @@ final class PSNProfileTests: XCTestCase {
                        "https://static-resource.np.community.playstation.net/avatar/xl.png")
     }
 
+    func testProfilePictureIsPreferredOverAvatar() {
+        let profile: [String: Any] = [
+            "avatarUrls": [["size": "xl", "avatarUrl": "http://static-resource.np.community.playstation.net/avatar/xl.png"]],
+            "personalDetail": ["profilePictureUrls": [
+                ["size": "m", "profilePictureUrl": "https://image.api.np.km.playstation.net/images/?format=png&w=200"],
+                ["size": "xl", "profilePictureUrl": "https://image.api.np.km.playstation.net/images/?format=png&w=440"],
+            ]],
+        ]
+        XCTAssertEqual(DSPSNCloudService.profilePictureURL(from: profile)?.absoluteString,
+                       "https://image.api.np.km.playstation.net/images/?format=png&w=440")
+        XCTAssertNil(DSPSNCloudService.profilePictureURL(from: ["avatarUrls": profile["avatarUrls"]!]))
+    }
+
     func testInsecureOrMissingAvatarIsIgnored() {
         XCTAssertNil(DSPSNCloudService.profileAvatarURL(from: ["avatars": [["size": "l", "url": "http://example.com/a.png"]]]))
         XCTAssertNil(DSPSNCloudService.profileAvatarURL(from: [:]))
