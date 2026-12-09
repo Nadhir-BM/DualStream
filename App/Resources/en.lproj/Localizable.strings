@@ -704,3 +704,10 @@
 "Associez vos consoles par code PIN et jouez à distance avec ce compte." = "Pair your consoles with a PIN code and play remotely with this account.";
 "Compte vérifié" = "Verified account";
 "Profil PSN indisponible (pseudo et photo non récupérés)" = "PSN profile unavailable (online ID and picture not retrieved)";
+"Masquer les identifiants du compte" = "Hide account identifiers";
+"Afficher les identifiants du compte" = "Show account identifiers";
+"Cliquez sur la photo pour masquer les identifiants." = "Click the picture to hide the identifiers.";
+"Cliquez sur la photo pour afficher les identifiants du compte." = "Click the picture to show the account identifiers.";
+"Traduire les notes" = "Translate the notes";
+"Traduction…" = "Translating…";
+"Traduit automatiquement par macOS" = "Automatically translated by macOS";

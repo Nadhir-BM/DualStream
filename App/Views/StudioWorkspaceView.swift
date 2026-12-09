@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 import AppKit
 import DualStreamKit
 
@@ -81,6 +82,8 @@ public struct StudioWorkspaceView: View {
 
     /// Launch-time update prompt: once per launch, never over a game session.
     @State private var updatePromptDismissed = false
+    /// Account ID and user ID stay hidden until the avatar is clicked.
+    @State private var showPSNAccountDetails = false
 
     private var showsUpdatePrompt: Bool {
         guard !updatePromptDismissed, !appState.isStreaming, !appState.isConnecting else { return false }
@@ -108,6 +111,9 @@ public struct StudioWorkspaceView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: showsUpdatePrompt)
+        // Title and toolbar buttons are drawn by the window, above the blur: hide them while the prompt
+        // is up; they come back once it is dismissed or the update is installed.
+        .toolbar(showsUpdatePrompt ? .hidden : .automatic, for: .windowToolbar)
         .sheet(isPresented: $showPairingSheet) {
             ConsolePairingModal(
                 initialHost: pairingTargetHost,
@@ -1471,16 +1477,9 @@ public struct StudioWorkspaceView: View {
 
     private var psnAccountView: some View {
         Form {
-            if let creds = appState.settings.preferences.psnCredentials {
-                Section {
-                    PSNProfileCard(profile: appState.settings.preferences.psnProfile, userID: creds.userIDDecimal)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                }
-            }
-
-            Section("Identifiant PlayStation Network") {
+            Section {
                 if !appState.settings.activeAccountIDBase64.isEmpty {
+                  if showPSNAccountDetails || appState.settings.preferences.psnCredentials == nil {
                     HStack {
                         Label("Account ID PSN (Base64)", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
@@ -1498,6 +1497,7 @@ public struct StudioWorkspaceView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                  }
                     if let syncError = appState.cloudSyncError, !syncError.isEmpty {
                         Label(syncError, systemImage: "exclamationmark.triangle.fill")
                             .font(.callout)
@@ -1522,6 +1522,15 @@ public struct StudioWorkspaceView: View {
                         showPSNSheet = true
                     }
                     .buttonStyle(.borderedProminent)
+                }
+            } header: {
+                if let creds = appState.settings.preferences.psnCredentials {
+                    PSNProfileCard(profile: appState.settings.preferences.psnProfile, userID: creds.userIDDecimal,
+                                   showsDetails: $showPSNAccountDetails)
+                        .textCase(nil)
+                        .padding(.bottom, 8)
+                } else {
+                    Text("Identifiant PlayStation Network")
                 }
             }
 
@@ -1588,9 +1597,7 @@ public struct StudioWorkspaceView: View {
                             .font(.headline)
                             .foregroundStyle(.tint)
                         if !notes.isEmpty {
-                            Text(notes)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                            ReleaseNotesView(notes: notes, installedBuild: updateManager.currentAppBuild)
                         }
                         Button(L("Télécharger et installer v%@", version)) {
                             updateManager.downloadAndInstall()
@@ -1878,6 +1885,11 @@ struct UpdatePromptOverlay: View {
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {}   // blocks clicks to the window behind
+            Circle()
+                .fill(Color.accentColor.opacity(0.22))
+                .frame(width: 520, height: 520)
+                .blur(radius: 120)
+                .allowsHitTesting(false)
 
             VStack(spacing: 16) {
                 Image(systemName: "arrow.down.app.fill")
@@ -1902,11 +1914,10 @@ struct UpdatePromptOverlay: View {
                 .foregroundStyle(.secondary)
             if !notes.isEmpty {
                 ScrollView {
-                    Text(notes)
-                        .font(.callout)
+                    ReleaseNotesView(notes: notes, installedBuild: updateManager.currentAppBuild)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 140)
+                .frame(maxHeight: 220)
                 .padding(10)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
             }
@@ -1949,22 +1960,32 @@ struct UpdatePromptOverlay: View {
 
 // MARK: - PSN profile card
 
-/// Signed-in account: PlayStation avatar, online ID and an animated "connected" badge.
+/// Signed-in account: PlayStation avatar, online ID and an animated badge, lit by a soft halo in the
+/// system accent color. Clicking the avatar shows or hides the account identifiers.
 struct PSNProfileCard: View {
     let profile: DSPSNProfile?
     let userID: String
+    @Binding var showsDetails: Bool
 
     var body: some View {
         VStack(spacing: 12) {
-            avatar
-                .frame(width: 92, height: 92)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 3))
-                .shadow(color: .black.opacity(0.35), radius: 12, y: 5)
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showsDetails.toggle() }
+            } label: {
+                avatar
+                    .frame(width: 92, height: 92)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 3))
+                    .shadow(color: Color.accentColor.opacity(0.45), radius: 18)
+            }
+            .buttonStyle(.plain)
+            .help(showsDetails ? L("Masquer les identifiants du compte") : L("Afficher les identifiants du compte"))
+            .accessibilityLabel(Text(showsDetails ? L("Masquer les identifiants du compte") : L("Afficher les identifiants du compte")))
 
             HStack(spacing: 8) {
                 Text(profile?.onlineID ?? L("Compte PSN"))
                     .font(.title2.bold())
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .textSelection(.enabled)
                 AnimatedVerifiedBadge()
@@ -1975,23 +1996,23 @@ struct PSNProfileCard: View {
             Text("Compte PlayStation Network connecté")
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
-            Text(profile == nil
-                 ? L("Le pseudo et la photo apparaissent après la prochaine synchronisation avec Sony.")
-                 : L("Associez vos consoles par code PIN et jouez à distance avec ce compte."))
+            Text(showsDetails
+                 ? L("Cliquez sur la photo pour masquer les identifiants.")
+                 : L("Cliquez sur la photo pour afficher les identifiants du compte."))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
-        .padding(.horizontal, 16)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(LinearGradient(colors: [Color.purple.opacity(0.16), Color.accentColor.opacity(0.05), .clear],
-                                     startPoint: .top, endPoint: .bottom))
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        )
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        .padding(.vertical, 26)
+        .background {
+            // Halo only: no frame, no fill edge.
+            Ellipse()
+                .fill(Color.accentColor.opacity(0.32))
+                .frame(width: 380, height: 190)
+                .blur(radius: 70)
+                .offset(y: -10)
+                .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder private var avatar: some View {
@@ -2010,7 +2031,8 @@ struct PSNProfileCard: View {
 
     private var placeholder: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.0, green: 0.33, blue: 0.85), Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Color.accentColor
+            LinearGradient(colors: [.white.opacity(0.22), .black.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing)
             if let first = profile?.onlineID.first {
                 Text(String(first).uppercased())
                     .font(.system(size: 40, weight: .bold, design: .rounded))
@@ -2024,7 +2046,8 @@ struct PSNProfileCard: View {
     }
 }
 
-/// Violet seal with a check mark: the seal turns slowly and its glow breathes (still when "Reduce motion" is on).
+/// Seal with a check mark in the system accent color: the seal turns slowly and its glow breathes
+/// (still when "Reduce motion" is on).
 struct AnimatedVerifiedBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spin = false
@@ -2037,10 +2060,13 @@ struct AnimatedVerifiedBadge: View {
                 Image(systemName: "seal.fill")
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(LinearGradient(colors: [Color(red: 0.72, green: 0.45, blue: 1.0), Color(red: 0.49, green: 0.23, blue: 0.93)],
-                                                    startPoint: .top, endPoint: .bottom))
+                    .foregroundStyle(Color.accentColor)
+                    .overlay(
+                        LinearGradient(colors: [.white.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
+                            .mask(Image(systemName: "seal.fill").resizable().scaledToFit())
+                    )
                     .rotationEffect(.degrees(spin ? 360 : 0))
-                    .shadow(color: Color.purple.opacity(glow ? 0.9 : 0.35), radius: glow ? size * 0.35 : size * 0.12)
+                    .shadow(color: Color.accentColor.opacity(glow ? 0.9 : 0.35), radius: glow ? size * 0.35 : size * 0.12)
                 Image(systemName: "checkmark")
                     .font(.system(size: size * 0.42, weight: .heavy))
                     .foregroundStyle(.white)
@@ -2054,6 +2080,166 @@ struct AnimatedVerifiedBadge: View {
             guard !reduceMotion else { return }
             withAnimation(.linear(duration: 9).repeatForever(autoreverses: false)) { spin = true }
             withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { glow = true }
+        }
+    }
+}
+
+// MARK: - Release notes
+
+/// Release notes laid out as headings and bullets, translated into the app language when macOS can
+/// (Translation framework, macOS 15+). The notes are written in English on GitHub.
+struct ReleaseNotesView: View {
+    let notes: String
+    let installedBuild: Int
+    @ObservedObject private var languages = LanguageManager.shared
+    @State private var translated: [Int: (lead: String?, text: String)] = [:]
+    @State private var translatedFor: String = ""
+    @State private var translationRequested = false
+    @State private var translationState: TranslationState = .notNeeded
+
+    enum TranslationState: Equatable { case notNeeded, available, translating, done, unavailable }
+
+    private var parsed: ReleaseNotes { ReleaseNotes.parse(notes, newerThanBuild: installedBuild) }
+    private var targetCode: String { languages.language.resolvedCode }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(parsed.blocks) { block in
+                let t = translatedFor == targetCode ? translated[block.id] : nil
+                let lead = t?.lead ?? block.lead
+                let text = t?.text ?? block.text
+                switch block.kind {
+                case .heading:
+                    Text(text)
+                        .font(.headline)
+                        .padding(.top, block.id == 0 ? 0 : 6)
+                case .bullet:
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle().fill(Color.accentColor).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1.5 }
+                        (lead.map { Text($0 + (text.isEmpty ? "" : " — ")).bold() } ?? Text(""))
+                            + Text(text).foregroundColor(.secondary)
+                    }
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                case .paragraph:
+                    Text(text)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            translationFooter
+        }
+        .modifier(ReleaseNotesTranslation(blocks: parsed.blocks, target: targetCode, requested: translationRequested,
+                                          state: $translationState) { result in
+            translated = result
+            translatedFor = targetCode
+        })
+    }
+
+    @ViewBuilder private var translationFooter: some View {
+        switch translationState {
+        case .available:
+            Button {
+                translationRequested = true
+            } label: {
+                Label("Traduire les notes", systemImage: "character.bubble")
+            }
+            .buttonStyle(.link)
+            .font(.caption)
+        case .translating:
+            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Traduction…") }
+                .font(.caption).foregroundStyle(.secondary)
+        case .done:
+            Label("Traduit automatiquement par macOS", systemImage: "character.bubble")
+                .font(.caption2).foregroundStyle(.tertiary)
+        case .notNeeded, .unavailable:
+            EmptyView()
+        }
+    }
+}
+
+/// Runs the translation when macOS offers it: automatically if the language pair is already installed,
+/// after a click otherwise (macOS then asks to download the language).
+struct ReleaseNotesTranslation: ViewModifier {
+    let blocks: [ReleaseNotes.Block]
+    let target: String
+    let requested: Bool
+    @Binding var state: ReleaseNotesView.TranslationState
+    let onResult: ([Int: (lead: String?, text: String)]) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.modifier(ReleaseNotesTranslator(blocks: blocks, target: target, requested: requested, state: $state, onResult: onResult))
+        } else {
+            content
+        }
+    }
+}
+
+@available(macOS 15.0, *)
+private struct ReleaseNotesTranslator: ViewModifier {
+    let blocks: [ReleaseNotes.Block]
+    let target: String
+    let requested: Bool
+    @Binding var state: ReleaseNotesView.TranslationState
+    let onResult: ([Int: (lead: String?, text: String)]) -> Void
+    @State private var configuration: TranslationSession.Configuration?
+
+    private static let source = Locale.Language(identifier: "en")
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: "\(target)|\(blocks.count)") { await prepare() }
+            .onChange(of: requested) { _, now in if now { start() } }
+            .translationTask(configuration) { session in
+                var requests: [TranslationSession.Request] = []
+                for block in blocks {
+                    if let lead = block.lead, !lead.isEmpty {
+                        requests.append(.init(sourceText: lead, clientIdentifier: "\(block.id)|l"))
+                    }
+                    if !block.text.isEmpty {
+                        requests.append(.init(sourceText: block.text, clientIdentifier: "\(block.id)|t"))
+                    }
+                }
+                do {
+                    let responses = try await session.translations(from: requests)
+                    var result: [Int: (lead: String?, text: String)] = [:]
+                    for block in blocks { result[block.id] = (block.lead, block.text) }
+                    for response in responses {
+                        guard let tag = response.clientIdentifier else { continue }
+                        let parts = tag.split(separator: "|")
+                        guard parts.count == 2, let id = Int(parts[0]), var entry = result[id] else { continue }
+                        if parts[1] == "l" { entry.lead = response.targetText } else { entry.text = response.targetText }
+                        result[id] = entry
+                    }
+                    await MainActor.run {
+                        onResult(result)
+                        state = .done
+                    }
+                } catch {
+                    await MainActor.run { state = .unavailable }
+                }
+            }
+    }
+
+    private func prepare() async {
+        guard !target.hasPrefix("en"), !blocks.isEmpty else { state = .notNeeded; return }
+        let status = await LanguageAvailability().status(from: Self.source, to: Locale.Language(identifier: target))
+        switch status {
+        case .installed: start()
+        case .supported: state = requested ? state : .available
+        default: state = .unavailable
+        }
+    }
+
+    private func start() {
+        state = .translating
+        let target = Locale.Language(identifier: target)
+        if configuration?.target == target {
+            configuration?.invalidate()
+        } else {
+            configuration = TranslationSession.Configuration(source: Self.source, target: target)
         }
     }
 }

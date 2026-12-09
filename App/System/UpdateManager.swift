@@ -861,3 +861,75 @@ private final class UpdateNotificationDelegateProxy: NSObject, UNUserNotificatio
         completionHandler([.banner, .sound, .badge])
     }
 }
+
+/// GitHub release notes (Markdown) cut into simple blocks the app can lay out and translate.
+public struct ReleaseNotes: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case heading, bullet, paragraph }
+    public struct Block: Equatable, Sendable, Identifiable {
+        public var id: Int
+        public var kind: Kind
+        /// Bold lead of a bullet ("**Lead**: rest"), without the markers.
+        public var lead: String?
+        /// Text without Markdown markers.
+        public var text: String
+    }
+
+    public var blocks: [Block]
+
+    /// Keeps only the "### Build N" sections newer than the installed build (all of them when none is).
+    public static func parse(_ markdown: String, newerThanBuild installed: Int? = nil) -> ReleaseNotes {
+        var blocks: [Block] = []
+        var keep = true
+        var anyBuildHeading = false
+        var keptSomething = false
+        for raw in markdown.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, line != "---" else { continue }
+            if line.hasPrefix("#") {
+                let title = clean(String(line.drop { $0 == "#" }).trimmingCharacters(in: .whitespaces))
+                if let installed, let build = buildNumber(inHeading: title) {
+                    anyBuildHeading = true
+                    keep = build > installed
+                }
+                if keep { blocks.append(Block(id: blocks.count, kind: .heading, lead: nil, text: title)); keptSomething = true }
+                continue
+            }
+            guard keep else { continue }
+            if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") {
+                let body = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                let (lead, rest) = splitLead(body)
+                blocks.append(Block(id: blocks.count, kind: .bullet, lead: lead, text: rest))
+            } else {
+                blocks.append(Block(id: blocks.count, kind: .paragraph, lead: nil, text: clean(line)))
+            }
+            keptSomething = true
+        }
+        if anyBuildHeading && !keptSomething {
+            return parse(markdown, newerThanBuild: nil)
+        }
+        return ReleaseNotes(blocks: blocks)
+    }
+
+    static func buildNumber(inHeading title: String) -> Int? {
+        guard let range = title.range(of: #"(?i)\bbuild\s+(\d+)"#, options: .regularExpression) else { return nil }
+        return Int(title[range].filter(\.isNumber))
+    }
+
+    /// "**Lead**: rest" → ("Lead", "rest"); anything else → (nil, text).
+    static func splitLead(_ body: String) -> (String?, String) {
+        guard body.hasPrefix("**"), let end = body.range(of: "**", range: body.index(body.startIndex, offsetBy: 2)..<body.endIndex) else {
+            return (nil, clean(body))
+        }
+        let lead = String(body[body.index(body.startIndex, offsetBy: 2)..<end.lowerBound])
+        var rest = String(body[end.upperBound...]).trimmingCharacters(in: .whitespaces)
+        if rest.hasPrefix(":") { rest = String(rest.dropFirst()).trimmingCharacters(in: .whitespaces) }
+        return (clean(lead), clean(rest))
+    }
+
+    /// Removes inline Markdown markers (bold, italics, code, links) and keeps the words.
+    static func clean(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+        for marker in ["**", "__", "`"] { t = t.replacingOccurrences(of: marker, with: "") }
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+}
