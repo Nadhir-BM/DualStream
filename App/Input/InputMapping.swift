@@ -233,11 +233,14 @@ public final class InputRouter: @unchecked Sendable {
         }
     }
 
+    /// Merges every source and hands the result to the session while still holding the lock: the
+    /// controller queue and the keyboard (main thread) can publish at the same time, and an older
+    /// merged state delivered last would undo a newer press or release until the next change.
     private func publish() {
-        let (target, combined): (DSRemotePlaySession?, DSGamepadState) = stateLock.withLock { s in
+        stateLock.withLock { s in
+            guard let session = s.session else { return }
             let pads = s.controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
-            return (s.session, DSGamepadState.merged(pads, s.keyboardState))
+            session.updateGamepadState(DSGamepadState.merged(pads, s.keyboardState))
         }
-        target?.updateGamepadState(combined)
     }
 }

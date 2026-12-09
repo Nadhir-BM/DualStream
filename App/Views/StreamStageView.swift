@@ -333,6 +333,26 @@ public struct StreamStageView: View {
             lines.append(L("Affichage AVSampleBufferDisplayLayer (HDR10) : traitements Metal inactifs"))
         }
         lines.append(L("Débit %.1f Mbps • perte %.1f%% • images perdues %ld • réparées FEC %ld", appState.streamBitrateMbps, appState.packetLossPercent, Int(appState.framesLostTotal), Int(appState.fecRecoveredFrames)))
+        let rtt = appState.roundTrip
+        if rtt.samples > 0 {
+            lines.append(L("RTT %.1f ms • gigue %.1f ms (mesurés sur %ld accusés Takion)", rtt.smoothedMs, rtt.variationMs, rtt.samples))
+        } else {
+            lines.append(L("RTT : pas encore mesuré (aucun accusé Takion)"))
+        }
+        let input = appState.inputPathStats
+        let report = appState.controllerReport
+        let age = report.reportAgeMs.map { String(format: "%.1f ms", $0) } ?? L("indisponible")
+        lines.append(L("Manette : %.0f rapports/s • âge à réception %@", report.reportsPerSecond, age))
+        lines.append(L("Manette → réseau : %.0f µs (max %.0f µs) • boutons %.0f/s • sticks %.0f/s • échecs d'envoi %ld",
+                       input.processingMicros, input.processingMaxMicros, input.historyPacketsPerSecond, input.statePacketsPerSecond, Int(input.sendFailures)))
+        let a = appState.audioDiagnostics
+        lines.append(L("Audio : tampon %.0f ms (marge gigue %.0f ms) • sortie macOS %.0f ms + E/S %.1f ms", a.bufferedMs, a.jitterTargetMs, a.deviceLatencyMs, a.ioBufferMs))
+        lines.append(L("Audio : vitesse %+.2f %% • coupures %ld • corrections %ld", (a.playbackRate - 1) * 100, a.underruns, a.corrections))
+        if let drift = a.avDriftMs, let video = a.videoLatencyMs {
+            lines.append(L("Synchro A/V : son %+.0f ms vs image (estimé) • image %.0f ms après réception", drift, video))
+        } else {
+            lines.append(L("Synchro A/V : inactive (latence image non mesurée)"))
+        }
         lines.append(L("Mémoire %.0f Mo", appState.memoryFootprintMB))
         return VStack(alignment: .leading, spacing: 3) {
             ForEach(lines, id: \.self) { line in

@@ -48,6 +48,11 @@ public final class AppState: ObservableObject {
     @Published public var generatedFPS: Int = 0
     /// Metal path measurements (GPU time, latency, render / output size), refreshed twice a second.
     @Published public var presenterDiagnostics = PresenterDiagnostics()
+    /// Controller, audio and network figures shown with the video diagnostics.
+    @Published public var audioDiagnostics = AudioDiagnostics()
+    @Published public var inputPathStats = DSInputPathStats()
+    @Published public var controllerReport = ControllerInputProbe.Snapshot()
+    @Published public var roundTrip = DSRTTEstimator()
     /// Physical memory footprint of the app, in MB.
     @Published public var memoryFootprintMB: Double = 0
     private var enhancedPresenter: MetalVideoPresenter?
@@ -1217,6 +1222,12 @@ public final class AppState: ObservableObject {
                 if abs(self.streamBitrateMbps - mbps) >= 0.1 { self.streamBitrateMbps = mbps }
                 let loss = (net.packetLossRatio * 1000).rounded() / 10
                 if abs(self.packetLossPercent - loss) >= 0.1 { self.packetLossPercent = loss }
+                // A/V sync: audio is played with the same delay after arrival as the picture.
+                if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
+                    self.audioEngine.setVideoLatency(presenter.measuredLatencyMs / 1000)
+                } else {
+                    self.audioEngine.setVideoLatency(0)
+                }
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     let shown = Int(presenter.presentedFPS.rounded())
                     if self.displayedFPS != shown { self.displayedFPS = shown }
@@ -1230,6 +1241,12 @@ public final class AppState: ObservableObject {
                     }
                 }
                 if self.settings.preferences.showVideoDiagnostics {
+                    let audio = self.audioEngine.diagnostics()
+                    if audio != self.audioDiagnostics { self.audioDiagnostics = audio }
+                    if let input = session.inputPathStats(), input != self.inputPathStats { self.inputPathStats = input }
+                    let report = self.controllerManager.inputProbe.snapshot()
+                    if report != self.controllerReport { self.controllerReport = report }
+                    if let rtt = session.roundTripStats(), rtt != self.roundTrip { self.roundTrip = rtt }
                     let mb = Self.physicalFootprintMB()
                     if abs(self.memoryFootprintMB - mb) >= 1 { self.memoryFootprintMB = mb }
                 }

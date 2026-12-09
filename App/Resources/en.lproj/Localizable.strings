@@ -467,3 +467,12 @@
 "Via PSN : %@" = "Via PSN: %@";
 "Via l'adresse publique : %@" = "Via the public address: %@";
 "La box de la PS4 ne laisse pas passer Remote Play, ou la PS4 est éteinte. Depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » (ou redirigez TCP 9295, UDP 9295-9297 et 987 vers la PS4), et laissez-la en mode repos avec « Rester connecté à Internet » activé." = "The PS4's router is not letting Remote Play through, or the PS4 is off. From the PS4's network, click “Open access” (or forward TCP 9295, UDP 9295-9297 and 987 to the PS4), and leave it in rest mode with “Stay Connected to the Internet” enabled.";
+"RTT %.1f ms • gigue %.1f ms (mesurés sur %ld accusés Takion)" = "RTT %.1f ms • jitter %.1f ms (measured on %ld Takion acks)";
+"RTT : pas encore mesuré (aucun accusé Takion)" = "RTT: not measured yet (no Takion ack)";
+"indisponible" = "unavailable";
+"Manette : %.0f rapports/s • âge à réception %@" = "Controller: %.0f reports/s • age on receipt %@";
+"Manette → réseau : %.0f µs (max %.0f µs) • boutons %.0f/s • sticks %.0f/s • échecs d'envoi %ld" = "Controller → network: %.0f µs (max %.0f µs) • buttons %.0f/s • sticks %.0f/s • send failures %ld";
+"Audio : tampon %.0f ms (marge gigue %.0f ms) • sortie macOS %.0f ms + E/S %.1f ms" = "Audio: buffer %.0f ms (jitter margin %.0f ms) • macOS output %.0f ms + I/O %.1f ms";
+"Audio : vitesse %+.2f %% • coupures %ld • corrections %ld" = "Audio: speed %+.2f %% • dropouts %ld • corrections %ld";
+"Synchro A/V : son %+.0f ms vs image (estimé) • image %.0f ms après réception" = "A/V sync: sound %+.0f ms vs picture (estimated) • picture %.0f ms after arrival";
+"Synchro A/V : inactive (latence image non mesurée)" = "A/V sync: inactive (picture latency not measured)";

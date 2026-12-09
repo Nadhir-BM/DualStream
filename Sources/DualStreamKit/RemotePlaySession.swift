@@ -920,59 +920,72 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         }
     }
 
+    /// Buttons in the order the console expects their history events (presses after releases).
+    private static let orderedButtons: [DSGamepadButtons] = [
+        .cross, .circle, .square, .triangle,
+        .dpadLeft, .dpadRight, .dpadUp, .dpadDown,
+        .l1, .r1, .l3, .r3, .options, .share, .touchpad, .psHome
+    ]
+
+    // Measurements (guarded by `lock`).
+    private var statsWindowStartNs: UInt64 = 0
+    private var inputEventsInWindow = 0
+    private var historyPacketsInWindow = 0
+    private var statePacketsInWindow = 0
+    private var processingMaxInWindowNs: UInt64 = 0
+    private var stats = DSInputPathStats()
+
+    /// History events for every change between two controller states: releases first, then presses,
+    /// then analog triggers and touches. Returns whether a button or trigger went back to rest.
+    @discardableResult
+    static func appendHistoryEvents(from prev: DSGamepadState, to new: DSGamepadState,
+                                    _ push: (DSGamepadWireFormatter.HistoryEvent) -> Void) -> Bool {
+        var hadRelease = false
+        let changed = prev.buttons.symmetricDifference(new.buttons)
+        if !changed.isEmpty {
+            for btn in orderedButtons where changed.contains(btn) && !new.buttons.contains(btn) {
+                if let ev = DSGamepadWireFormatter.HistoryEvent.button(btn, value: 0x00) {
+                    push(ev)
+                    hadRelease = true
+                }
+            }
+            for btn in orderedButtons where changed.contains(btn) && new.buttons.contains(btn) {
+                if let ev = DSGamepadWireFormatter.HistoryEvent.button(btn, value: 0xFF) { push(ev) }
+            }
+        }
+        if prev.l2Analog != new.l2Analog {
+            push(.trigger(isRight: false, value: new.l2Analog))
+            if new.l2Analog == 0 { hadRelease = true }
+        }
+        if prev.r2Analog != new.r2Analog {
+            push(.trigger(isRight: true, value: new.r2Analog))
+            if new.r2Analog == 0 { hadRelease = true }
+        }
+        if prev.touch0 != new.touch0 {
+            let t = new.touch0.isActive ? new.touch0 : prev.touch0
+            push(.touch(active: new.touch0.isActive, pointerID: UInt8(max(0, t.id)), x: new.touch0.x, y: new.touch0.y))
+        }
+        if prev.touch1 != new.touch1 {
+            let t = new.touch1.isActive ? new.touch1 : prev.touch1
+            push(.touch(active: new.touch1.isActive, pointerID: UInt8(max(0, t.id)), x: new.touch1.x, y: new.touch1.y))
+        }
+        return hadRelease
+    }
+
     func updateGamepadState(_ newState: DSGamepadState) {
         let nowNs = DispatchTime.now().uptimeNanoseconds
-        var immediateFlush = false
 
         lock.lock()
         let prev = latestState
         latestState = newState
-
-        var hadButtonRelease = false
-        let allButtons: [DSGamepadButtons] = [
-            .cross, .circle, .square, .triangle,
-            .dpadLeft, .dpadRight, .dpadUp, .dpadDown,
-            .l1, .r1, .l3, .r3, .options, .share, .touchpad, .psHome
-        ]
-
-        for passPressed in [false, true] {
-            for btn in allButtons {
-                let wasDown = prev.buttons.contains(btn)
-                let isDown = newState.buttons.contains(btn)
-                guard wasDown != isDown, isDown == passPressed else { continue }
-                if let ev = DSGamepadWireFormatter.HistoryEvent.button(btn, value: isDown ? 0xFF : 0x00) {
-                    pushHistoryLocked(ev)
-                    immediateFlush = true
-                    if !isDown { hadButtonRelease = true }
-                }
-            }
+        inputEventsInWindow += 1
+        var pushed = false
+        let hadButtonRelease = Self.appendHistoryEvents(from: prev, to: newState) { ev in
+            pushHistoryLocked(ev)
+            pushed = true
         }
-
-        if prev.l2Analog != newState.l2Analog {
-            pushHistoryLocked(.trigger(isRight: false, value: newState.l2Analog))
-            immediateFlush = true
-            if newState.l2Analog == 0 { hadButtonRelease = true }
-        }
-
-        if prev.r2Analog != newState.r2Analog {
-            pushHistoryLocked(.trigger(isRight: true, value: newState.r2Analog))
-            immediateFlush = true
-            if newState.r2Analog == 0 { hadButtonRelease = true }
-        }
-
-        let prevTouches = [prev.touch0, prev.touch1]
-        let newTouches = [newState.touch0, newState.touch1]
-        for i in 0..<2 {
-            let pT = prevTouches[i]
-            let nT = newTouches[i]
-            if pT != nT {
-                let pid = UInt8(max(0, nT.isActive ? nT.id : pT.id))
-                pushHistoryLocked(.touch(active: nT.isActive, pointerID: pid, x: nT.x, y: nT.y))
-                immediateFlush = true
-            }
-        }
-
         if hadButtonRelease {
+            // Re-send the history a few times after a release: a lost UDP datagram must not leave a key held.
             releaseResendDeadlinesNs = [
                 nowNs &+ 20_000_000,
                 nowNs &+ 50_000_000,
@@ -980,15 +993,18 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
                 nowNs &+ 200_000_000
             ]
         }
-
         let changed = newState != prev
         lock.unlock()
 
-        if changed { wake.signal() }
-
-        if immediateFlush {
-            flushHistoryNow()
+        if pushed {
+            // Buttons / triggers / touches leave right now, on the caller's thread: no queue, no wake-up.
+            flushHistoryNow(startedAtNs: nowNs)
         }
+        if changed { wake.signal() }
+    }
+
+    func inputStats() -> DSInputPathStats {
+        lock.withLock { stats }
     }
 
     private func pushHistoryLocked(_ event: DSGamepadWireFormatter.HistoryEvent) {
@@ -998,30 +1014,67 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         }
     }
 
-    private func flushHistoryNow() {
-        var wireBytes = [UInt8]()
-        var count: UInt8 = 0
-        var seq: UInt16 = 0
+    /// Rolls the one-second measurement window (lock held).
+    private func rollStatsLocked(nowNs: UInt64) {
+        if statsWindowStartNs == 0 { statsWindowStartNs = nowNs; return }
+        let span = nowNs &- statsWindowStartNs
+        guard span >= 1_000_000_000 else { return }
+        let seconds = Double(span) / 1_000_000_000
+        stats.inputEventsPerSecond = Double(inputEventsInWindow) / seconds
+        stats.historyPacketsPerSecond = Double(historyPacketsInWindow) / seconds
+        stats.statePacketsPerSecond = Double(statePacketsInWindow) / seconds
+        stats.processingMaxMicros = Double(processingMaxInWindowNs) / 1_000
+        inputEventsInWindow = 0
+        historyPacketsInWindow = 0
+        statePacketsInWindow = 0
+        processingMaxInWindowNs = 0
+        statsWindowStartNs = nowNs
+    }
 
-        lock.lock()
-        if !historyRing.isEmpty {
-            wireBytes.reserveCapacity(historyRing.count * 5)
-            for ev in historyRing {
-                if ev.length >= 1 { wireBytes.append(ev.bytes.0) }
-                if ev.length >= 2 { wireBytes.append(ev.bytes.1) }
-                if ev.length >= 3 { wireBytes.append(ev.bytes.2) }
-                if ev.length >= 4 { wireBytes.append(ev.bytes.3) }
-                if ev.length >= 5 { wireBytes.append(ev.bytes.4) }
+    private func flushHistoryNow(startedAtNs: UInt64? = nil) {
+        // 16 events × 5 bytes max: stack buffer, no heap allocation on the input path.
+        var wire = (UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0),
+                    UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+        withUnsafeMutableBytes(of: &wire) { raw in
+            guard let out = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            var length = 0
+            var count: UInt8 = 0
+            var seq: UInt16 = 0
+
+            lock.lock()
+            if !historyRing.isEmpty {
+                for ev in historyRing {
+                    let n = min(ev.length, 5)
+                    if n >= 1 { out[length] = ev.bytes.0 }
+                    if n >= 2 { out[length + 1] = ev.bytes.1 }
+                    if n >= 3 { out[length + 2] = ev.bytes.2 }
+                    if n >= 4 { out[length + 3] = ev.bytes.3 }
+                    if n >= 5 { out[length + 4] = ev.bytes.4 }
+                    length += n
+                }
+                count = UInt8(historyRing.count)
+                seq = historySeq
+                historySeq &+= 1
             }
-            count = UInt8(historyRing.count)
-            seq = historySeq
-            historySeq &+= 1
-        }
-        lock.unlock()
+            lock.unlock()
 
-        guard count > 0 else { return }
-        wireBytes.withUnsafeBufferPointer { ptr in
-            try? transport.sendFeedbackHistory(sequence: seq, eventCount: count, eventsPayload: ptr)
+            guard count > 0 else { return }
+            let sent = (try? transport.sendFeedbackHistory(
+                sequence: seq, eventCount: count,
+                eventsPayload: UnsafeBufferPointer(start: out, count: length))) ?? false
+            let doneNs = DispatchTime.now().uptimeNanoseconds
+
+            lock.lock()
+            historyPacketsInWindow += 1
+            if !sent { stats.sendFailures &+= 1 }
+            if let startedAtNs, doneNs > startedAtNs {
+                let took = doneNs - startedAtNs
+                let us = Double(took) / 1_000
+                stats.processingMicros = stats.processingMicros == 0 ? us : stats.processingMicros * 0.9 + us * 0.1
+                processingMaxInWindowNs = max(processingMaxInWindowNs, took)
+            }
+            rollStatsLocked(nowNs: doneNs)
+            lock.unlock()
         }
     }
 
@@ -1051,6 +1104,14 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             } else {
                 sSeq = 0
             }
+            // Next wake-up: the next 125 Hz tick, the next release re-send, or a state change (signal).
+            var waitNs = shouldSendState ? Self.stateIntervalNs : Self.stateIntervalNs - min(sinceLast, Self.stateIntervalNs)
+            if !shouldSendState && curState != previousState {
+                waitNs = min(waitNs, Self.minStateSpacingNs - min(sinceLast, Self.minStateSpacingNs))
+            }
+            if let next = releaseResendDeadlinesNs.first {
+                waitNs = min(waitNs, next > nowNs ? next - nowNs : 0)
+            }
             lock.unlock()
 
             if !isRun { break }
@@ -1059,10 +1120,17 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
                 flushHistoryNow()
             }
             if shouldSendState {
-                try? transport.sendFeedbackState(sequence: sSeq, state: curState)
+                let sent = (try? transport.sendFeedbackState(sequence: sSeq, state: curState)) ?? false
+                lock.lock()
+                statePacketsInWindow += 1
+                if !sent { stats.sendFailures &+= 1 }
+                rollStatsLocked(nowNs: DispatchTime.now().uptimeNanoseconds)
+                lock.unlock()
             }
 
-            _ = wake.wait(timeout: .now() + .milliseconds(4))
+            if waitNs > 0 {
+                _ = wake.wait(timeout: .now() + .nanoseconds(Int(waitNs)))
+            }
         }
     }
 }
@@ -1216,6 +1284,18 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     public func updateGamepadState(_ state: DSGamepadState) {
         let fb = lock.withLock { feedbackSender }
         fb?.updateGamepadState(state)
+    }
+
+    /// Measured controller path figures (nil before the stream starts).
+    public func inputPathStats() -> DSInputPathStats? {
+        let fb = lock.withLock { feedbackSender }
+        return fb?.inputStats()
+    }
+
+    /// Round trip measured on the stream's reliable control channel (nil before the stream starts).
+    public func roundTripStats() -> DSRTTEstimator? {
+        let t = lock.withLock { takionTransport }
+        return t?.roundTripSnapshot()
     }
 
     public func requestIDRKeyframe() {

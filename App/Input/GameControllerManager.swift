@@ -1,6 +1,8 @@
 import Foundation
 @preconcurrency import GameController
 import CoreHaptics
+import QuartzCore
+import os
 import DualStreamKit
 
 @MainActor
@@ -22,6 +24,11 @@ public final class GameControllerManager: ObservableObject {
     private var hapticPlayers: [ObjectIdentifier: CHHapticAdvancedPatternPlayer] = [:]
     private var lastRumbleTime: CFAbsoluteTime = 0
     private var lastRumbleValues: (left: UInt8, right: UInt8, multiplier: Float)?
+    /// Last rumble asked while throttled: applied once the 15 ms window ends, so a final value is never lost.
+    private var pendingRumble: (left: UInt8, right: UInt8, multiplier: Float)?
+    private var pendingRumbleTask: Task<Void, Never>?
+    /// Age of controller reports when DualStream receives them (HID event → our callback).
+    public nonisolated let inputProbe = ControllerInputProbe()
     private var lastLEDColor: (r: UInt8, g: UInt8, b: UInt8)?
     private var lastTriggerLeft: (type: UInt8, data: [UInt8])?
     private var lastTriggerRight: (type: UInt8, data: [UInt8])?
@@ -87,9 +94,25 @@ public final class GameControllerManager: ObservableObject {
         }
 
         let now = CFAbsoluteTimeGetCurrent()
-        if (left > 0 || right > 0) && (now - lastRumbleTime) < 0.015 {
+        let elapsed = now - lastRumbleTime
+        if (left > 0 || right > 0) && elapsed < 0.015 {
+            // Haptic engines can't follow faster than this; keep the latest value and play it at the end of the window.
+            pendingRumble = (left, right, multiplier)
+            if pendingRumbleTask == nil {
+                let delayNs = UInt64(max(0, 0.015 - elapsed) * 1_000_000_000)
+                pendingRumbleTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: delayNs)
+                    guard let self else { return }
+                    self.pendingRumbleTask = nil
+                    if let p = self.pendingRumble {
+                        self.pendingRumble = nil
+                        self.applyRumble(left: p.left, right: p.right, multiplier: p.multiplier)
+                    }
+                }
+            }
             return
         }
+        pendingRumble = nil
         lastRumbleTime = now
         lastRumbleValues = (left, right, multiplier)
 
@@ -185,6 +208,9 @@ public final class GameControllerManager: ObservableObject {
     }
 
     public func resetAllFeedback() {
+        pendingRumbleTask?.cancel()
+        pendingRumbleTask = nil
+        pendingRumble = nil
         lastRumbleValues = nil
         lastLEDColor = nil
         lastTriggerLeft = nil
@@ -208,13 +234,15 @@ public final class GameControllerManager: ObservableObject {
 
     private func configureCallbacks(for controller: GCController) {
         let router = self.router
+        let probe = self.inputProbe
         let oid = ObjectIdentifier(controller)
         let motionGate = MotionGate()
         controller.handlerQueue = Self.inputQueue
 
         if let extended = controller.extendedGamepad {
-            extended.valueChangedHandler = { [weak controller] _, _ in
+            extended.valueChangedHandler = { [weak controller] gamepad, _ in
                 guard let controller else { return }
+                probe.record(eventTimestamp: gamepad.lastEventTimestamp, now: CACurrentMediaTime())
                 router.controllerChanged(oid, physical: Self.readState(from: controller))
             }
         }
@@ -388,4 +416,44 @@ public final class GameControllerManager: ObservableObject {
 
 private final class MotionGate: @unchecked Sendable {
     var last: CFAbsoluteTime = 0
+}
+
+/// Measures how old each controller report is when its callback runs (HID timestamp → callback).
+/// Only samples on the same clock as `CACurrentMediaTime` and below 250 ms are kept; otherwise the
+/// figure is reported as unavailable instead of guessed.
+public final class ControllerInputProbe: @unchecked Sendable {
+    public struct Snapshot: Sendable, Equatable {
+        /// Report age in milliseconds, smoothed (nil when the timestamps are not comparable).
+        public var reportAgeMs: Double?
+        public var reportsPerSecond: Double = 0
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: (ema: 0.0, valid: 0, count: 0, windowStart: 0.0, rate: 0.0))
+
+    public init() {}
+
+    public func record(eventTimestamp: TimeInterval, now: CFTimeInterval) {
+        lock.withLock { s in
+            let age = now - eventTimestamp
+            if eventTimestamp > 0, age >= 0, age < 0.25 {
+                let ms = age * 1000
+                s.ema = s.valid == 0 ? ms : s.ema * 0.9 + ms * 0.1
+                s.valid += 1
+            }
+            s.count += 1
+            if s.windowStart == 0 { s.windowStart = now }
+            if now - s.windowStart >= 1 {
+                s.rate = Double(s.count) / (now - s.windowStart)
+                s.count = 0
+                s.windowStart = now
+            }
+        }
+    }
+
+    public func snapshot() -> Snapshot {
+        lock.withLock { s in
+            let idle = s.windowStart == 0 || CACurrentMediaTime() - s.windowStart > 2
+            return Snapshot(reportAgeMs: s.valid >= 10 ? s.ema : nil, reportsPerSecond: idle ? 0 : s.rate)
+        }
+    }
 }

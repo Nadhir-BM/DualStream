@@ -292,6 +292,8 @@ public final class DSTakionTransport: @unchecked Sendable {
     private let remoteKeyTracker = DSKeyPositionTracker()
 
     private var outboundRetransmitQueue: [OutboundControlEntry] = []
+    /// Round trip measured on reliable control chunks (DATA → DATA_ACK), never on retransmitted ones (Karn).
+    private var rttEstimator = DSRTTEstimator()
     private var expectedRemoteSeqNum: UInt32 = 0
     private var inboundControlReorder: [UInt32: InboundControlChunk] = [:]
     private var assemblingControlSubtype: UInt8?
@@ -587,6 +589,11 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     // MARK: - Outbound Packet Senders
 
+    /// Measured control round trip (nil until the console acknowledged a chunk sent once).
+    public func roundTripSnapshot() -> DSRTTEstimator {
+        stateLock.withLock { rttEstimator }
+    }
+
     @discardableResult
     public func sendRawDatagram(_ ptr: UnsafeRawPointer, count: Int) -> Bool {
         let fd = stateLock.withLock { isStopping ? -1 : socketFD }
@@ -756,13 +763,14 @@ public final class DSTakionTransport: @unchecked Sendable {
     }
 
     /// Formats, encrypts, authenticates, and transmits a 480 Hz / 125 Hz gamepad motion + stick packet on stack memory.
-    public func sendFeedbackState(sequence: UInt16, state: DSGamepadState) throws {
+    @discardableResult
+    public func sendFeedbackState(sequence: UInt16, state: DSGamepadState) throws -> Bool {
         var packet = (
             UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0)
         ) // 40 bytes stack buffer (max needed = 12 + 28 = 40)
 
-        try withUnsafeMutableBytes(of: &packet) { raw in
-            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+        return try withUnsafeMutableBytes(of: &packet) { raw -> Bool in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             base[0] = PacketBaseType.feedbackState.rawValue
             UnsafeMutableRawPointer(base + 1).storeBytes(of: sequence.bigEndian, as: UInt16.self)
             base[3] = 0
@@ -794,21 +802,22 @@ public final class DSTakionTransport: @unchecked Sendable {
                     tagOut: base + 8
                 )
             }
-            _ = sendRawDatagram(base, count: totalLen)
+            return sendRawDatagram(base, count: totalLen)
         }
     }
 
     /// Formats, encrypts, authenticates, and transmits button/trigger/touchpad history events.
+    @discardableResult
     public func sendFeedbackHistory(
         sequence: UInt16,
         eventCount: UInt8,
         eventsPayload: UnsafeBufferPointer<UInt8>
-    ) throws {
+    ) throws -> Bool {
         let payloadLen = eventsPayload.count
         let totalLen = 12 + payloadLen
 
-        try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: totalLen) { scratch in
-            guard let base = scratch.baseAddress else { return }
+        return try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: totalLen) { scratch -> Bool in
+            guard let base = scratch.baseAddress else { return false }
             base[0] = PacketBaseType.feedbackHistory.rawValue
             UnsafeMutableRawPointer(base + 1).storeBytes(of: sequence.bigEndian, as: UInt16.self)
             base[3] = eventCount > 0 ? (eventCount - 1) : 0
@@ -836,7 +845,7 @@ public final class DSTakionTransport: @unchecked Sendable {
                     tagOut: base + 8
                 )
             }
-            _ = sendRawDatagram(base, count: totalLen)
+            return sendRawDatagram(base, count: totalLen)
         }
     }
 
@@ -1380,9 +1389,14 @@ public final class DSTakionTransport: @unchecked Sendable {
             let gapBlocks = Int(UnsafeRawPointer(payloadPtr + 8).loadUnaligned(as: UInt16.self).bigEndian)
             guard payloadLen == 12 + gapBlocks * 4 else { return }
 
+            let nowNs = DispatchTime.now().uptimeNanoseconds
             stateLock.withLock {
                 outboundRetransmitQueue.removeAll { entry in
-                    DSSeq32.lessOrEqual(entry.seqNum, cumulativeAck)
+                    let acked = DSSeq32.lessOrEqual(entry.seqNum, cumulativeAck)
+                    if acked, entry.tries == 0, nowNs > entry.lastSentMonotonicNs {
+                        rttEstimator.add(sampleNs: nowNs - entry.lastSentMonotonicNs)
+                    }
+                    return acked
                 }
             }
         }

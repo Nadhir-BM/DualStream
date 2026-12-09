@@ -2,6 +2,8 @@ import Foundation
 import AVFoundation
 import QuartzCore
 import os
+import AudioToolbox
+import CoreAudio
 
 /// Low-latency PCM renderer (`AVAudioEngine` + `AVAudioSourceNode`) with an adaptive jitter buffer
 /// and automatic CoreAudio output-device hot-swap recovery.
@@ -38,6 +40,19 @@ public final class AudioOutputEngine: @unchecked Sendable {
     // Render-side control window
     private var windowMinLevel = Int.max
     private var windowRenderedFrames = 0
+    private var windowLevelSum: Double = 0
+
+    // A/V sync (guarded by `lock`)
+    /// Complete video frame received → on screen, measured by the Metal presenter (0 = unknown).
+    private var videoLatency: Double = 0
+    private var videoLatencyUpdatedAt: CFTimeInterval = 0
+    /// Output device latency reported by macOS (device + safety offset + stream), plus our I/O buffer.
+    private var devicePresentationLatency: Double = 0
+    private var ioBufferFrames = 0
+    /// Silence still to play (frames) to delay audio that runs ahead of the picture.
+    private var holdRemainingFrames = 0
+    private var pendingHoldFrames = 0
+    private var stats = AudioDiagnostics()
 
     // MARK: Producer jitter estimator state (guarded by `jitterLock` so `configure` and `enqueuePCM` never race)
     private struct JitterEstimatorState {
@@ -109,6 +124,10 @@ public final class AudioOutputEngine: @unchecked Sendable {
         pendingSkipFrames = 0
         windowMinLevel = Int.max
         windowRenderedFrames = 0
+        windowLevelSum = 0
+        holdRemainingFrames = 0
+        pendingHoldFrames = 0
+        stats = AudioDiagnostics()
         os_unfair_lock_unlock(lock)
 
         jitterLock.withLock { state in
@@ -134,6 +153,7 @@ public final class AudioOutputEngine: @unchecked Sendable {
         }
         audioEngine.attach(node)
         audioEngine.connect(node, to: audioEngine.mainMixerNode, format: format)
+        Self.requestSmallIOBuffer(for: audioEngine, sampleRate: sr)
 
         let observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
@@ -145,9 +165,11 @@ public final class AudioOutputEngine: @unchecked Sendable {
 
         do {
             try audioEngine.start()
+            let presentation = audioEngine.outputNode.presentationLatency
             var staleEngine: AVAudioEngine?
             var staleObserver: NSObjectProtocol?
             os_unfair_lock_lock(lock)
+            devicePresentationLatency = presentation.isFinite ? max(0, presentation) : 0
             if isActive {
                 staleEngine = engine
                 staleObserver = configObserver
@@ -231,6 +253,58 @@ public final class AudioOutputEngine: @unchecked Sendable {
         updateJitterEstimate(arrival: now, frames: frames, sampleRate: sr)
     }
 
+    /// Feeds the measured video latency (complete frame received → on screen), in seconds.
+    /// Audio is then played with the same delay after arrival, so sound and picture line up.
+    public func setVideoLatency(_ seconds: Double) {
+        os_unfair_lock_lock(lock)
+        if seconds > 0.001, seconds < 1 {
+            videoLatency = seconds
+            videoLatencyUpdatedAt = CACurrentMediaTime()
+        } else {
+            videoLatency = 0
+        }
+        os_unfair_lock_unlock(lock)
+    }
+
+    public func diagnostics() -> AudioDiagnostics {
+        os_unfair_lock_lock(lock)
+        defer { os_unfair_lock_unlock(lock) }
+        var d = stats
+        d.jitterTargetMs = Double(jitterTargetFrames) / sampleRate * 1000
+        d.deviceLatencyMs = devicePresentationLatency * 1000
+        d.ioBufferMs = Double(ioBufferFrames) / sampleRate * 1000
+        d.sampleRate = sampleRate
+        return d
+    }
+
+    /// Asks the output device for a 256-frame I/O buffer (≈5 ms at 48 kHz) when it allows it.
+    /// macOS keeps the smallest size any app asked for; Bluetooth outputs keep their own.
+    private static func requestSmallIOBuffer(for engine: AVAudioEngine, sampleRate: Double) {
+        guard let unit = engine.outputNode.audioUnit else { return }
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, &size) == noErr,
+              device != 0 else { return }
+        var rangeAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSizeRange,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var range = AudioValueRange()
+        var rangeSize = UInt32(MemoryLayout<AudioValueRange>.size)
+        guard AudioObjectGetPropertyData(device, &rangeAddress, 0, nil, &rangeSize, &range) == noErr else { return }
+        let wanted = UInt32(max(256, Int(range.mMinimum.rounded(.up))))
+        guard Double(wanted) <= range.mMaximum else { return }
+        var current = UInt32(0)
+        var currentSize = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyBufferFrameSize,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        if AudioObjectGetPropertyData(device, &address, 0, nil, &currentSize, &current) == noErr, current <= wanted { return }
+        var value = wanted
+        _ = AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+    }
+
     public func stop() {
         os_unfair_lock_lock(lock)
         isActive = false
@@ -310,9 +384,18 @@ public final class AudioOutputEngine: @unchecked Sendable {
         lastRenderFrames = frames
         let sr = sampleRate
 
+        ioBufferFrames = frames
+        // Silence that delays audio running ahead of the picture: nothing is consumed meanwhile.
+        if holdRemainingFrames > 0 {
+            holdRemainingFrames = max(0, holdRemainingFrames - frames)
+            if holdRemainingFrames == 0 { fadeInRemaining = Self.fadeFrames }
+            return
+        }
+
         if underrunBoostFrames > 0 {
             boostDecayAccumulator += frames
-            let renderedPerReleasedFrame = 4_000
+            // An underrun adds 8 ms of margin, given back over ~3 s (was ~40 s per 8 ms, up to 5 min).
+            let renderedPerReleasedFrame = 400
             if boostDecayAccumulator >= renderedPerReleasedFrame {
                 let released = boostDecayAccumulator / renderedPerReleasedFrame
                 underrunBoostFrames = max(0, underrunBoostFrames - released)
@@ -320,7 +403,14 @@ public final class AudioOutputEngine: @unchecked Sendable {
             }
         }
 
-        let startThreshold = min(cap / 2, jitterTargetFrames + underrunBoostFrames)
+        let videoKnown = videoLatency > 0 && CACurrentMediaTime() - videoLatencyUpdatedAt < 3
+        let deviceLatency = devicePresentationLatency + Double(frames) / sr
+        var startThreshold = min(cap / 2, jitterTargetFrames + underrunBoostFrames)
+        if videoKnown {
+            // Start with as much audio queued as the picture is delayed (never less than the jitter margin).
+            let syncFrames = Int((videoLatency - deviceLatency) * sr)
+            startThreshold = min(Int(sr * Self.maxDelaySeconds), max(startThreshold, syncFrames))
+        }
         if !playing {
             guard fillFrames >= startThreshold else { return }
             let excess = fillFrames - startThreshold
@@ -333,27 +423,39 @@ public final class AudioOutputEngine: @unchecked Sendable {
             pendingSkipFrames = 0
             windowMinLevel = Int.max
             windowRenderedFrames = 0
+            windowLevelSum = 0
             playing = true
             fadeInRemaining = Self.fadeFrames
         }
 
         windowMinLevel = min(windowMinLevel, fillFrames)
         windowRenderedFrames += frames
+        windowLevelSum += Double(fillFrames) * Double(frames)
         if windowRenderedFrames >= Int(sr) {
             let desiredLow = frames + max(Int(sr * 0.006), jitterTargetFrames / 6) + underrunBoostFrames
-            let error = windowMinLevel - desiredLow
-            if error > Int(sr * 0.06) {
-                pendingSkipFrames = error - Int(sr * 0.02)
-                rate = 1.0
-            } else if error > Int(sr * 0.004) {
-                rate = 1.0 + min(Self.maxRateDeviation, Double(error) / sr * 0.15)
-            } else if error < Int(sr * 0.001) {
-                rate = 1.0 - min(Self.maxRateDeviation, Double(-error) / sr * 0.3 + 0.002)
-            } else {
-                rate = 1.0
+            let averageLevel = windowLevelSum / Double(windowRenderedFrames)
+            let decision = AudioDriftCorrector.decide(
+                sampleRate: sr,
+                minLevel: windowMinLevel,
+                averageLevel: averageLevel,
+                floorLevel: desiredLow,
+                maxLevel: min(cap / 2, Int(sr * Self.maxDelaySeconds)),
+                deviceLatency: deviceLatency,
+                videoLatency: videoKnown ? videoLatency : nil,
+                maxRateDeviation: Self.maxRateDeviation)
+            switch decision.action {
+            case .none: rate = 1.0
+            case .rate(let r): rate = r
+            case .skip(let n): pendingSkipFrames = n; rate = 1.0; stats.corrections += 1
+            case .hold(let n): pendingHoldFrames = n; rate = 1.0; stats.corrections += 1
             }
+            stats.bufferedMs = averageLevel / sr * 1000
+            stats.avDriftMs = decision.driftSeconds.map { $0 * 1000 }
+            stats.videoLatencyMs = videoKnown ? videoLatency * 1000 : nil
+            stats.playbackRate = rate
             windowMinLevel = Int.max
             windowRenderedFrames = 0
+            windowLevelSum = 0
         }
 
         let gain = isMuted ? Float(0) : volume
@@ -371,18 +473,23 @@ public final class AudioOutputEngine: @unchecked Sendable {
                 skip = pendingSkipFrames
             }
             pendingSkipFrames = 0
+            // Starting a hold: fade the next few samples out, then play silence (see top of render).
+            let startingHold = pendingHoldFrames > 0 && skip == 0
+            let limit = startingHold ? min(frames, Self.fadeFrames) : frames
 
             var produced = 0
             var position = readFrac
             let step = skip > 0 ? 1.0 : rate
-            while produced < frames {
+            while produced < limit {
                 let i = Int(position)
                 let frac = Float(position - Double(i))
                 let needed = skip > 0 ? i + skip + 1 : i + 1
                 if needed >= fillFrames { break }
 
                 var envelope: Float = 1
-                if fadeInRemaining > 0 {
+                if startingHold {
+                    envelope = Float(limit - produced) / Float(limit + 1)
+                } else if fadeInRemaining > 0 {
                     envelope = Float(Self.fadeFrames - fadeInRemaining + 1) / Float(Self.fadeFrames)
                     fadeInRemaining -= 1
                 }
@@ -409,7 +516,12 @@ public final class AudioOutputEngine: @unchecked Sendable {
             readFrame = (readFrame + used) % cap
             fillFrames -= used
 
-            if produced < frames {
+            if startingHold && produced == limit {
+                holdRemainingFrames = max(0, pendingHoldFrames - (frames - produced))
+                pendingHoldFrames = 0
+                if holdRemainingFrames == 0 { fadeInRemaining = Self.fadeFrames }
+            } else if produced < frames {
+                stats.underruns += 1
                 let fade = min(Self.fadeFrames, produced)
                 for c in 0..<min(ch, abl.count) {
                     guard let dst = abl[c].mData?.assumingMemoryBound(to: Float.self) else { continue }
@@ -422,5 +534,100 @@ public final class AudioOutputEngine: @unchecked Sendable {
                 underrunBoostFrames = min(Int(sr * 0.08), underrunBoostFrames + Int(sr * 0.008))
             }
         }
+    }
+}
+
+/// Live audio figures for the diagnostics overlay.
+public struct AudioDiagnostics: Sendable, Equatable {
+    /// Average audio queued in the jitter buffer over the last second (measured).
+    public var bufferedMs: Double = 0
+    /// Jitter margin wanted from the measured packet arrival spread.
+    public var jitterTargetMs: Double = 0
+    /// Output latency reported by macOS for the current device (Bluetooth outputs are high).
+    public var deviceLatencyMs: Double = 0
+    /// Size of one render cycle of the output device.
+    public var ioBufferMs: Double = 0
+    public var sampleRate: Double = 0
+    /// Video latency the audio is aligned on (nil while it is unknown, e.g. HDR10 path).
+    public var videoLatencyMs: Double?
+    /// Audio delay − video delay after arrival (positive: sound late). Estimated: assumes the console
+    /// sends sound and picture of the same instant together (the stream carries no shared clock).
+    public var avDriftMs: Double?
+    /// Playback speed used to catch up drift (1 = normal, max ±0.6 %).
+    public var playbackRate: Double = 1
+    /// Times the buffer ran dry (each one is an audible gap).
+    public var underruns = 0
+    /// Large corrections (skip of late audio or short silence to wait for the picture).
+    public var corrections = 0
+
+    public init() {}
+}
+
+/// Decides, once per second, how the audio queue should move: keep sound aligned with the picture
+/// (both delayed by the same amount after arrival) without letting the queue drop under the jitter margin.
+public enum AudioDriftCorrector {
+    public enum Action: Equatable {
+        case none
+        /// Play slightly faster (> 1) or slower (< 1).
+        case rate(Double)
+        /// Drop this many frames at once (cross-faded): audio far behind.
+        case skip(Int)
+        /// Insert this many frames of silence (faded): audio far ahead of the picture.
+        case hold(Int)
+    }
+
+    /// Sound is allowed to trail the picture by up to this much (it is far less noticeable than leading).
+    static let lateTolerance = 0.030
+    static let earlyTolerance = 0.015
+    /// Where corrections aim: sound a hair behind the picture.
+    static let driftTarget = 0.005
+    static let bigStep = 0.060
+
+    public static func decide(
+        sampleRate sr: Double,
+        minLevel: Int,
+        averageLevel: Double,
+        floorLevel: Int,
+        maxLevel: Int,
+        deviceLatency: Double,
+        videoLatency: Double?,
+        maxRateDeviation: Double
+    ) -> (action: Action, driftSeconds: Double?) {
+        let removable = minLevel - floorLevel // frames that can go without risking a gap
+        let big = Int(sr * bigStep)
+
+        func speedUp(_ frames: Int) -> Action {
+            if frames > big { return .skip(frames - Int(sr * 0.010)) }
+            if frames > Int(sr * 0.004) { return .rate(1.0 + min(maxRateDeviation, Double(frames) / sr * 0.15)) }
+            return .none
+        }
+        func protectFloor() -> Action? {
+            guard removable < Int(sr * 0.001) else { return nil }
+            return .rate(1.0 - min(maxRateDeviation, Double(-removable) / sr * 0.3 + 0.002))
+        }
+
+        guard let video = videoLatency else {
+            // No picture timing: keep the queue as short as the jitter allows (lowest latency).
+            if let p = protectFloor() { return (p, nil) }
+            if removable > big { return (.skip(removable - Int(sr * 0.020)), nil) }
+            return (speedUp(removable), nil)
+        }
+
+        let audioLatency = averageLevel / sr + deviceLatency
+        let drift = audioLatency - video
+        if let p = protectFloor() { return (p, drift) }
+        if drift > lateTolerance {
+            let wanted = Int((drift - driftTarget) * sr)
+            return (speedUp(min(wanted, removable)), drift)
+        }
+        if drift < -earlyTolerance {
+            let room = max(0, maxLevel - Int(averageLevel.rounded()))
+            let wanted = min(Int((driftTarget - drift) * sr), room)
+            if wanted > big { return (.hold(wanted), drift) }
+            if wanted > Int(sr * 0.002) {
+                return (.rate(1.0 - min(maxRateDeviation, Double(wanted) / sr * 0.3 + 0.002)), drift)
+            }
+        }
+        return (.none, drift)
     }
 }

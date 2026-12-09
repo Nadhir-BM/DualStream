@@ -565,3 +565,49 @@ public enum DSSeq32 {
     @inline(__always) public static func lessOrEqual(_ a: UInt32, _ b: UInt32) -> Bool { a == b || lessThan(a, b) }
     @inline(__always) public static func greaterOrEqual(_ a: UInt32, _ b: UInt32) -> Bool { a == b || greaterThan(a, b) }
 }
+
+
+/// Smoothed round-trip time and its variation (RFC 6298), from real request → acknowledgement pairs.
+public struct DSRTTEstimator: Sendable, Equatable {
+    public private(set) var samples = 0
+    /// Smoothed RTT in milliseconds (0 until the first sample).
+    public private(set) var smoothedMs: Double = 0
+    /// Mean deviation of the RTT in milliseconds: the network jitter seen by the control channel.
+    public private(set) var variationMs: Double = 0
+    public private(set) var lastMs: Double = 0
+
+    public init() {}
+
+    public mutating func add(sampleNs: UInt64) {
+        let ms = Double(sampleNs) / 1_000_000
+        guard ms > 0, ms < 5_000 else { return }
+        lastMs = ms
+        if samples == 0 {
+            smoothedMs = ms
+            variationMs = ms / 2
+        } else {
+            variationMs = 0.75 * variationMs + 0.25 * abs(smoothedMs - ms)
+            smoothedMs = 0.875 * smoothedMs + 0.125 * ms
+        }
+        samples += 1
+    }
+}
+
+/// Measured figures of the controller path, from the moment the session receives a new controller
+/// state to the moment its datagram left the socket.
+public struct DSInputPathStats: Sendable, Equatable {
+    /// Controller states received by the session per second.
+    public var inputEventsPerSecond: Double = 0
+    /// Button / trigger / touch packets (sent as soon as they change) per second.
+    public var historyPacketsPerSecond: Double = 0
+    /// Stick / motion packets per second (125 Hz cadence + immediate send on change).
+    public var statePacketsPerSecond: Double = 0
+    /// New state received → button packet handed to the socket, smoothed (µs).
+    public var processingMicros: Double = 0
+    /// Worst value of the above over the last second (µs).
+    public var processingMaxMicros: Double = 0
+    /// Datagrams the socket refused (Wi-Fi queue full, interface down…), since the session started.
+    public var sendFailures: UInt64 = 0
+
+    public init() {}
+}

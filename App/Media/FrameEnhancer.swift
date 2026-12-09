@@ -1654,6 +1654,12 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         cb.commit()
     }
 
+    /// Complete frame received → on screen, smoothed, in milliseconds (0 until measured).
+    public var measuredLatencyMs: Double {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return emaLatencyMs
+    }
+
     /// Live measurements of the Metal presentation path (for the diagnostics overlay).
     public var diagnostics: PresenterDiagnostics {
         os_unfair_lock_lock(lock)
