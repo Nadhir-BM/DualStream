@@ -4,10 +4,15 @@ import DualStreamKit
 
 public enum StudioSection: String, CaseIterable, Identifiable {
     case consoles = "Consoles"
-    case video = "Vidéo"
-    case audioInput = "Audio & Manette"
-    case controls = "Touches"
     case psnAccount = "Compte PSN"
+    case general = "Général"
+    case video = "Vidéo"
+    case performance = "Performances"
+    case audio = "Audio"
+    case network = "Réseau"
+    case controller = "Manette"
+    case controls = "Touches"
+    case advanced = "Avancé"
     case appearance = "Langue & Style"
     case updates = "Mises à jour"
     case diagnostics = "Diagnostic"
@@ -20,15 +25,38 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     public var iconName: String {
         switch self {
         case .consoles: return "gamecontroller.fill"
-        case .video: return "sparkles.tv.fill"
-        case .audioInput: return "waveform.and.mic"
-        case .controls: return "keyboard"
         case .psnAccount: return "person.crop.circle.badge.checkmark"
+        case .general: return "gearshape.fill"
+        case .video: return "sparkles.tv.fill"
+        case .performance: return "speedometer"
+        case .audio: return "speaker.wave.2.fill"
+        case .network: return "wifi"
+        case .controller: return "gamecontroller"
+        case .controls: return "keyboard"
+        case .advanced: return "slider.horizontal.3"
         case .appearance: return "app.badge.fill"
         case .updates: return "arrow.down.circle.fill"
         case .diagnostics: return "waveform.path.ecg.rectangle"
         }
     }
+
+    /// Settings category reset by this section's "Réinitialiser" button.
+    public var category: SettingsCategory? {
+        switch self {
+        case .general: return .general
+        case .video: return .video
+        case .performance: return .performance
+        case .audio: return .audio
+        case .network: return .network
+        case .controller: return .controller
+        case .advanced: return .advanced
+        default: return nil
+        }
+    }
+
+    static let playGroup: [StudioSection] = [.consoles, .psnAccount]
+    static let settingsGroup: [StudioSection] = [.general, .video, .performance, .audio, .network, .controller, .controls, .advanced]
+    static let appGroup: [StudioSection] = [.appearance, .updates, .diagnostics]
 }
 
 public struct StudioWorkspaceView: View {
@@ -46,6 +74,8 @@ public struct StudioWorkspaceView: View {
     @State private var manualTargetMAC: Data? = nil
     @State private var showPSNSheet = false
     @State private var logSearchText = ""
+    @State private var newConfigurationName = ""
+    @State private var confirmRestoreAll = false
 
     public init() {}
 
@@ -81,27 +111,16 @@ public struct StudioWorkspaceView: View {
     // MARK: - Sidebar
 
     private var sidebar: some View {
-        List(StudioSection.allCases, selection: $selectedSection) { section in
-            HStack(spacing: 10) {
-                Image(systemName: section.iconName)
-                    .frame(width: 18)
-                Text(section.title)
-                Spacer()
-                if section == .consoles && !appState.consoleCards.isEmpty {
-                    Text("\(appState.consoleCards.count)")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
-                }
-                if section == .updates && updateManager.state.hasUpdateAvailable {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 8, height: 8)
-                }
+        List(selection: $selectedSection) {
+            Section {
+                ForEach(StudioSection.playGroup) { sidebarRow($0) }
             }
-            .tag(section)
-            .padding(.vertical, 2)
+            Section("Réglages") {
+                ForEach(StudioSection.settingsGroup.filter { $0 != .advanced || appState.settings.preferences.advancedSettings }) { sidebarRow($0) }
+            }
+            Section("Application") {
+                ForEach(StudioSection.appGroup) { sidebarRow($0) }
+            }
         }
         .listStyle(.sidebar)
         .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 250)
@@ -124,28 +143,113 @@ public struct StudioWorkspaceView: View {
         }
     }
 
+    private func sidebarRow(_ section: StudioSection) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: section.iconName)
+                .frame(width: 18)
+            Text(section.title)
+            Spacer()
+            if section == .consoles && !appState.consoleCards.isEmpty {
+                Text("\(appState.consoleCards.count)")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: Capsule())
+            }
+            if section == .updates && updateManager.state.hasUpdateAvailable {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 8, height: 8)
+            }
+        }
+        .tag(section)
+        .padding(.vertical, 2)
+    }
+
     // MARK: - Detail Switcher
 
     @ViewBuilder
     private var detailContent: some View {
-        switch selectedSection {
-        case .consoles:
-            consolesView
-        case .video:
-            videoSettingsView
-        case .audioInput:
-            audioAndControllerView
-        case .controls:
-            ControlsMappingView()
-        case .psnAccount:
-            psnAccountView
-        case .appearance:
-            appearanceSettingsView
-        case .updates:
-            updatesView
-        case .diagnostics:
-            diagnosticsView
+        Group {
+            switch selectedSection {
+            case .consoles:
+                consolesView
+            case .psnAccount:
+                psnAccountView
+            case .general:
+                generalSettingsView
+            case .video:
+                videoSettingsView
+            case .performance:
+                performanceSettingsView
+            case .audio:
+                audioSettingsView
+            case .network:
+                networkSettingsView
+            case .controller:
+                controllerSettingsView
+            case .controls:
+                ControlsMappingView()
+            case .advanced:
+                advancedSettingsView
+            case .appearance:
+                appearanceSettingsView
+            case .updates:
+                updatesView
+            case .diagnostics:
+                diagnosticsView
+            }
         }
+        .toolbar {
+            if StudioSection.settingsGroup.contains(selectedSection) {
+                ToolbarItem(placement: .primaryAction) {
+                    Picker("Niveau de détail", selection: advancedModeBinding) {
+                        Text("Simple").tag(false)
+                        Text("Avancé").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .help(L("Simple : les réglages essentiels. Avancé : tous les réglages techniques."))
+                }
+            }
+        }
+    }
+
+    private var advancedModeBinding: Binding<Bool> {
+        Binding(
+            get: { appState.settings.preferences.advancedSettings },
+            set: { on in
+                appState.settings.preferences.advancedSettings = on
+                if !on && selectedSection == .advanced { selectedSection = .general }
+            }
+        )
+    }
+
+    private var isAdvanced: Bool { appState.settings.preferences.advancedSettings }
+
+    /// "Réinitialiser cette catégorie" (undoable with "Revenir à la configuration précédente", in Général).
+    @ViewBuilder
+    private func resetSection(_ section: StudioSection) -> some View {
+        if let category = section.category {
+            Section {
+                HStack {
+                    Text("Remet les valeurs par défaut de cette page. Annulable depuis Général › Revenir à la configuration précédente.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Réinitialiser « %@ »", section.title)) {
+                        appState.settings.restoreDefaults([category])
+                    }
+                }
+            }
+        }
+    }
+
+    /// Caption under a setting.
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - 1. Consoles Dashboard
@@ -550,131 +654,365 @@ public struct StudioWorkspaceView: View {
 
     // MARK: - 2. Video & Codec Settings
 
-    private var videoSettingsView: some View {
-        Form {
-            Section("Qualité de l'image") {
-                Toggle(isOn: $appState.settings.preferences.useAutomaticQuality) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Automatique (recommandé)").font(.headline)
-                        Text("DualStream choisit la meilleure qualité selon votre connexion pour éviter les saccades.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .toggleStyle(.switch)
+    // MARK: - 2. Général (recommendation, behaviour, saved configurations, resets)
 
-                if appState.settings.preferences.useAutomaticQuality {
-                    let ps5 = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
-                    let ps4 = appState.settings.effectiveVideoProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork)
-                    LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? L("Câble Ethernet") : "Wi-Fi")
-                    let fps = ps5.frameRate.displayName
-                    LabeledContent("PS5", value: "\(ps5.resolution.displayName) • \(fps) • \(ps5.bitrateKbps / 1000) Mbps")
-                    LabeledContent("PS4", value: "\(ps4.resolution.displayName) • \(fps) • \(ps4.bitrateKbps / 1000) Mbps")
-                }
-            }
-
-            videoQualitySection
-
-            smoothnessSection
-
-            if !appState.settings.preferences.useAutomaticQuality {
-            Section("Préréglages") {
-                ForEach(MacPerformancePreset.allCases) { preset in
-                    let isActive = appState.settings.matchingPreset == preset
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(preset.title).font(.headline)
-                            Text(preset.summary).font(.caption).foregroundStyle(.secondary)
+    private var generalSettingsView: some View {
+        let prefs = appState.settings.preferences
+        let caps = MacVideoCapabilities.current
+        let display = DisplayInfo.primary
+        let rec = prefs.recommendation
+        return Form {
+            Section {
+                LabeledContent("Mac détecté", value: caps.summary)
+                LabeledContent("Écran", value: L("%@ • %ld Hz (bureau rendu en %@)", pixelSize(display.panelWidth, display.panelHeight),
+                                                  display.maxFPS, pixelSize(display.backingWidth, display.backingHeight)))
+                LabeledContent("Recommandé", value: L("Sortie %@ • profil %@ • performances automatiques", Self.outputName(rec.output, display: display), rec.profile.label))
+                caption(rec.reason + " " + L("C'est un point de départ, pas une garantie : si le Mac n'arrive pas à suivre en jeu, la résolution automatique baisse et cette mesure est retenue."))
+                HStack {
+                    if appState.settings.isRecommendedConfiguration {
+                        Label("Configuration recommandée active", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Button("Appliquer la configuration recommandée") {
+                            appState.settings.applyRecommendedConfiguration()
                         }
-                        Spacer()
-                        if isActive {
-                            Label("Actif", systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .labelStyle(.titleAndIcon)
-                        } else {
-                            Button("Choisir") {
-                                appState.settings.applyPerformancePreset(preset)
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                        .buttonStyle(.borderedProminent)
                     }
-                    .padding(.vertical, 4)
+                    Spacer()
+                    Button("Revenir à la configuration précédente") {
+                        appState.settings.restorePreviousConfiguration()
+                    }
+                    .disabled(!appState.settings.canRestorePreviousConfiguration)
                 }
+                caption(L("Appliquer la recommandation règle la qualité vidéo, la résolution de sortie et les performances sur « Automatique ». Vous pouvez ensuite tout personnaliser."))
+            } header: {
+                Text("Recommandation pour ce Mac")
             }
 
-            Section("Réglages avancés PlayStation 5") {
-                Picker("Codec vidéo", selection: $appState.settings.preferences.localPS5Profile.codec) {
-                    ForEach(DSVideoCodec.allCases) { codec in
-                        Text(codec.displayName).tag(codec)
-                    }
-                }
-                Picker("Résolution", selection: $appState.settings.preferences.localPS5Profile.resolution) {
-                    ForEach(DSResolutionPreset.allCases) { res in
-                        Text(res.displayName).tag(res)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Débit cible (Bitrate)")
-                        Spacer()
-                        Text("\(appState.settings.preferences.localPS5Profile.bitrateKbps / 1000) Mbps")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(appState.settings.preferences.localPS5Profile.bitrateKbps) },
-                            set: { appState.settings.preferences.localPS5Profile.bitrateKbps = UInt32($0) }
-                        ),
-                        in: 6_000...50_000,
-                        step: 1_000
-                    )
-                }
-            }
-
-            Section("Réglages avancés PlayStation 4") {
-                Picker("Résolution PS4", selection: $appState.settings.preferences.localPS4Profile.resolution) {
-                    ForEach(DSResolutionPreset.allCases) { res in
-                        Text(res.displayName).tag(res)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Débit cible PS4")
-                        Spacer()
-                        Text("\(appState.settings.preferences.localPS4Profile.bitrateKbps / 1000) Mbps")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(appState.settings.preferences.localPS4Profile.bitrateKbps) },
-                            set: { appState.settings.preferences.localPS4Profile.bitrateKbps = UInt32($0) }
-                        ),
-                        in: 4_000...30_000,
-                        step: 1_000
-                    )
-                }
-            }
-            }
-
-            Section("Affichage") {
-                Picker("Mise à l'échelle vidéo", selection: $appState.settings.preferences.displayMode) {
-                    ForEach(VideoDisplayMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                Toggle("Afficher les statistiques (FPS, débit, pertes) pendant le jeu", isOn: $appState.settings.preferences.showHUDStats)
-                Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
-                    .disabled(!appState.settings.preferences.showHUDStats)
+            Section("Pendant le jeu") {
                 Toggle("Ouvrir le jeu en plein écran", isOn: $appState.settings.preferences.startInFullscreen)
                 Toggle("Ouvrir l'accueil PlayStation au lancement", isOn: $appState.settings.preferences.openHomeOnConnect)
                 Toggle("Empêcher la mise en veille du Mac pendant le jeu", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
-                Toggle("Redemander une image complète si le décodage échoue", isOn: $appState.settings.preferences.requestIDROnFECFailure)
+                Toggle("Afficher les statistiques (FPS, débit, pertes) pendant le jeu", isOn: $appState.settings.preferences.showHUDStats)
+                Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
+                    .disabled(!prefs.showHUDStats)
             }
+
+            Section {
+                HStack {
+                    TextField("Nom de la configuration", text: $newConfigurationName)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Enregistrer la configuration actuelle") {
+                        appState.settings.saveConfiguration(named: newConfigurationName)
+                        newConfigurationName = ""
+                    }
+                }
+                if prefs.savedConfigurations.isEmpty {
+                    caption(L("Aucune configuration enregistrée. Une configuration garde tous vos réglages (vidéo, performances, audio, réseau, manette), sans vos consoles ni votre compte PSN."))
+                } else {
+                    ForEach(prefs.savedConfigurations) { config in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(config.name)
+                                Text(config.date.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Appliquer") { appState.settings.applySavedConfiguration(config) }
+                            Button(role: .destructive) {
+                                appState.settings.deleteSavedConfiguration(config)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .help(L("Supprimer"))
+                        }
+                    }
+                }
+            } header: {
+                Text("Mes configurations")
+            }
+
+            Section {
+                HStack {
+                    caption(L("Remet tous les réglages par défaut. Vos consoles, votre compte PSN et la langue sont conservés. Annulable avec « Revenir à la configuration précédente »."))
+                    Spacer()
+                    Button("Restaurer tous les réglages…", role: .destructive) {
+                        confirmRestoreAll = true
+                    }
+                }
+            }
+            .confirmationDialog("Restaurer tous les réglages par défaut ?", isPresented: $confirmRestoreAll) {
+                Button("Restaurer", role: .destructive) {
+                    appState.settings.restoreDefaults(Set(SettingsCategory.allCases))
+                }
+            } message: {
+                Text("Vos consoles, votre compte PSN et la langue sont conservés.")
+            }
+
+            resetSection(.general)
+        }
+        .formStyle(.grouped)
+        .navigationTitle(L("Général"))
+    }
+
+    // MARK: - 2b. Vidéo
+
+    private var videoSettingsView: some View {
+        Form {
+            videoQualitySection
+            pictureChainSection
+            if isAdvanced {
+                imageProcessingSection
+                streamRequestSection
+            }
+            resetSection(.video)
         }
         .formStyle(.grouped)
         .navigationTitle(L("Vidéo"))
+    }
+
+    // MARK: - 2c. Performances
+
+    private var performanceSettingsView: some View {
+        let prefs = appState.settings.preferences
+        let current = appState.settings.performancePriority
+        return Form {
+            Section {
+                Picker("Priorité", selection: Binding(
+                    get: { current },
+                    set: { if let p = $0 { appState.settings.setPerformancePriority(p) } }
+                )) {
+                    ForEach(PerformancePriority.allCases) { p in
+                        Text(p == .automatic ? L("%@ (recommandé)", p.label) : p.label).tag(Optional(p))
+                    }
+                    if current == nil {
+                        Text("Personnalisé").tag(PerformancePriority?.none)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+                caption(current?.summary ?? L("Réglages modifiés à la main en mode Avancé."))
+                LabeledContent("Résultat", value: fpsResultText)
+                Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
+                caption(L("Affiche en jeu les mesures réelles : résolutions, FPS reçus et affichés, images perdues, temps de décodage et de rendu GPU, processeur, mémoire, latence réseau, synchronisation audio/vidéo."))
+            } header: {
+                Text("Fluidité et réactivité")
+            } footer: {
+                Text("Aucune de ces options ne baisse la résolution ou le débit du flux envoyé par la console.")
+            }
+
+            if isAdvanced {
+                smoothnessSection
+                Section {
+                    Toggle("Abaisser la résolution de sortie automatique si le GPU sature", isOn: $appState.settings.preferences.allowOutputStepDown)
+                    caption(L("Seulement avec la résolution de sortie « Automatique » : si le GPU dépasse 80 % du temps d'un rafraîchissement et que des images sont abandonnées pendant 3 s, la sortie baisse d'un cran. Le flux de la console n'est jamais touché."))
+                    if prefs.measuredOutputCeiling > 0 {
+                        HStack {
+                            caption(L("Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique.", String(prefs.measuredOutputCeiling)))
+                            Spacer()
+                            Button("Oublier cette mesure") {
+                                appState.settings.preferences.measuredOutputCeiling = 0
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                } header: {
+                    Text("Adaptation automatique")
+                }
+                Section {
+                    let caps = MacVideoCapabilities.current
+                    LabeledContent("Décodage", value: L("Matériel (VideoToolbox), zéro copie vers Metal"))
+                    caption(L("Le décodage logiciel n'est pas proposé : sur Apple Silicon il serait plus lent, plus gourmand en énergie et n'améliorerait pas l'image."))
+                    LabeledContent("GPU", value: caps.summary)
+                    LabeledContent("MetalFX spatial", value: caps.metalFXSpatial ? L("disponible") : L("indisponible (FSR 1 utilisé)"))
+                    LabeledContent("Image affichée", value: L("10 bits par couleur (bgr10a2), espace sRGB, 3 images en file au plus"))
+                    LabeledContent("Passes GPU par image", value: "\(MetalImagePipeline.passCount(prefs.frameEnhancement, upscaling: true))")
+                } header: {
+                    Text("Traitement")
+                }
+            }
+            resetSection(.performance)
+        }
+        .formStyle(.grouped)
+        .navigationTitle(L("Performances"))
+    }
+
+    private var fpsResultText: String {
+        let prefs = appState.settings.preferences
+        let streamFPS = (prefs.lowLatencyMode ? DSFrameRatePreset.fps60 : prefs.streamFrameRate).rawValue
+        let maxHz = screenMaxFPS
+        let multiplier = prefs.frameEnhancement.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: maxHz)
+        return prefs.frameGeneration != .off && multiplier > 1
+            ? L("%ld FPS reçus → %ld FPS affichés (×%ld)", streamFPS, streamFPS * multiplier, multiplier)
+            : L("%ld FPS reçus → %ld FPS affichés", streamFPS, min(streamFPS, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : maxHz))
+    }
+
+    // MARK: - 3. Audio
+
+    private var audioSettingsView: some View {
+        let prefs = appState.settings.preferences
+        let a = appState.audioDiagnostics
+        return Form {
+            Section("Son") {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Volume de sortie")
+                        Spacer()
+                        Text("\(Int(prefs.audioVolume * 100))%")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $appState.settings.preferences.audioVolume, in: 0...1.5, step: 0.05)
+                    caption(L("Au-delà de 100 %, le son est amplifié par le Mac."))
+                }
+                Toggle("Activer le microphone au démarrage de la session", isOn: $appState.settings.preferences.enableMicrophone)
+            }
+
+            Section {
+                LabeledContent("Synchronisation audio/vidéo", value: L("Automatique"))
+                caption(L("Le son est aligné en continu sur le retard mesuré de l'image, par de très légers changements de vitesse (±0,6 % au plus), sans retard fixe ajouté."))
+                if appState.isStreaming {
+                    if let drift = a.avDriftMs {
+                        LabeledContent("État", value: L("son %+.0f ms par rapport à l'image (estimé) • vitesse %+.2f %%", drift, (a.playbackRate - 1) * 100))
+                    } else {
+                        LabeledContent("État", value: L("inactive (latence image non mesurée, par exemple en HDR10)"))
+                    }
+                    LabeledContent("Sortie macOS", value: String(format: "%.0f ms", a.deviceLatencyMs))
+                }
+            } header: {
+                Text("Synchronisation")
+            }
+
+            if isAdvanced {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Tampon audio minimal")
+                            Spacer()
+                            Text(L("%ld éch. (%ld ms)", prefs.audioBufferFrames, prefs.audioBufferFrames / 48))
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { Double(appState.settings.preferences.audioBufferFrames) },
+                                set: { appState.settings.preferences.audioBufferFrames = Int($0) }
+                            ),
+                            in: 240...2400,
+                            step: 240
+                        )
+                        caption(L("DualStream mesure les retards du réseau et agrandit ce tampon tout seul quand il le faut (Wi-Fi, AirDrop), puis le réduit dès que la connexion redevient stable. Plus petit = moins de retard, plus de risque de coupures."))
+                    }
+                } header: {
+                    Text("Tampon et latence")
+                }
+            }
+            resetSection(.audio)
+        }
+        .formStyle(.grouped)
+        .navigationTitle(L("Audio"))
+    }
+
+    // MARK: - 3b. Réseau
+
+    private var networkSettingsView: some View {
+        let prefs = appState.settings.preferences
+        let ps5 = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
+        return Form {
+            Section {
+                LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? L("Câble Ethernet") : "Wi-Fi")
+                LabeledContent("Optimisation réseau", value: prefs.useAutomaticQuality
+                    ? L("Automatique (PS5 : %ld Mbps)", Int(ps5.bitrateKbps / 1000))
+                    : L("Manuelle (Vidéo › Flux demandé à la console)"))
+                caption(L("En automatique, le débit demandé à la console dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
+                Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
+                    Text("Couper AirDrop / Handoff pendant le jeu en Wi-Fi")
+                }
+                caption(L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. DualStream les coupe au lancement du jeu (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture."))
+                if appState.isStreaming, let rtt = appState.roundTripIfMeasured {
+                    LabeledContent("Latence réseau", value: L("%.1f ms • gigue %.1f ms", rtt.smoothedMs, rtt.variationMs))
+                }
+            } header: {
+                Text("Connexion")
+            }
+
+            if isAdvanced {
+                Section {
+                    Toggle("Redemander une image complète si le décodage échoue", isOn: $appState.settings.preferences.requestIDROnFECFailure)
+                    caption(L("Quand une image n'a pas pu être reconstruite, la console renvoie une image complète : l'image se répare en une fraction de seconde au lieu de rester abîmée jusqu'à la prochaine image complète."))
+                    Toggle("Adapter le flux à la PS4 détectée", isOn: $appState.settings.preferences.autoDowngradeBitrate)
+                    caption(L("PS4 uniquement : force le H.264 et, sur une PS4 standard (pas Pro), demande 720p, sa limite en Remote Play."))
+                } header: {
+                    Text("Stabilité")
+                }
+            }
+            resetSection(.network)
+        }
+        .formStyle(.grouped)
+        .navigationTitle(L("Réseau"))
+    }
+
+    // MARK: - 3c. Manette
+
+    private var controllerSettingsView: some View {
+        Form {
+            Section("Manette DualSense / DualShock & Clavier") {
+                HStack {
+                    Label("Manettes détectées", systemImage: "gamecontroller")
+                    Spacer()
+                    Text(appState.controllerManager.connectedGamepads.isEmpty
+                         ? L("Aucune (Clavier/Souris actif)")
+                         : appState.controllerManager.connectedGamepads.map(\.name).joined(separator: ", "))
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Activer les fonctions DualSense (vibrations & barre lumineuse)", isOn: $appState.settings.preferences.enableDualSenseFeatures)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Intensité des vibrations")
+                        Spacer()
+                        Text("\(Int(appState.settings.preferences.rumbleIntensity * 100))%")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $appState.settings.preferences.rumbleIntensity, in: 0...1.0, step: 0.1)
+                }
+                Toggle("Activer le clavier distant PlayStation", isOn: $appState.settings.preferences.enableRemoteKeyboard)
+                caption(L("Quand un jeu demande du texte, vous pouvez le taper avec le clavier du Mac."))
+                Button {
+                    selectedSection = .controls
+                } label: {
+                    Label("Personnaliser les touches…", systemImage: "keyboard")
+                }
+            }
+
+            lightBarSection
+
+            resetSection(.controller)
+        }
+        .formStyle(.grouped)
+        .navigationTitle(L("Manette"))
+    }
+
+    // MARK: - 3d. Avancé
+
+    private var advancedSettingsView: some View {
+        Form {
+            Section {
+                Toggle("Journal détaillé (mode verbeux)", isOn: $appState.settings.preferences.verboseLogging)
+                caption(L("Ajoute des détails techniques au journal (onglet Diagnostic). Utile pour signaler un problème ; légèrement plus coûteux."))
+                Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
+                Button {
+                    selectedSection = .diagnostics
+                } label: {
+                    Label("Ouvrir le journal…", systemImage: "list.bullet.rectangle")
+                }
+            } header: {
+                Text("Diagnostic")
+            }
+            resetSection(.advanced)
+        }
+        .formStyle(.grouped)
+        .navigationTitle(L("Avancé"))
     }
 
     // MARK: - Video quality (profiles, output resolution, upscaling, artifact reduction)
@@ -691,45 +1029,22 @@ public struct StudioWorkspaceView: View {
     @ViewBuilder
     private var videoQualitySection: some View {
         let prefs = appState.settings.preferences
-        let q = prefs.resolvedQuality
-        let caps = MacVideoCapabilities.current
         let display = DisplayInfo.primary
         let rec = prefs.recommendation
         let effective = prefs.effectiveOutputResolution
         let presets = VideoQualityAdvisor.availablePresets(displays: DisplayInfo.connected)
-        let outputH = appState.settings.outputHeightForStream()
-        let streamPreview = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
-        let streamH = Int(streamPreview.height)
-        let renderH = Self.renderHeight(stream: streamH, output: outputH, quality: q)
+        let profiles: [VideoQualityProfile] = VideoQualityProfile.allCases.filter { $0 != .custom || prefs.videoQualityProfile == .custom || isAdvanced }
 
         Section {
-            LabeledContent("Mac détecté", value: caps.summary)
-            LabeledContent("Écran", value: L("%@ • %ld Hz (bureau rendu en %@)", pixelSize(display.panelWidth, display.panelHeight),
-                                              display.maxFPS, pixelSize(display.backingWidth, display.backingHeight)))
-            LabeledContent("Recommandé pour ce Mac", value: "\(Self.outputName(rec.output, display: display)) • \(rec.profile.label)")
-            Text(rec.reason)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if prefs.videoQualityProfile != rec.profile || prefs.outputResolution != .automatic {
-                Button("Rétablir les réglages recommandés") {
-                    appState.settings.resetVideoQualityToRecommended()
+            Picker("Qualité vidéo", selection: $appState.settings.preferences.videoQualityProfile) {
+                ForEach(profiles) { profile in
+                    Text(profile == .automatic ? L("Automatique (recommandé : %@)", rec.profile.label) : profile.label).tag(profile)
                 }
             }
-            if prefs.measuredOutputCeiling > 0 {
-                HStack {
-                    Text(L("Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique.", String(prefs.measuredOutputCeiling)))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Oublier cette mesure") {
-                        appState.settings.preferences.measuredOutputCeiling = 0
-                    }
-                    .controlSize(.small)
-                }
-            }
+            caption(prefs.videoQualityProfile.summary)
 
             Picker("Résolution de sortie", selection: $appState.settings.preferences.outputResolution) {
-                Text(L("Automatique (%@)", Self.outputName(prefs.videoQualityProfile == .performance ? effective : rec.output, display: display)))
+                Text(L("Automatique (%@)", Self.outputName(prefs.outputResolution == .automatic ? effective : rec.output, display: display)))
                     .tag(OutputResolution.automatic)
                 Text(L("Native de l'écran (%@)", pixelSize(display.backingWidth, display.backingHeight))).tag(OutputResolution.native)
                 ForEach(presets) { res in
@@ -741,33 +1056,68 @@ public struct StudioWorkspaceView: View {
                         .help("\(size.width)×\(size.height)")
                 }
             }
+            caption(L("Taille de l'image calculée sur le Mac. Elle ne change pas la résolution envoyée par la console."))
             if let picture = effective.pictureSize, let size = effective.size, picture != size {
-                Text(L("Image 16:9 rendue en %@ dans la sortie %@ (bandes noires en haut et en bas).", pixelSize(picture.width, picture.height), pixelSize(size.width, size.height)))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                caption(L("Image 16:9 rendue en %@ dans la sortie %@ (bandes noires en haut et en bas).", pixelSize(picture.width, picture.height), pixelSize(size.width, size.height)))
             }
 
-            LabeledContent("Flux reçu de la console", value: Self.sourceText(appState: appState, prefs: prefs, preview: streamPreview))
-
-            Picker("Profil", selection: $appState.settings.preferences.videoQualityProfile) {
-                ForEach(VideoQualityProfile.allCases) { profile in
-                    Text(profile == rec.profile ? L("%@ — recommandé", profile.label) : profile.label).tag(profile)
+            Picker("Remplissage de la fenêtre", selection: $appState.settings.preferences.displayMode) {
+                ForEach(VideoDisplayMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
                 }
             }
-            Text(prefs.videoQualityProfile.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            caption(L("« Ajuster » garde toute l'image ; « Remplir » coupe les bords ; « Étirer » déforme l'image."))
+        } header: {
+            Text("Qualité")
+        }
+    }
 
-            Picker("Mise à l'échelle", selection: qualityBinding({ $0.upscaler }, { $0.upscaler = $1 })) {
+    /// Received / decoded / rendered / shown resolutions and FPS, kept apart on purpose.
+    @ViewBuilder
+    private var pictureChainSection: some View {
+        let prefs = appState.settings.preferences
+        let q = prefs.resolvedQuality
+        let caps = MacVideoCapabilities.current
+        let display = DisplayInfo.primary
+        let effective = prefs.effectiveOutputResolution
+        let outputH = appState.settings.outputHeightForStream()
+        let streamPreview = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
+        let streamH = Int(streamPreview.height)
+        let renderH = Self.renderHeight(stream: streamH, output: outputH, quality: q)
+
+        Section {
+            LabeledContent("Reçu de la console", value: Self.sourceText(appState: appState, prefs: prefs, preview: streamPreview))
+            LabeledContent("Décodé", value: L("à la résolution reçue, par le décodeur matériel du Mac"))
+            LabeledContent("Rendu sur le Mac", value: q.upscaler == .off
+                ? L("%@p → %@p, agrandissement bicubique", String(streamH), String(outputH))
+                : L("%@p → %@p (×%@), %@", String(streamH), String(renderH), Self.ratioText(stream: streamH, output: renderH),
+                    q.upscaler == .fsr1 || !caps.metalFXSpatial ? "FSR 1" : "MetalFX"))
+            LabeledContent("Affiché", value: L("sortie %@ • %@", Self.outputName(effective, display: display), fpsResultText))
+            let d = appState.presenterDiagnostics
+            if d.processedGPUMs > 0 {
+                LabeledContent("Dernière mesure en jeu", value: L("GPU %.2f ms par image • %@ → %@ (%@)", d.processedGPUMs,
+                                                                   pixelSize(d.sourceWidth, d.sourceHeight), pixelSize(d.renderWidth, d.renderHeight), d.upscalerName))
+            }
+        } header: {
+            Text("Ce que vous voyez")
+        } footer: {
+            Text("Le Remote Play limite le flux de la console à 1080p. Au-delà, l'image est agrandie par le GPU du Mac : c'est plus net à l'écran, mais aucun détail absent du flux n'est recréé, et la génération d'images n'augmente pas le nombre d'images réellement calculées par le jeu.")
+        }
+    }
+
+    @ViewBuilder
+    private var imageProcessingSection: some View {
+        let prefs = appState.settings.preferences
+        let q = prefs.resolvedQuality
+        let caps = MacVideoCapabilities.current
+        Section {
+            Picker("Mise à l'échelle (upscaling spatial)", selection: qualityBinding({ $0.upscaler }, { $0.upscaler = $1 })) {
                 ForEach(VideoUpscaler.allCases) { up in
                     Text(up.label).tag(up)
                         .selectionDisabled(up == .metalFXSpatial && !caps.metalFXSpatial)
                 }
             }
-            Text(q.upscaler.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+            caption(q.upscaler.summary)
             if q.upscaler == .fsr1 {
                 Picker("Niveau FSR", selection: qualityBinding({ $0.fsrLevel }, { $0.fsrLevel = $1 })) {
                     ForEach(FSRQualityLevel.allCases) { level in
@@ -785,39 +1135,98 @@ public struct StudioWorkspaceView: View {
                 }
                 Slider(value: qualityBinding({ Double($0.sharpness) }, { $0.upscalerSharpness = Float($1) }), in: 0...1, step: 0.05)
             }
-
             Picker("Réduction des artefacts de compression", selection: qualityBinding({ $0.artifactReduction }, { $0.artifactReduction = $1 })) {
                 ForEach(ArtifactReductionLevel.allCases) { level in
                     Text(level.label).tag(level)
                 }
             }
+            caption(L("Adoucit les blocs et l'effet d'escalier dans les zones compressées, sans toucher aux contours nets."))
             Picker("Débruitage des zones unies", selection: qualityBinding({ $0.denoise }, { $0.denoise = $1 })) {
                 ForEach(DenoiseLevel.allCases) { level in
                     Text(level.label).tag(level)
                 }
             }
             Toggle("Débruitage temporel (anti-scintillement)", isOn: qualityBinding({ $0.temporalDenoise }, { $0.temporalDenoise = $1 }))
-            Toggle("HDR automatique (PS5, écran HDR détecté)", isOn: $appState.settings.preferences.autoHDR)
-                .disabled(!prefs.useAutomaticQuality)
-            Toggle("Diagnostic vidéo détaillé pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
+            caption(L("Changer une de ces options passe le profil en « Personnalisé ». Toutes sont désactivables et calculées dans les passes GPU existantes."))
+        } header: {
+            Text("Traitement de l'image")
+        } footer: {
+            Text("MetalFX temporel et FSR 2/3 exigent la profondeur et les vecteurs de mouvement du jeu, absents d'un flux vidéo : seuls MetalFX spatial et FSR 1 sont utilisables, et jamais l'un après l'autre. Ces traitements sont ignorés en HDR10.")
+        }
+    }
 
-            LabeledContent("Flux demandé à la PS5", value: prefs.useAutomaticQuality
-                ? "\(streamH)p • \(streamPreview.bitrateKbps / 1000) Mbps • \(streamPreview.codec.shortBadge)"
-                : L("réglage manuel (ci-dessous)"))
-            LabeledContent("Rendu local", value: q.upscaler == .off
-                ? L("%@p → %@p, bicubique dans la passe d'affichage", String(streamH), String(outputH))
-                : L("%@p → %@p (×%@), %@", String(streamH), String(renderH), Self.ratioText(stream: streamH, output: renderH),
-                    q.upscaler == .fsr1 || !caps.metalFXSpatial ? "FSR 1" : "MetalFX"))
-            LabeledContent("Passes GPU par image", value: "\(MetalImagePipeline.passCount(prefs.frameEnhancement, upscaling: renderH > streamH))")
-            let d = appState.presenterDiagnostics
-            if d.processedGPUMs > 0 {
-                LabeledContent("Dernière mesure en jeu", value: L("GPU %.2f ms par image • %@ → %@ (%@)", d.processedGPUMs,
-                                                                   pixelSize(d.sourceWidth, d.sourceHeight), pixelSize(d.renderWidth, d.renderHeight), d.upscalerName))
+    @ViewBuilder
+    private var streamRequestSection: some View {
+        let prefs = appState.settings.preferences
+        Section {
+            Toggle(isOn: $appState.settings.preferences.useAutomaticQuality) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Flux automatique (recommandé)")
+                    caption(L("Résolution, débit et codec choisis selon la connexion pour éviter les saccades."))
+                }
+            }
+            .toggleStyle(.switch)
+            if prefs.useAutomaticQuality {
+                let ps5 = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
+                let ps4 = appState.settings.effectiveVideoProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork)
+                LabeledContent("PS5", value: "\(ps5.resolution.displayName) • \(ps5.frameRate.displayName) • \(ps5.bitrateKbps / 1000) Mbps • \(ps5.codec.shortBadge)")
+                LabeledContent("PS4", value: "\(ps4.resolution.displayName) • \(ps4.frameRate.displayName) • \(ps4.bitrateKbps / 1000) Mbps • \(ps4.codec.shortBadge)")
+                Toggle("HDR automatique (PS5, écran HDR détecté)", isOn: $appState.settings.preferences.autoHDR)
+            } else {
+                ForEach(MacPerformancePreset.allCases) { preset in
+                    let isActive = appState.settings.matchingPreset == preset
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(preset.title)
+                            caption(preset.summary)
+                        }
+                        Spacer()
+                        if isActive {
+                            Label("Actif", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        } else {
+                            Button("Choisir") {
+                                appState.settings.applyPerformancePreset(preset)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                Picker("Codec vidéo PS5", selection: $appState.settings.preferences.localPS5Profile.codec) {
+                    ForEach(DSVideoCodec.allCases) { codec in
+                        Text(codec.displayName).tag(codec)
+                    }
+                }
+                Picker("Résolution PS5", selection: $appState.settings.preferences.localPS5Profile.resolution) {
+                    ForEach(DSResolutionPreset.allCases) { res in
+                        Text(res.displayName).tag(res)
+                    }
+                }
+                bitrateSlider(L("Débit PS5"), value: $appState.settings.preferences.localPS5Profile.bitrateKbps, range: 6_000...50_000)
+                Picker("Résolution PS4", selection: $appState.settings.preferences.localPS4Profile.resolution) {
+                    ForEach(DSResolutionPreset.allCases) { res in
+                        Text(res.displayName).tag(res)
+                    }
+                }
+                bitrateSlider(L("Débit PS4"), value: $appState.settings.preferences.localPS4Profile.bitrateKbps, range: 4_000...30_000)
             }
         } header: {
-            Text("Qualité vidéo")
+            Text("Flux demandé à la console")
         } footer: {
-            Text("Le protocole Remote Play limite le flux de la console à 1080p (360p, 540p, 720p ou 1080p) : les résolutions de sortie au-delà sont rendues sur le Mac par agrandissement GPU, jamais par la console. MetalFX temporel et FSR 2/3 exigent la profondeur et les vecteurs de mouvement du jeu, absents d'un flux vidéo : seuls MetalFX spatial et FSR 1 sont utilisables, et jamais l'un après l'autre. Aucun filtre ne recrée le détail détruit par l'encodeur de la console : le débit reste le premier levier de qualité. Ces traitements sont ignorés en HDR10.")
+            Text("Ces valeurs sont demandées à la console à la connexion suivante (le protocole n'en permet pas d'autres : 360p à 1080p, 30 ou 60 FPS). La console peut les limiter.")
+        }
+    }
+
+    private func bitrateSlider(_ title: String, value: Binding<UInt32>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(value.wrappedValue / 1000) Mbps")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = UInt32($0) }), in: range, step: 1_000)
         }
     }
 
@@ -859,18 +1268,16 @@ public struct StudioWorkspaceView: View {
     @ViewBuilder
     private var smoothnessSection: some View {
         let prefs = appState.settings.preferences
-        let streamFPS = (prefs.lowLatencyMode ? DSFrameRatePreset.fps60 : prefs.streamFrameRate).rawValue
         let maxHz = screenMaxFPS
-        let multiplier = prefs.frameEnhancement.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: maxHz)
         let generationAvailable = prefs.frameGeneration.isAvailableOnThisMac
 
         Section {
-            if prefs.lowLatencyMode {
-                Label("Mode « Latence minimale » actif (onglet Audio & Manette) : 60 FPS reçus et tampon anti-saccades réduit. Sur un écran 60 Hz, la génération d'images n'ajoute rien à 60 FPS : elle sert sur les écrans 120 Hz et plus.", systemImage: "bolt.fill")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                Toggle("Latence minimale", isOn: $appState.settings.preferences.lowLatencyMode)
+            Toggle(isOn: $appState.settings.preferences.lowLatencyMode) {
+                Label("Latence minimale", systemImage: "bolt.fill")
             }
+            caption(prefs.lowLatencyMode
+                    ? L("La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit. « FPS reçus » et « Anti-saccades renforcé » sont alors ignorés.")
+                    : L("Désactivé : les réglages ci-dessous s'appliquent, au prix de 20 à 60 ms de retard en plus."))
             Picker("FPS reçus de la console", selection: $appState.settings.preferences.streamFrameRate) {
                 ForEach(DSFrameRatePreset.allCases) { fps in
                     Text(fps == .fps30 ? L("30 FPS (moins de débit, idéal en Wi-Fi)") : L("60 FPS (recommandé)")).tag(fps)
@@ -904,105 +1311,12 @@ public struct StudioWorkspaceView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            LabeledContent("Résultat", value: prefs.frameGeneration != .off && multiplier > 1
-                ? L("%ld FPS reçus → %ld FPS affichés (×%ld)", streamFPS, streamFPS * multiplier, multiplier)
-                : L("%ld FPS reçus → %ld FPS affichés", streamFPS, min(streamFPS, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : maxHz)))
+            LabeledContent("Résultat", value: fpsResultText)
         } header: {
-            Text("Fluidité")
+            Text("Fluidité (détails)")
         } footer: {
             Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.", maxHz))
         }
-    }
-
-    // MARK: - 3. Audio & Controller Settings
-
-    private var audioAndControllerView: some View {
-        Form {
-            Section("Audio Opus natif Apple AudioToolbox") {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Volume de sortie")
-                        Spacer()
-                        Text("\(Int(appState.settings.preferences.audioVolume * 100))%")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: $appState.settings.preferences.audioVolume, in: 0...1.5, step: 0.05)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Tampon audio minimal")
-                        Spacer()
-                        Text(L("%ld éch. (%ld ms)", appState.settings.preferences.audioBufferFrames, appState.settings.preferences.audioBufferFrames / 48))
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(appState.settings.preferences.audioBufferFrames) },
-                            set: { appState.settings.preferences.audioBufferFrames = Int($0) }
-                        ),
-                        in: 240...2400,
-                        step: 240
-                    )
-                    Text("DualStream mesure les retards du réseau et agrandit ce tampon tout seul quand il le faut (Wi-Fi, AirDrop), puis le réduit dès que la connexion redevient stable.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Toggle("Activer le microphone au démarrage de la session", isOn: $appState.settings.preferences.enableMicrophone)
-            }
-
-            Section {
-                Toggle(isOn: $appState.settings.preferences.lowLatencyMode) {
-                    Label("Latence minimale (recommandé pour jouer)", systemImage: "bolt.fill")
-                }
-                Text(appState.settings.preferences.lowLatencyMode
-                     ? L("La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit (juste ce qu'il faut pour rester fluide). Le choix « FPS reçus » et « Anti-saccades renforcé » de l'onglet Vidéo est ignoré.")
-                     : L("Désactivé : les réglages de fluidité de l'onglet Vidéo (génération d'images, anti-saccades) s'appliquent, au prix de 20 à 60 ms de retard en plus."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
-                    Label("Couper AirDrop / Handoff pendant le jeu en Wi-Fi", systemImage: "wifi")
-                }
-                Text("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. DualStream les coupe au lancement du jeu (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button {
-                    selectedSection = .controls
-                } label: {
-                    Label("Personnaliser les touches…", systemImage: "keyboard")
-                }
-            } header: {
-                Text("Réactivité")
-            }
-
-            lightBarSection
-
-            Section("Manette DualSense / DualShock & Clavier") {
-                HStack {
-                    Label("Manettes détectées", systemImage: "gamecontroller")
-                    Spacer()
-                    Text(appState.controllerManager.connectedGamepads.isEmpty
-                         ? L("Aucune (Clavier/Souris actif)")
-                         : appState.controllerManager.connectedGamepads.map(\.name).joined(separator: ", "))
-                        .foregroundStyle(.secondary)
-                }
-                Toggle("Activer les fonctions DualSense (vibrations & barre lumineuse)", isOn: $appState.settings.preferences.enableDualSenseFeatures)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Intensité des vibrations")
-                        Spacer()
-                        Text("\(Int(appState.settings.preferences.rumbleIntensity * 100))%")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: $appState.settings.preferences.rumbleIntensity, in: 0...1.0, step: 0.1)
-                }
-                Toggle("Activer le clavier distant PlayStation", isOn: $appState.settings.preferences.enableRemoteKeyboard)
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle(L("Audio & Manette"))
     }
 
     private static let lightBarPresets: [(String, LightBarColor)] = [

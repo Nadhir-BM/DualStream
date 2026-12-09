@@ -362,7 +362,8 @@ public struct StreamStageView: View {
         } else {
             lines.append(L("Synchro A/V : inactive (latence image non mesurée)"))
         }
-        lines.append(L("Mémoire %.0f Mo", appState.memoryFootprintMB))
+        let cpu = appState.cpuPercent.map { L("%ld %% d'un cœur", $0) } ?? L("mesure en cours")
+        lines.append(L("Processeur DualStream %@ • mémoire %.0f Mo", cpu, appState.memoryFootprintMB))
         return VStack(alignment: .leading, spacing: 3) {
             ForEach(lines, id: \.self) { line in
                 Text(line)

@@ -238,8 +238,90 @@ public struct DisplayInfo: Sendable, Equatable {
     }
 }
 
+/// A configuration saved by the user: the setting values only (no consoles, PSN account or tokens).
+public struct SavedConfiguration: Codable, Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    public var name: String
+    public var date = Date()
+    /// Encoded `StoredPreferences`, scrubbed of personal data.
+    public var values: Data
+}
+
+/// Settings categories, as shown in the settings sidebar. Used for per-category resets and to copy a
+/// configuration's values: each setting belongs to exactly one category.
+public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
+    case general, video, performance, audio, network, controller, advanced
+    public var id: String { rawValue }
+}
+
+/// Simple-mode choice for smoothness vs reactivity. Each option writes real settings
+/// (latency mode, jitter buffer, received FPS, automatic output step-down).
+public enum PerformancePriority: String, CaseIterable, Identifiable, Sendable {
+    case automatic, smoothness, quality
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .automatic: return L("Automatique")
+        case .smoothness: return L("Priorité à la fluidité")
+        case .quality: return L("Priorité à la qualité")
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .automatic: return L("Réactivité maximale : la manette répond le plus vite possible. Si le Mac n'arrive plus à suivre, la résolution de sortie automatique baisse d'un cran.")
+        case .smoothness: return L("Image la plus régulière, même quand le Wi-Fi varie (environ 10 à 20 ms de retard en plus). La résolution de sortie automatique peut baisser si le Mac n'arrive plus à suivre.")
+        case .quality: return L("Image régulière et résolution de sortie jamais abaissée en cours de partie, même si le Mac peine (quelques images peuvent alors sauter).")
+        }
+    }
+
+    func apply(to p: inout SettingsStore.StoredPreferences) {
+        p.streamFrameRate = .fps60
+        switch self {
+        case .automatic: p.lowLatencyMode = true; p.strongFramePacing = true; p.allowOutputStepDown = true
+        case .smoothness: p.lowLatencyMode = false; p.strongFramePacing = true; p.allowOutputStepDown = true
+        case .quality: p.lowLatencyMode = false; p.strongFramePacing = true; p.allowOutputStepDown = false
+        }
+    }
+
+    /// The option the current settings correspond to, or nil when they were changed by hand.
+    static func matching(_ p: SettingsStore.StoredPreferences) -> PerformancePriority? {
+        allCases.first { option in
+            var q = p
+            option.apply(to: &q)
+            return q.streamFrameRate == p.streamFrameRate && q.lowLatencyMode == p.lowLatencyMode
+                && q.strongFramePacing == p.strongFramePacing && q.allowOutputStepDown == p.allowOutputStepDown
+        }
+    }
+}
+
+/// Which parts of the app a preferences change affects (everything is "changed" for the first value).
+public struct PreferenceChanges: Equatable, Sendable {
+    public var logging = true
+    public var audio = true
+    public var input = true
+    public var consoles = true
+    public var appIcon = true
+    public var sleep = true
+    public var presentation = true
+
+    public init(old: SettingsStore.StoredPreferences?, new: SettingsStore.StoredPreferences) {
+        guard let old else { return }
+        logging = old.verboseLogging != new.verboseLogging
+        audio = old.audioVolume != new.audioVolume || old.isAudioMuted != new.isAudioMuted
+        input = old.keyMap != new.keyMap || old.controllerMap != new.controllerMap || old.customLightBarColor != new.customLightBarColor
+        consoles = old.manualEntries != new.manualEntries || old.pairedConsoles != new.pairedConsoles
+        appIcon = old.selectedAppIcon != new.selectedAppIcon
+        sleep = old.preventMacSleepDuringStream != new.preventMacSleepDuringStream
+        presentation = old.displayMode != new.displayMode || old.frameEnhancement != new.frameEnhancement
+    }
+}
+
 /// One-click combinations of the image-quality options. Each one really changes the GPU chain.
 public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Follows the recommendation for this Mac (resolved at use time, so it adapts to the screen and to measurements).
+    case automatic
     case performance
     case balanced
     case highQuality
@@ -251,7 +333,6 @@ public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Se
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         switch raw {
-        case "automatic": self = VideoQualityAdvisor.recommendation(for: .current, display: DisplayInfo.primary).profile
         case "minimumLatency": self = .performance
         default: self = VideoQualityProfile(rawValue: raw) ?? .balanced
         }
@@ -259,6 +340,7 @@ public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Se
 
     public var label: String {
         switch self {
+        case .automatic: return L("Automatique")
         case .performance: return L("Performance")
         case .balanced: return L("Équilibré")
         case .highQuality: return L("Haute qualité")
@@ -269,6 +351,7 @@ public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Se
 
     public var summary: String {
         switch self {
+        case .automatic: return L("Suit la recommandation pour ce Mac et cet écran, et s'adapte quand vous changez d'écran.")
         case .performance: return L("2 passes GPU : conversion puis agrandissement bicubique avec netteté légère. Aucun filtre. Résolution automatique un cran sous la recommandation.")
         case .balanced: return L("3 passes : conversion, agrandissement FSR 1 (le plus fidèle mesuré), netteté RCAS légère. Aucun filtre.")
         case .highQuality: return L("3 passes : conversion avec réduction d'artefacts légère intégrée, agrandissement FSR 1, netteté RCAS.")
@@ -502,7 +585,7 @@ public final class SettingsStore: ObservableObject {
         public var selectedAppIcon: Int = 1
 
         /// Image-quality profile (new installs: the one recommended for this Mac; existing installs keep their own settings).
-        public var videoQualityProfile: VideoQualityProfile = VideoQualityAdvisor.recommendation(for: .current, display: DisplayInfo.primary).profile
+        public var videoQualityProfile: VideoQualityProfile = .automatic
         public var fsrLevel: FSRQualityLevel = .automatic
         public var artifactReduction: ArtifactReductionLevel = .off
         public var denoise: DenoiseLevel = .off
@@ -517,14 +600,22 @@ public final class SettingsStore: ObservableObject {
         public var autoHDR: Bool = false
         /// Detailed video diagnostics overlay during the stream.
         public var showVideoDiagnostics: Bool = false
+        /// The automatic output resolution may be lowered during a session when the GPU cannot keep up.
+        public var allowOutputStepDown: Bool = true
+        /// Settings window shows the technical options.
+        public var advancedSettings: Bool = false
+        /// Configurations saved by the user (values only: no consoles, account or tokens).
+        public var savedConfigurations: [SavedConfiguration] = []
+        /// The configuration before the last one-click change, for "Revenir à la configuration précédente".
+        public var previousConfiguration: Data? = nil
 
         /// Options actually applied: from the profile, or the custom fields.
         public var resolvedQuality: ResolvedVideoQuality {
             // Profiles follow the offline measurements (VIDEO_QUALITY.fr.md): FSR 1 gave the most faithful
             // enlargement, MetalFX spatial the least (it stays a manual choice); the spatial denoise showed no
             // gain on our test clip, so it stays manual too.
-            switch videoQualityProfile {
-            case .custom:
+            switch activeQualityProfile {
+            case .automatic, .custom:
                 return ResolvedVideoQuality(upscaler: upscaler, fsrLevel: fsrLevel, sharpness: upscalerSharpness,
                                             artifactReduction: artifactReduction, denoise: denoise,
                                             temporalDenoise: temporalDenoise, highBitrate: false)
@@ -543,6 +634,11 @@ public final class SettingsStore: ObservableObject {
             }
         }
 
+        /// The profile whose values apply: "Automatique" resolves to the recommended profile.
+        public var activeQualityProfile: VideoQualityProfile {
+            videoQualityProfile == .automatic ? recommendation.profile : videoQualityProfile
+        }
+
         /// Recommendation for this Mac and the current screen.
         public var recommendation: VideoQualityAdvisor.Recommendation {
             VideoQualityAdvisor.recommendation(for: .current, display: DisplayInfo.primary, measuredCeilingHeight: measuredOutputCeiling)
@@ -552,7 +648,7 @@ public final class SettingsStore: ObservableObject {
         public var effectiveOutputResolution: OutputResolution {
             guard outputResolution == .automatic else { return outputResolution }
             let rec = recommendation.output
-            if videoQualityProfile == .performance {
+            if activeQualityProfile == .performance {
                 return VideoQualityAdvisor.stepDown(from: rec, display: DisplayInfo.primary)
             }
             return rec
@@ -650,6 +746,10 @@ public final class SettingsStore: ObservableObject {
             }
             self.autoHDR = (try? c.decodeIfPresent(Bool.self, forKey: .autoHDR)) ?? false
             self.showVideoDiagnostics = (try? c.decodeIfPresent(Bool.self, forKey: .showVideoDiagnostics)) ?? false
+            self.allowOutputStepDown = (try? c.decodeIfPresent(Bool.self, forKey: .allowOutputStepDown)) ?? true
+            self.advancedSettings = (try? c.decodeIfPresent(Bool.self, forKey: .advancedSettings)) ?? false
+            self.savedConfigurations = (try? c.decodeIfPresent([SavedConfiguration].self, forKey: .savedConfigurations)) ?? []
+            self.previousConfiguration = try? c.decodeIfPresent(Data.self, forKey: .previousConfiguration)
         }
     }
 
@@ -692,11 +792,14 @@ public final class SettingsStore: ObservableObject {
     private let consolesBackupURL: URL
     private let preferencesFileURL: URL
     private var pendingPersistWorkItem: DispatchWorkItem?
+    private let useUserDefaults: Bool
 
-    public init() {
+    /// `directory` and `useUserDefaults: false` are for tests: settings stay in a scratch folder.
+    public init(directory: URL? = nil, useUserDefaults: Bool = true) {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
-        let dir = appSupport.appendingPathComponent("DualStream", isDirectory: true)
+        let dir = directory ?? appSupport.appendingPathComponent("DualStream", isDirectory: true)
+        self.useUserDefaults = useUserDefaults
         self.supportDirectoryURL = dir
         self.consolesVaultURL = dir.appendingPathComponent("consoles.json")
         self.consolesBackupURL = dir.appendingPathComponent("consoles.bak.json")
@@ -709,7 +812,7 @@ public final class SettingsStore: ObservableObject {
         if let fileData = try? Data(contentsOf: preferencesFileURL),
            let decoded = try? JSONDecoder().decode(StoredPreferences.self, from: fileData) {
             loaded = decoded
-        } else if let raw = UserDefaults.standard.data(forKey: storageKey),
+        } else if useUserDefaults, let raw = UserDefaults.standard.data(forKey: storageKey),
                   let decoded = try? JSONDecoder().decode(StoredPreferences.self, from: raw) {
             loaded = decoded
         } else {
@@ -779,7 +882,7 @@ public final class SettingsStore: ObservableObject {
         // 1. Save preferences to Application Support + UserDefaults mirror
         if let encodedPrefs = try? encoder.encode(preferences) {
             try? encodedPrefs.write(to: preferencesFileURL, options: .atomic)
-            UserDefaults.standard.set(encodedPrefs, forKey: storageKey)
+            if useUserDefaults { UserDefaults.standard.set(encodedPrefs, forKey: storageKey) }
         }
 
         // 2. Save dedicated ConsolesVault with verified backup rotation (never poison backup with corrupt JSON)
@@ -865,10 +968,160 @@ public final class SettingsStore: ObservableObject {
     /// Back to what this Mac is recommended: profile and automatic output resolution. Measurements of past
     /// sessions are kept (they are facts about this Mac, not preferences).
     public func resetVideoQualityToRecommended() {
+        applyConfigurationChange { p in
+            p.videoQualityProfile = .automatic
+            p.outputResolution = .automatic
+        }
+    }
+
+    // MARK: - Configurations (recommendation, saved configurations, undo, resets)
+
+    /// Copies the settings of `categories` from `source` into `target`. Consoles, PSN account, tokens and
+    /// measurements are never copied.
+    nonisolated public static func copySettings(_ categories: Set<SettingsCategory>, from source: StoredPreferences, into target: inout StoredPreferences) {
+        for category in categories {
+            switch category {
+            case .general:
+                target.startInFullscreen = source.startInFullscreen
+                target.openHomeOnConnect = source.openHomeOnConnect
+                target.preventMacSleepDuringStream = source.preventMacSleepDuringStream
+                target.showHUDStats = source.showHUDStats
+                target.keepHUDVisible = source.keepHUDVisible
+                target.selectedAppIcon = source.selectedAppIcon
+            case .video:
+                target.useAutomaticQuality = source.useAutomaticQuality
+                target.localPS5Profile = source.localPS5Profile
+                target.localPS4Profile = source.localPS4Profile
+                target.videoQualityProfile = source.videoQualityProfile
+                target.outputResolution = source.outputResolution
+                target.upscaler = source.upscaler
+                target.fsrLevel = source.fsrLevel
+                target.upscalerSharpness = source.upscalerSharpness
+                target.artifactReduction = source.artifactReduction
+                target.denoise = source.denoise
+                target.temporalDenoise = source.temporalDenoise
+                target.autoHDR = source.autoHDR
+                target.displayMode = source.displayMode
+            case .performance:
+                target.lowLatencyMode = source.lowLatencyMode
+                target.strongFramePacing = source.strongFramePacing
+                target.streamFrameRate = source.streamFrameRate
+                target.targetDisplayFPS = source.targetDisplayFPS
+                target.frameGeneration = source.frameGeneration
+                target.allowOutputStepDown = source.allowOutputStepDown
+            case .audio:
+                target.audioVolume = source.audioVolume
+                target.audioBufferFrames = source.audioBufferFrames
+                target.enableMicrophone = source.enableMicrophone
+            case .network:
+                target.autoSuppressAWDL = source.autoSuppressAWDL
+                target.requestIDROnFECFailure = source.requestIDROnFECFailure
+                target.autoDowngradeBitrate = source.autoDowngradeBitrate
+            case .controller:
+                target.enableDualSenseFeatures = source.enableDualSenseFeatures
+                target.rumbleIntensity = source.rumbleIntensity
+                target.customLightBarColor = source.customLightBarColor
+                target.enableRemoteKeyboard = source.enableRemoteKeyboard
+                target.keyMap = source.keyMap
+                target.controllerMap = source.controllerMap
+            case .advanced:
+                target.verboseLogging = source.verboseLogging
+                target.showVideoDiagnostics = source.showVideoDiagnostics
+            }
+        }
+    }
+
+    /// Setting values only, without anything personal (consoles, account, tokens, last console).
+    nonisolated static func scrubbed(_ p: StoredPreferences) -> StoredPreferences {
+        var values = StoredPreferences()
+        copySettings(Set(SettingsCategory.allCases), from: p, into: &values)
+        values.savedConfigurations = []
+        values.previousConfiguration = nil
+        return values
+    }
+
+    private func encodeValues(_ p: StoredPreferences) -> Data? {
+        try? JSONEncoder().encode(Self.scrubbed(p))
+    }
+
+    private func decodeValues(_ data: Data) -> StoredPreferences? {
+        try? JSONDecoder().decode(StoredPreferences.self, from: data)
+    }
+
+    /// Applies a one-click change, keeping the current values for "Revenir à la configuration précédente".
+    public func applyConfigurationChange(_ change: (inout StoredPreferences) -> Void) {
         var p = preferences
-        p.videoQualityProfile = p.recommendation.profile
-        p.outputResolution = .automatic
+        let before = encodeValues(p)
+        change(&p)
+        p.previousConfiguration = before
         preferences = p
+    }
+
+    public var canRestorePreviousConfiguration: Bool { preferences.previousConfiguration != nil }
+
+    /// Swaps back to the configuration before the last one-click change (and makes the current one the "previous").
+    public func restorePreviousConfiguration() {
+        guard let data = preferences.previousConfiguration, let old = decodeValues(data) else { return }
+        applyConfigurationChange { p in
+            Self.copySettings(Set(SettingsCategory.allCases), from: old, into: &p)
+        }
+    }
+
+    /// Recommended configuration for this Mac: automatic quality, automatic profile and output, automatic performance.
+    public func applyRecommendedConfiguration() {
+        applyConfigurationChange { p in
+            p.useAutomaticQuality = true
+            p.videoQualityProfile = .automatic
+            p.outputResolution = .automatic
+            PerformancePriority.automatic.apply(to: &p)
+            p.targetDisplayFPS = 0
+            p.frameGeneration = .off
+        }
+    }
+
+    /// True when the settings already match the recommended configuration.
+    public var isRecommendedConfiguration: Bool {
+        let p = preferences
+        return p.useAutomaticQuality && p.videoQualityProfile == .automatic && p.outputResolution == .automatic
+            && PerformancePriority.matching(p) == .automatic && p.targetDisplayFPS == 0 && p.frameGeneration == .off
+    }
+
+    /// Default values for `categories` (everything else, consoles and account included, is kept).
+    public func restoreDefaults(_ categories: Set<SettingsCategory>) {
+        applyConfigurationChange { p in
+            Self.copySettings(categories, from: StoredPreferences(), into: &p)
+        }
+    }
+
+    public func setPerformancePriority(_ priority: PerformancePriority) {
+        var p = preferences
+        priority.apply(to: &p)
+        preferences = p
+    }
+
+    public var performancePriority: PerformancePriority? { PerformancePriority.matching(preferences) }
+
+    public func saveConfiguration(named name: String) {
+        guard let values = encodeValues(preferences) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? L("Configuration %ld", preferences.savedConfigurations.count + 1) : trimmed
+        if let i = preferences.savedConfigurations.firstIndex(where: { $0.name == finalName }) {
+            preferences.savedConfigurations[i].values = values
+            preferences.savedConfigurations[i].date = Date()
+        } else {
+            preferences.savedConfigurations.append(SavedConfiguration(name: finalName, values: values))
+        }
+    }
+
+    public func applySavedConfiguration(_ configuration: SavedConfiguration) {
+        guard let saved = decodeValues(configuration.values) else { return }
+        applyConfigurationChange { p in
+            Self.copySettings(Set(SettingsCategory.allCases), from: saved, into: &p)
+        }
+    }
+
+    public func deleteSavedConfiguration(_ configuration: SavedConfiguration) {
+        preferences.savedConfigurations.removeAll { $0.id == configuration.id }
     }
 
     /// Switches to the custom profile, starting from the options currently applied, then applies `change`.

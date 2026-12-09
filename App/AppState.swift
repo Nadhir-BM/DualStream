@@ -9,7 +9,13 @@ import DualStreamCrypto
 
 @MainActor
 public final class AppState: ObservableObject {
-    public var settings = SettingsStore()
+    /// DS_SETTINGS_DIR (development only): read and write the settings in that folder instead of the user's own.
+    public var settings: SettingsStore = {
+        if let dir = ProcessInfo.processInfo.environment["DS_SETTINGS_DIR"], !dir.isEmpty {
+            return SettingsStore(directory: URL(fileURLWithPath: dir, isDirectory: true), useUserDefaults: false)
+        }
+        return SettingsStore()
+    }()
     public let updateManager = UpdateManager.shared
     public let videoRenderer: VideoToolboxRenderer
     public let audioEngine = AudioOutputEngine()
@@ -54,10 +60,15 @@ public final class AppState: ObservableObject {
     @Published public var inputPathStats = DSInputPathStats()
     @Published public var controllerReport = ControllerInputProbe.Snapshot()
     @Published public var roundTrip = DSRTTEstimator()
+    /// RTT and jitter once at least one Takion acknowledgement was measured.
+    public var roundTripIfMeasured: DSRTTEstimator? { roundTrip.samples > 0 ? roundTrip : nil }
     /// Physical memory footprint of the app, in MB.
     @Published public var memoryFootprintMB: Double = 0
     /// Whole-system GPU utilisation reported by the GPU driver (nil when unavailable).
     @Published public var gpuUtilizationPercent: Int?
+    /// CPU time used by DualStream over the last interval, in % of one core (can exceed 100 on several cores).
+    @Published public var cpuPercent: Int?
+    private var cpuSampler = ProcessCPUSampler()
     /// Size and codec of the last stream received (shown in Réglages › Vidéo once the session is over).
     @Published public var lastStreamSource: (width: Int, height: Int, codec: String)?
     /// Last automatic step-down of the output resolution (GPU overload), for the diagnostics.
@@ -203,26 +214,11 @@ public final class AppState: ObservableObject {
             .sink { [weak self] prefs in
                 guard let self else { return }
                 // Note: `@Published` emits on `willSet`, so always read directly from `prefs` rather than `self.settings.preferences`.
-                self.telemetryLogger.severityMask = prefs.verboseLogging ? DSTelemetryLogger.verboseMask : DSTelemetryLogger.standardMask
-                self.audioEngine.setVolume(prefs.audioVolume)
-                self.audioEngine.setMuted(prefs.isAudioMuted)
-                self.isAudioMuted = prefs.isAudioMuted
-                self.keyboardMapper.keyMap = prefs.keyMap
-                self.controllerManager.router.setControllerMap(prefs.controllerMap)
-                self.controllerManager.lightBarOverride = prefs.customLightBarColor
-                Self.syncPortMap(from: prefs.manualEntries)
-                self.beaconScanner?.setManualEndpoints(prefs.manualEntries.map(\.hostAddress))
-                self.applySelectedAppIcon(prefs.selectedAppIcon)
-                self.rebuildConsoleCards(using: prefs)
-                if self.isStreaming || self.isConnecting {
-                    self.powerManager.setPreventDisplaySleep(prefs.preventMacSleepDuringStream)
-                }
-                // Image options apply live: no reconnection needed (stream resolution / bitrate excepted).
-                if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
-                    presenter.displayMode = prefs.displayMode
-                    presenter.configure(prefs.frameEnhancement)
-                    presenter.setNeedsRedraw()
-                }
+                // Only what changed is re-applied: a volume slider or an in-game measurement must not rebuild the
+                // console list, re-send a discovery burst on the network or force a GPU redraw.
+                let old = self.lastAppliedPreferences
+                self.lastAppliedPreferences = prefs
+                self.applyPreferenceChanges(PreferenceChanges(old: old, new: prefs), prefs: prefs)
             }
             .store(in: &cancellables)
 
@@ -253,6 +249,42 @@ public final class AppState: ObservableObject {
         startDiscovery()
         if settings.preferences.psnCredentials != nil {
             refreshPSNCloudConsoles()
+        }
+    }
+
+    /// Last preferences applied by the `settings.$preferences` observer (nil before the first one).
+    private var lastAppliedPreferences: SettingsStore.StoredPreferences?
+
+    private func applyPreferenceChanges(_ changes: PreferenceChanges, prefs: SettingsStore.StoredPreferences) {
+        if changes.logging {
+            telemetryLogger.severityMask = prefs.verboseLogging ? DSTelemetryLogger.verboseMask : DSTelemetryLogger.standardMask
+        }
+        if changes.audio {
+            audioEngine.setVolume(prefs.audioVolume)
+            audioEngine.setMuted(prefs.isAudioMuted)
+            if isAudioMuted != prefs.isAudioMuted { isAudioMuted = prefs.isAudioMuted }
+        }
+        if changes.input {
+            keyboardMapper.keyMap = prefs.keyMap
+            controllerManager.router.setControllerMap(prefs.controllerMap)
+            controllerManager.lightBarOverride = prefs.customLightBarColor
+        }
+        if changes.consoles {
+            Self.syncPortMap(from: prefs.manualEntries)
+            beaconScanner?.setManualEndpoints(prefs.manualEntries.map(\.hostAddress))
+            rebuildConsoleCards(using: prefs)
+        }
+        if changes.appIcon {
+            applySelectedAppIcon(prefs.selectedAppIcon)
+        }
+        if changes.sleep, isStreaming || isConnecting {
+            powerManager.setPreventDisplaySleep(prefs.preventMacSleepDuringStream)
+        }
+        // Image options apply live: no reconnection needed (stream resolution / bitrate excepted).
+        if changes.presentation, usesEnhancedPresentation, let presenter = enhancedPresenter {
+            presenter.displayMode = prefs.displayMode
+            presenter.configure(prefs.frameEnhancement)
+            presenter.setNeedsRedraw()
         }
     }
 
@@ -1265,13 +1297,16 @@ public final class AppState: ObservableObject {
                     let src = (width: self.videoStats.width, height: self.videoStats.height, codec: self.videoStats.codecName)
                     if self.lastStreamSource.map({ $0 != src }) ?? true { self.lastStreamSource = src }
                 }
+                // A/V sync state and RTT are also shown in Settings › Audio / Réseau: cheap, kept current.
+                let audio = self.audioEngine.diagnostics()
+                if audio != self.audioDiagnostics { self.audioDiagnostics = audio }
+                if let rtt = session.roundTripStats(), rtt != self.roundTrip { self.roundTrip = rtt }
                 if self.settings.preferences.showVideoDiagnostics {
-                    let audio = self.audioEngine.diagnostics()
-                    if audio != self.audioDiagnostics { self.audioDiagnostics = audio }
                     if let input = session.inputPathStats(), input != self.inputPathStats { self.inputPathStats = input }
                     let report = self.controllerManager.inputProbe.snapshot()
                     if report != self.controllerReport { self.controllerReport = report }
-                    if let rtt = session.roundTripStats(), rtt != self.roundTrip { self.roundTrip = rtt }
+                    let cpu = self.cpuSampler.sample()
+                    if cpu != self.cpuPercent { self.cpuPercent = cpu }
                     let mb = Self.physicalFootprintMB()
                     if abs(self.memoryFootprintMB - mb) >= 1 { self.memoryFootprintMB = mb }
                     let gpu = Self.gpuUtilization()
@@ -1319,7 +1354,7 @@ public final class AppState: ObservableObject {
     /// resolution down one preset and remembers it for the next recommendation. Smoothness before sharpness.
     private func governOutputResolution(_ d: PresenterDiagnostics) {
         let prefs = settings.preferences
-        guard prefs.outputResolution == .automatic else { outputGovernor.reset(); return }
+        guard prefs.outputResolution == .automatic, prefs.allowOutputStepDown else { outputGovernor.reset(); return }
         guard outputGovernor.update(processedGPUMs: d.processedGPUMs, refreshPeriodMs: d.refreshPeriodMs,
                                     droppedFrames: d.droppedFrames, interval: 0.5) else { return }
         let current = prefs.effectiveOutputResolution
@@ -1329,6 +1364,26 @@ public final class AppState: ObservableObject {
                                lower.label, d.processedGPUMs, d.refreshPeriodMs)
         telemetryLogger.info("Sortie automatique abaissée à \(lower.label) (GPU \(String(format: "%.1f", d.processedGPUMs)) ms / \(String(format: "%.1f", d.refreshPeriodMs)) ms)", subsystem: "Video")
         settings.preferences.measuredOutputCeiling = h
+    }
+
+    /// Process CPU usage from getrusage deltas (user + system time over wall time).
+    struct ProcessCPUSampler {
+        private var lastCPU: Double?
+        private var lastWall: Double = 0
+
+        static func cpuSeconds() -> Double {
+            var usage = rusage()
+            guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
+            func secs(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
+            return secs(usage.ru_utime) + secs(usage.ru_stime)
+        }
+
+        /// nil on the first call (no interval yet).
+        mutating func sample(cpu: Double = cpuSeconds(), wall: Double = CFAbsoluteTimeGetCurrent()) -> Int? {
+            defer { lastCPU = cpu; lastWall = wall }
+            guard let lastCPU, wall > lastWall else { return nil }
+            return Int(((cpu - lastCPU) / (wall - lastWall) * 100).rounded())
+        }
     }
 
     /// "Device Utilization %" of the GPU driver's performance statistics (whole system, not only DualStream).
