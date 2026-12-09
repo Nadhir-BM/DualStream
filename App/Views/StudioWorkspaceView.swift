@@ -153,7 +153,7 @@ public struct StudioWorkspaceView: View {
                 ForEach(StudioSection.playGroup) { sidebarRow($0) }
             }
             Section("Réglages") {
-                ForEach(StudioSection.settingsGroup.filter { ($0 != .advanced && $0 != .controls) || appState.settings.preferences.advancedSettings }) { sidebarRow($0) }
+                ForEach(StudioSection.settingsGroup.filter { $0 != .advanced || appState.settings.preferences.advancedSettings }) { sidebarRow($0) }
             }
             Section("Application") {
                 ForEach(StudioSection.appGroup) { sidebarRow($0) }
@@ -238,7 +238,8 @@ public struct StudioWorkspaceView: View {
             }
         }
         .toolbar {
-            if StudioSection.settingsGroup.contains(selectedSection) {
+            // Touches shows everything on one page: no Simple / Avancé switch there.
+            if StudioSection.settingsGroup.contains(selectedSection) && selectedSection != .controls {
                 ToolbarItem(placement: .primaryAction) {
                     Picker("Niveau de détail", selection: advancedModeBinding) {
                         Text("Simple").tag(false)
@@ -257,7 +258,6 @@ public struct StudioWorkspaceView: View {
             set: { on in
                 appState.settings.preferences.advancedSettings = on
                 if !on && selectedSection == .advanced { selectedSection = .general }
-                if !on && selectedSection == .controls { selectedSection = .controller }
             }
         )
     }
@@ -1090,7 +1090,11 @@ public struct StudioWorkspaceView: View {
             }
 
             if isAdvanced {
-                lightBarSection
+                // Xbox controllers have no settable light: offer it only when a PlayStation pad may be used.
+                let models = appState.controllerManager.connectedGamepads.compactMap(\.model)
+                if models.isEmpty || models.contains(where: \.hasColorableLight) {
+                    lightBarSection
+                }
             }
 
             resetSection(.controller)
@@ -1442,17 +1446,7 @@ public struct StudioWorkspaceView: View {
         }
     }
 
-    private static let lightBarPresets: [(String, LightBarColor)] = [
-        ("Bleu PlayStation", LightBarColor(r: 0, g: 60, b: 255)),
-        ("Rouge", LightBarColor(r: 255, g: 0, b: 0)),
-        ("Vert", LightBarColor(r: 0, g: 255, b: 40)),
-        ("Violet", LightBarColor(r: 150, g: 0, b: 255)),
-        ("Rose", LightBarColor(r: 255, g: 40, b: 160)),
-        ("Orange", LightBarColor(r: 255, g: 100, b: 0)),
-        ("Cyan", LightBarColor(r: 0, g: 220, b: 255)),
-        ("Blanc", LightBarColor(r: 255, g: 255, b: 255)),
-        ("Éteinte", LightBarColor(r: 0, g: 0, b: 0)),
-    ]
+    private static let lightBarPresets = LightBarColor.presets
 
     private var lightBarBinding: Binding<Color> {
         Binding(

@@ -21,7 +21,9 @@ public final class AppState: ObservableObject {
     public let audioEngine = AudioOutputEngine()
     public let micEngine = MicrophoneCaptureEngine()
     public let controllerManager = GameControllerManager()
-    public let keyboardMapper = KeyboardMouseMapper(keyMap: SettingsStore.defaultKeyMap)
+    public let keyboardMapper = KeyboardMouseMapper(profile: ControlProfile.standard(from: SettingsStore.defaultKeyMap))
+    /// True while the cursor is locked in the game window (mouse drives a stick).
+    @Published public private(set) var isMouseCaptured = false
     public let powerManager = MacPowerManager()
     private let awdlSuppressor = AWDLSuppressor()
     public let telemetryLogger = DSTelemetryLogger()
@@ -150,7 +152,8 @@ public final class AppState: ObservableObject {
             }
         }
 
-        keyboardMapper.keyMap = settings.preferences.keyMap
+        keyboardMapper.setProfile(settings.preferences.activeControlProfile)
+        controllerManager.router.setStickTuning(settings.preferences.activeControlProfile.sticks)
         audioEngine.setVolume(settings.preferences.audioVolume)
         audioEngine.setMuted(settings.preferences.isAudioMuted)
 
@@ -174,6 +177,9 @@ public final class AppState: ObservableObject {
         Self.syncPortMap(from: settings.preferences.manualEntries)
         keyboardMapper.onStateChanged = { [weak self] in
             Self.runOnMainNow { self?.pushCombinedGamepadState() }
+        }
+        keyboardMapper.onCaptureChanged = { [weak self] captured in
+            Self.runOnMainNow { self?.isMouseCaptured = captured }
         }
         keyboardMapper.onEscapePressed = {
             Self.runOnMainNow {
@@ -272,7 +278,8 @@ public final class AppState: ObservableObject {
             if isAudioMuted != prefs.isAudioMuted { isAudioMuted = prefs.isAudioMuted }
         }
         if changes.input {
-            keyboardMapper.keyMap = prefs.keyMap
+            keyboardMapper.setProfile(prefs.activeControlProfile)
+            controllerManager.router.setStickTuning(prefs.activeControlProfile.sticks)
             controllerManager.router.setControllerMap(prefs.controllerMap)
             controllerManager.lightBarOverride = prefs.customLightBarColor
         }
@@ -1661,6 +1668,13 @@ public final class AppState: ObservableObject {
 
     public func handleMouseDown(_ event: NSEvent, viewSize: CGSize) {
         guard isStreaming, viewSize.width > 0, viewSize.height > 0 else { return }
+        // First click on the picture locks the cursor (mouse → stick); it presses nothing.
+        if keyboardMapper.wantsCursorCapture {
+            keyboardMapper.captureCursor(in: event.window)
+            return
+        }
+        if keyboardMapper.handleMouseButton(event.buttonNumber, down: true, window: event.window) { return }
+        guard keyboardMapper.profile.mouse.moveTarget == .touchpad, event.buttonNumber <= 1 else { return }
         let pt = event.locationInWindow
         let nx = max(0, min(1, pt.x / viewSize.width))
         let ny = max(0, min(1, 1.0 - (pt.y / viewSize.height)))
@@ -1669,11 +1683,23 @@ public final class AppState: ObservableObject {
 
     public func handleMouseUp(_ event: NSEvent, viewSize: CGSize) {
         guard isStreaming else { return }
+        if keyboardMapper.handleMouseButton(event.buttonNumber, down: false, window: event.window) { return }
         keyboardMapper.handleTouchpadMouseUp()
     }
 
+    public func handleScroll(_ event: NSEvent) {
+        guard isStreaming else { return }
+        keyboardMapper.handleScroll(deltaY: event.scrollingDeltaY)
+    }
+
+    /// Frees the cursor locked in the game window (also done by ⌘ and when DualStream loses focus).
+    public func releaseMouseCapture() {
+        keyboardMapper.releaseCursor()
+    }
+
     public func handleMouseDragged(_ event: NSEvent, viewSize: CGSize) {
-        guard isStreaming, viewSize.width > 0, viewSize.height > 0 else { return }
+        guard isStreaming, viewSize.width > 0, viewSize.height > 0,
+              keyboardMapper.profile.mouse.moveTarget == .touchpad, event.buttonNumber <= 1 else { return }
         let pt = event.locationInWindow
         let nx = max(0, min(1, pt.x / viewSize.width))
         let ny = max(0, min(1, 1.0 - (pt.y / viewSize.height)))

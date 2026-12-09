@@ -11,6 +11,7 @@ public struct VideoRendererView: NSViewRepresentable {
     public let onMouseDown: (NSEvent, CGSize) -> Void
     public let onMouseUp: (NSEvent, CGSize) -> Void
     public let onMouseDragged: (NSEvent, CGSize) -> Void
+    public let onScroll: (NSEvent) -> Void
 
     public init(
         renderer: VideoToolboxRenderer,
@@ -18,7 +19,8 @@ public struct VideoRendererView: NSViewRepresentable {
         presenter: MetalVideoPresenter? = nil,
         onMouseDown: @escaping (NSEvent, CGSize) -> Void = { _, _ in },
         onMouseUp: @escaping (NSEvent, CGSize) -> Void = { _, _ in },
-        onMouseDragged: @escaping (NSEvent, CGSize) -> Void = { _, _ in }
+        onMouseDragged: @escaping (NSEvent, CGSize) -> Void = { _, _ in },
+        onScroll: @escaping (NSEvent) -> Void = { _ in }
     ) {
         self.renderer = renderer
         self.displayMode = displayMode
@@ -26,6 +28,7 @@ public struct VideoRendererView: NSViewRepresentable {
         self.onMouseDown = onMouseDown
         self.onMouseUp = onMouseUp
         self.onMouseDragged = onMouseDragged
+        self.onScroll = onScroll
     }
 
     public func makeNSView(context: Context) -> VideoContainerNSView {
@@ -34,6 +37,7 @@ public struct VideoRendererView: NSViewRepresentable {
         view.onMouseDown = onMouseDown
         view.onMouseUp = onMouseUp
         view.onMouseDragged = onMouseDragged
+        view.onScroll = onScroll
         applyDisplayMode(displayMode, to: view.displayLayer)
         view.setPresenter(presenter, displayMode: displayMode)
         return view
@@ -48,6 +52,7 @@ public struct VideoRendererView: NSViewRepresentable {
         nsView.onMouseDown = onMouseDown
         nsView.onMouseUp = onMouseUp
         nsView.onMouseDragged = onMouseDragged
+        nsView.onScroll = onScroll
         applyDisplayMode(displayMode, to: nsView.displayLayer)
         nsView.setPresenter(presenter, displayMode: displayMode)
     }
@@ -74,6 +79,7 @@ public final class VideoContainerNSView: NSView {
     public var onMouseDown: ((NSEvent, CGSize) -> Void)?
     public var onMouseUp: ((NSEvent, CGSize) -> Void)?
     public var onMouseDragged: ((NSEvent, CGSize) -> Void)?
+    public var onScroll: ((NSEvent) -> Void)?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -220,5 +226,20 @@ public final class VideoContainerNSView: NSView {
 
     public override func rightMouseDragged(with event: NSEvent) {
         onMouseDragged?(event, bounds.size)
+    }
+
+    /// Middle and side buttons (3, 4…) go through the same path; the button number tells them apart.
+    public override func otherMouseDown(with event: NSEvent) {
+        onMouseDown?(event, bounds.size)
+    }
+
+    public override func otherMouseUp(with event: NSEvent) {
+        onMouseUp?(event, bounds.size)
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        // Trackpad momentum would fire many extra notches after the fingers lift.
+        guard event.momentumPhase.isEmpty else { return }
+        onScroll?(event)
     }
 }

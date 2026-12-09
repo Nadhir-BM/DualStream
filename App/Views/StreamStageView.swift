@@ -94,6 +94,7 @@ public struct StreamStageView: View {
     @State private var keyboardDraft: String = ""
     @State private var lastHUDRevealTime: CFAbsoluteTime = 0
     @State private var streamWindow: NSWindow?
+    @State private var showCaptureHint = false
 
     public init() {}
 
@@ -114,6 +115,9 @@ public struct StreamStageView: View {
                 },
                 onMouseDragged: { event, size in
                     appState.handleMouseDragged(event, viewSize: size)
+                },
+                onScroll: { event in
+                    appState.handleScroll(event)
                 }
             )
             .ignoresSafeArea()
@@ -122,6 +126,20 @@ public struct StreamStageView: View {
                 connectingOverlay
             } else if appState.showVideoContentProtected {
                 protectedContentOverlay
+            }
+
+            if showCaptureHint {
+                VStack {
+                    Spacer()
+                    Label(L("Souris verrouillée dans le jeu • ⌘ pour libérer le curseur"), systemImage: "computermouse.fill")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 30)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
             }
 
             if showHUD || !appState.isStreaming {
@@ -198,6 +216,14 @@ public struct StreamStageView: View {
             hideHUDWorkItem = nil
             if appState.isStreaming || appState.isConnecting {
                 appState.disconnect(enterStandby: false)
+            }
+        }
+        .onChange(of: appState.isMouseCaptured) { _, captured in
+            withAnimation(.easeOut(duration: 0.2)) { showCaptureHint = captured }
+            guard captured else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                withAnimation(.easeOut(duration: 0.4)) { showCaptureHint = false }
             }
         }
         .onChange(of: appState.isRemoteKeyboardOpen) { _, opened in

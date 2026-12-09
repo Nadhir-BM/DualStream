@@ -10,8 +10,23 @@ public final class GameControllerManager: ObservableObject {
     public struct ConnectedGamepad: Identifiable {
         public let id: ObjectIdentifier
         public let controller: GCController
-        public var name: String { controller.vendorName ?? "Manette" }
+        public let model: ControllerModel?
+        public var name: String { controller.vendorName ?? model?.displayName ?? L("Manette") }
     }
+
+    /// Model of a connected controller: the GameController profile class first, then its product category.
+    public nonisolated static func model(of controller: GCController) -> ControllerModel? {
+        switch controller.physicalInputProfile {
+        case is GCDualSenseGamepad: return .dualSense
+        case is GCDualShockGamepad: return .dualShock4
+        case is GCXboxGamepad: return .xbox
+        default: return ControllerModel.detect(productCategory: controller.productCategory, vendorName: controller.vendorName)
+        }
+    }
+
+    /// Last controller model seen, kept so the bindings screen shows it when none is connected.
+    @Published public private(set) var lastSeenModel: ControllerModel? =
+        UserDefaults.standard.string(forKey: "DualStreamLastControllerModel").flatMap(ControllerModel.init(rawValue:))
 
     @Published public private(set) var connectedGamepads: [ConnectedGamepad] = []
     /// Receives every controller change directly on the input queue (not the main thread).
@@ -66,7 +81,11 @@ public final class GameControllerManager: ObservableObject {
             let oid = ObjectIdentifier(controller)
             activeIDs.insert(oid)
             configureCallbacks(for: controller)
-            return ConnectedGamepad(id: oid, controller: controller)
+            return ConnectedGamepad(id: oid, controller: controller, model: Self.model(of: controller))
+        }
+        if let model = connectedGamepads.compactMap(\.model).first, model != lastSeenModel {
+            lastSeenModel = model
+            UserDefaults.standard.set(model.rawValue, forKey: "DualStreamLastControllerModel")
         }
 
         for key in knownControllerIDs where !activeIDs.contains(key) {
@@ -249,7 +268,8 @@ public final class GameControllerManager: ObservableObject {
         if let motion = controller.motion {
             motion.sensorsActive = true
             motion.valueChangedHandler = { [weak controller] _ in
-                guard let controller else { return }
+                // Gyro and accelerometer only feed a stream: outside one, skip the ~125 reads a second.
+                guard let controller, router.hasSession else { return }
                 let now = CFAbsoluteTimeGetCurrent()
                 guard now - motionGate.last >= 0.008 else { return }
                 motionGate.last = now

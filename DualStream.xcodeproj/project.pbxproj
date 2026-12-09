@@ -25,6 +25,8 @@
 		71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */; };
 		91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */; };
 		5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */; };
+		8B323245D2140CDD68C360EB /* SpatialControls.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4094A81A7F6E69D42C761F28 /* SpatialControls.swift */; };
+		428244F8256F027DFF154EDD /* ControllerArt.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0D8EC6FF53436EBE57B8B33D /* ControllerArt.swift */; };
 		1B259889230C60301C3AECBA /* ManualEndpointModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */; };
 		DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */; };
 		1B65767E1D620EDCE2E928DA /* StreamStageView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */; };
@@ -47,6 +49,11 @@
 		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
 		693BE50207B941477AD45573 /* DualStreamKitTests.swift in DualStreamKitTests */ = {isa = PBXBuildFile; fileRef = 63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */; };
 		7DC872504CB6A8BBB2659CCC /* AppIcon-1.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 18C3233B52FAE149CA1B7828 /* AppIcon-1.png */; };
+		D189E3CDFD25147BC5092E09 /* Controller-Xbox.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */; };
+		07A452165B3239FE98DA5677 /* Controller-DualShock4-Light.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */; };
+		31AC1B377180CFC991A07D2D /* Controller-DualShock4.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */; };
+		A8776FE3DE96642D4B62E367 /* Controller-DualSense-Light.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */; };
+		9CB92AD4CC1FB134A6428697 /* Controller-DualSense.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */; };
 		0EB251CC05602B190B793532 /* AppIcon-2.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 65435E9E5D87C51C35359EFC /* AppIcon-2.png */; };
 		7B966A27E092E2AB5C554D9E /* AppIcon-3.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */; };
 		89B517763362600CAE685B44 /* AppIcon-4.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */; };
@@ -94,6 +101,11 @@
 		BCC49380DD2DD10C4608619D /* FreeboxClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FreeboxClient.swift"; path = "App/Network/FreeboxClient.swift"; sourceTree = "<group>"; };
 		43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemoteAccessHelper.swift"; path = "App/Network/RemoteAccessHelper.swift"; sourceTree = "<group>"; };
 		18C3233B52FAE149CA1B7828 /* AppIcon-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-1.png"; path = "App/Resources/AppIcon-1.png"; sourceTree = "<group>"; };
+		24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-Xbox.png"; path = "App/Resources/Controller-Xbox.png"; sourceTree = "<group>"; };
+		101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualShock4-Light.png"; path = "App/Resources/Controller-DualShock4-Light.png"; sourceTree = "<group>"; };
+		3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualShock4.png"; path = "App/Resources/Controller-DualShock4.png"; sourceTree = "<group>"; };
+		2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualSense-Light.png"; path = "App/Resources/Controller-DualSense-Light.png"; sourceTree = "<group>"; };
+		A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualSense.png"; path = "App/Resources/Controller-DualSense.png"; sourceTree = "<group>"; };
 		65435E9E5D87C51C35359EFC /* AppIcon-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-2.png"; path = "App/Resources/AppIcon-2.png"; sourceTree = "<group>"; };
 		DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-3.png"; path = "App/Resources/AppIcon-3.png"; sourceTree = "<group>"; };
 		FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-4.png"; path = "App/Resources/AppIcon-4.png"; sourceTree = "<group>"; };
@@ -105,6 +117,8 @@
 		8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateManager.swift"; path = "App/System/UpdateManager.swift"; sourceTree = "<group>"; };
 		5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsolePairingModal.swift"; path = "App/Views/ConsolePairingModal.swift"; sourceTree = "<group>"; };
 		1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ControlsMappingView.swift"; path = "App/Views/ControlsMappingView.swift"; sourceTree = "<group>"; };
+		4094A81A7F6E69D42C761F28 /* SpatialControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SpatialControls.swift"; path = "App/Views/SpatialControls.swift"; sourceTree = "<group>"; };
+		0D8EC6FF53436EBE57B8B33D /* ControllerArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ControllerArt.swift"; path = "App/Views/ControllerArt.swift"; sourceTree = "<group>"; };
 		D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualEndpointModal.swift"; path = "App/Views/ManualEndpointModal.swift"; sourceTree = "<group>"; };
 		4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNAuthModal.swift"; path = "App/Views/PSNAuthModal.swift"; sourceTree = "<group>"; };
 		3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamStageView.swift"; path = "App/Views/StreamStageView.swift"; sourceTree = "<group>"; };
@@ -190,6 +204,8 @@
 				A1B2C3D4E5F60718293A4B02 /* Localization.swift */,
 				5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */,
 				1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */,
+				4094A81A7F6E69D42C761F28 /* SpatialControls.swift */,
+				0D8EC6FF53436EBE57B8B33D /* ControllerArt.swift */,
 				D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */,
 				4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */,
 				3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */,
@@ -197,6 +213,11 @@
 				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
 				A1B2C3D4E5F60718293A4B04 /* Localizable.strings */,
 				18C3233B52FAE149CA1B7828 /* AppIcon-1.png */,
+				24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */,
+				101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */,
+				3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */,
+				2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */,
+				A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */,
 				65435E9E5D87C51C35359EFC /* AppIcon-2.png */,
 				DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */,
 				FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */,
@@ -346,6 +367,11 @@
 				84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in Resources */,
 				A1B2C3D4E5F60718293A4B03 /* Localizable.strings in Resources */,
 				7DC872504CB6A8BBB2659CCC /* AppIcon-1.png in Resources */,
+				D189E3CDFD25147BC5092E09 /* Controller-Xbox.png in Resources */,
+				07A452165B3239FE98DA5677 /* Controller-DualShock4-Light.png in Resources */,
+				31AC1B377180CFC991A07D2D /* Controller-DualShock4.png in Resources */,
+				A8776FE3DE96642D4B62E367 /* Controller-DualSense-Light.png in Resources */,
+				9CB92AD4CC1FB134A6428697 /* Controller-DualSense.png in Resources */,
 				0EB251CC05602B190B793532 /* AppIcon-2.png in Resources */,
 				7B966A27E092E2AB5C554D9E /* AppIcon-3.png in Resources */,
 				89B517763362600CAE685B44 /* AppIcon-4.png in Resources */,
@@ -404,6 +430,8 @@
 				A1B2C3D4E5F60718293A4B01 /* Localization.swift in Sources */,
 				91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in Sources */,
 				5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in Sources */,
+				8B323245D2140CDD68C360EB /* SpatialControls.swift in Sources */,
+				428244F8256F027DFF154EDD /* ControllerArt.swift in Sources */,
 				1B259889230C60301C3AECBA /* ManualEndpointModal.swift in Sources */,
 				DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in Sources */,
 				1B65767E1D620EDCE2E928DA /* StreamStageView.swift in Sources */,

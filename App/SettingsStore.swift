@@ -5,6 +5,7 @@ import Metal
 import MetalFX
 import IOKit
 import DualStreamKit
+import os
 
 public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
     case cyberCobalt = 1
@@ -357,7 +358,8 @@ public struct PreferenceChanges: Equatable, Sendable {
         guard let old else { return }
         logging = old.verboseLogging != new.verboseLogging
         audio = old.audioVolume != new.audioVolume || old.isAudioMuted != new.isAudioMuted
-        input = old.keyMap != new.keyMap || old.controllerMap != new.controllerMap || old.customLightBarColor != new.customLightBarColor
+        input = old.keyMap != new.keyMap || old.controllerMap != new.controllerMap
+            || old.controlProfiles != new.controlProfiles || old.activeControlProfileID != new.activeControlProfileID || old.customLightBarColor != new.customLightBarColor
         consoles = old.manualEntries != new.manualEntries || old.pairedConsoles != new.pairedConsoles
         appIcon = old.selectedAppIcon != new.selectedAppIcon
         sleep = old.preventMacSleepDuringStream != new.preventMacSleepDuringStream
@@ -749,6 +751,34 @@ public final class SettingsStore: ObservableObject {
         public var keyMap: [UInt16: String] = SettingsStore.defaultKeyMap
         /// Controller remapping: physical button action → PlayStation action. Missing entries keep their own action.
         public var controllerMap: [String: String] = [:]
+        /// Keyboard / mouse profiles (bindings, mouse and stick settings). Built-ins always present.
+        public var controlProfiles: [ControlProfile] = ControlProfile.builtIns(standardKeyMap: SettingsStore.defaultKeyMap)
+        public var activeControlProfileID: UUID = ControlProfile.standard(from: [:]).id
+
+        public var activeControlProfile: ControlProfile {
+            get { controlProfiles.first { $0.id == activeControlProfileID } ?? controlProfiles.first ?? ControlProfile.standard(from: keyMap) }
+            set {
+                if let i = controlProfiles.firstIndex(where: { $0.id == newValue.id }) {
+                    controlProfiles[i] = newValue
+                } else {
+                    controlProfiles.append(newValue)
+                }
+                activeControlProfileID = newValue.id
+            }
+        }
+
+        /// Adds any built-in profile missing from `profiles` (e.g. "GTA 6" for users of an older version).
+        static func ensuringBuiltIns(_ profiles: [ControlProfile], keyMap: [UInt16: String]) -> [ControlProfile] {
+            var out = profiles
+            for builtIn in ControlProfile.builtIns(standardKeyMap: keyMap) where !out.contains(where: { $0.kind == builtIn.kind && $0.kind != .user }) {
+                out.append(builtIn)
+            }
+            let order: [ControlProfileKind] = [.standard, .keyboardMouse, .fps, .gta6, .custom, .user]
+            return out.enumerated().sorted {
+                let a = order.firstIndex(of: $0.element.kind) ?? 9, b = order.firstIndex(of: $1.element.kind) ?? 9
+                return a == b ? $0.offset < $1.offset : a < b
+            }.map(\.element)
+        }
 
         public init() {}
 
@@ -790,10 +820,20 @@ public final class SettingsStore: ObservableObject {
             self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
             self.controllerMap = (try? c.decodeIfPresent([String: String].self, forKey: .controllerMap)) ?? [:]
+            // Older versions: the user's own keys become the "Par défaut" and "Personnalisé" profiles.
+            let storedProfiles = (try? c.decodeIfPresent([ControlProfile].self, forKey: .controlProfiles)) ?? []
+            self.controlProfiles = Self.ensuringBuiltIns(storedProfiles, keyMap: keyMap)
+            let activeID = try? c.decodeIfPresent(UUID.self, forKey: .activeControlProfileID)
+            self.activeControlProfileID = activeID.flatMap { id in controlProfiles.contains { $0.id == id } ? id : nil }
+                ?? ControlProfile.standard(from: [:]).id
             self.lowLatencyMode = (try? c.decodeIfPresent(Bool.self, forKey: .lowLatencyMode)) ?? true
             self.autoSuppressAWDL = (try? c.decodeIfPresent(Bool.self, forKey: .autoSuppressAWDL)) ?? true
             self.freeboxAppToken = try? c.decodeIfPresent(String.self, forKey: .freeboxAppToken)
             self.customLightBarColor = try? c.decodeIfPresent(LightBarColor.self, forKey: .customLightBarColor)
+            // The old "Violet" preset now uses the macOS purple, like the Xbox preview.
+            if customLightBarColor == LightBarColor(r: 150, g: 0, b: 255) {
+                customLightBarColor = LightBarColor(r: 165, g: 80, b: 167)
+            }
             self.selectedAppIcon = (try? c.decodeIfPresent(Int.self, forKey: .selectedAppIcon)) ?? 1
             // Missing key = settings saved by an older version: keep the user's own choices.
             self.videoQualityProfile = (try? c.decodeIfPresent(VideoQualityProfile.self, forKey: .videoQualityProfile)) ?? .custom
@@ -865,6 +905,12 @@ public final class SettingsStore: ObservableObject {
     private let preferencesFileURL: URL
     private var pendingPersistWorkItem: DispatchWorkItem?
     private let useUserDefaults: Bool
+    /// Disk writes run here, in order, off the main thread.
+    private let ioQueue = DispatchQueue(label: "com.nadhir.dualstream.settings-io", qos: .utility)
+    /// Last bytes handed to the disk: an unchanged file is not written again.
+    private var lastWrittenPrefs: Data?
+    private var lastWrittenVault: Data?
+    private nonisolated static let log = Logger(subsystem: "com.nadhir.dualstream", category: "settings")
 
     /// `directory` and `useUserDefaults: false` are for tests: settings stay in a scratch folder.
     public init(directory: URL? = nil, useUserDefaults: Bool = true) {
@@ -919,6 +965,8 @@ public final class SettingsStore: ObservableObject {
 
         self.preferences = loaded
         persist()
+        // Loading writes the merged settings back: make sure that is on disk before anything reads it.
+        ioQueue.sync {}
     }
 
     private static func loadVault(from url: URL) -> ConsolesVault? {
@@ -937,40 +985,67 @@ public final class SettingsStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180), execute: item)
     }
 
-    /// Immediately writes any pending preference and console vault changes to disk.
+    /// Immediately writes any pending preference and console vault changes to disk (returns once written).
     public func flushPendingPersistence() {
         if let pending = pendingPersistWorkItem {
             pending.cancel()
             pendingPersistWorkItem = nil
         }
         persist()
+        ioQueue.sync {}
     }
 
+    /// Encodes the settings on the main thread (a consistent snapshot) and writes whatever changed
+    /// on `ioQueue`. Write failures are logged instead of being dropped silently.
     private func persist() {
         pendingPersistWorkItem = nil
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
 
-        // 1. Save preferences to Application Support + UserDefaults mirror
-        if let encodedPrefs = try? encoder.encode(preferences) {
-            try? encodedPrefs.write(to: preferencesFileURL, options: .atomic)
-            if useUserDefaults { UserDefaults.standard.set(encodedPrefs, forKey: storageKey) }
+        // 1. Preferences: Application Support file + UserDefaults mirror.
+        do {
+            let encodedPrefs = try encoder.encode(preferences)
+            if encodedPrefs != lastWrittenPrefs {
+                lastWrittenPrefs = encodedPrefs
+                if useUserDefaults { UserDefaults.standard.set(encodedPrefs, forKey: storageKey) }
+                let url = preferencesFileURL
+                ioQueue.async {
+                    do { try encodedPrefs.write(to: url, options: .atomic) } catch {
+                        Self.log.error("preferences not saved: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+            }
+        } catch {
+            Self.log.error("preferences not encoded: \(error.localizedDescription, privacy: .public)")
         }
 
-        // 2. Save dedicated ConsolesVault with verified backup rotation (never poison backup with corrupt JSON)
+        // 2. Dedicated ConsolesVault with verified backup rotation (never poison backup with corrupt JSON).
+        //    Only touched when the consoles or the account change, not on every preference change.
         let vault = ConsolesVault(
             pairedConsoles: preferences.pairedConsoles,
             manualEntries: preferences.manualEntries,
             psnCredentials: preferences.psnCredentials,
             manualPSNAccountIDBase64: preferences.manualPSNAccountIDBase64
         )
-        if let encodedVault = try? encoder.encode(vault) {
-            if let previous = try? Data(contentsOf: consolesVaultURL),
-               !previous.isEmpty,
-               (try? JSONDecoder().decode(ConsolesVault.self, from: previous)) != nil {
-                try? previous.write(to: consolesBackupURL, options: .atomic)
+        do {
+            let encodedVault = try encoder.encode(vault)
+            guard encodedVault != lastWrittenVault else { return }
+            lastWrittenVault = encodedVault
+            let vaultURL = consolesVaultURL, backupURL = consolesBackupURL
+            ioQueue.async {
+                if let previous = try? Data(contentsOf: vaultURL),
+                   !previous.isEmpty, previous != encodedVault,
+                   (try? JSONDecoder().decode(ConsolesVault.self, from: previous)) != nil {
+                    do { try previous.write(to: backupURL, options: .atomic) } catch {
+                        Self.log.error("consoles backup not saved: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+                do { try encodedVault.write(to: vaultURL, options: .atomic) } catch {
+                    Self.log.error("consoles not saved: \(error.localizedDescription, privacy: .public)")
+                }
             }
-            try? encodedVault.write(to: consolesVaultURL, options: .atomic)
+        } catch {
+            Self.log.error("consoles not encoded: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -1104,6 +1179,8 @@ public final class SettingsStore: ObservableObject {
                 target.enableRemoteKeyboard = source.enableRemoteKeyboard
                 target.keyMap = source.keyMap
                 target.controllerMap = source.controllerMap
+                target.controlProfiles = source.controlProfiles
+                target.activeControlProfileID = source.activeControlProfileID
             case .advanced:
                 target.verboseLogging = source.verboseLogging
                 target.showVideoDiagnostics = source.showVideoDiagnostics
