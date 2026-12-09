@@ -1600,6 +1600,26 @@ public struct StudioWorkspaceView: View {
 
     // MARK: - 5. Native GitHub Releases Updater
 
+    @AppStorage("DualStreamShowReleaseNotes") private var showReleaseNotes = true
+
+    /// Notes of the installed version (when the latest GitHub release is the one installed). The notes of a
+    /// newer version are shown only in the update card.
+    @ViewBuilder private var installedNotesSection: some View {
+        let notes = updateManager.latestReleaseNotes
+        if !notes.isEmpty, !updateManager.state.hasUpdateAvailable,
+           updateManager.latestReleaseLabel == updateManager.installedVersionLabel {
+            Section {
+                Toggle("Afficher les notes de version", isOn: $showReleaseNotes.animation(.easeInOut(duration: 0.2)))
+                if showReleaseNotes {
+                    ReleaseNotesView(notes: notes, installedBuild: nil)
+                        .padding(.vertical, 4)
+                }
+            } header: {
+                Text(L("Notes de version — v%@", updateManager.installedVersionLabel))
+            }
+        }
+    }
+
     private var updatesView: some View {
         Form {
             Section("Version installée") {
@@ -1690,6 +1710,8 @@ public struct StudioWorkspaceView: View {
                     updateManager.checkForUpdates(manual: true)
                 }
             }
+
+            installedNotesSection
         }
         .formStyle(.grouped)
         .navigationTitle(L("Mises à jour"))
