@@ -230,6 +230,13 @@ public final class AppState: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if self.isWiredNetwork != wired { self.isWiredNetwork = wired }
+                if SettingsStore.StoredPreferences.networkIsWired != wired {
+                    // Wi-Fi ⇄ Ethernet: the jitter buffer follows the connection (Performances › Automatique).
+                    SettingsStore.StoredPreferences.networkIsWired = wired
+                    if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
+                        presenter.configure(self.settings.preferences.frameEnhancement)
+                    }
+                }
                 if self.isExpensiveNetwork != expensive { self.isExpensiveNetwork = expensive }
                 // New network (other place, hotspot…): refresh the PSN console list.
                 if online, signature != self.lastNetworkSignature {

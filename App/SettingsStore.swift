@@ -69,23 +69,23 @@ public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, S
 
     public var title: String {
         switch self {
-        case .appleSiliconUltraLowLatency: return L("Équilibré")
-        case .maximumQuality: return L("Qualité maximale (câble Ethernet)")
-        case .hdrCinema: return L("HDR (écran compatible HDR)")
-        case .unstableWiFi: return L("Wi-Fi faible / instable")
+        case .appleSiliconUltraLowLatency: return L("Flux standard")
+        case .maximumQuality: return L("Flux à débit élevé (câble Ethernet)")
+        case .hdrCinema: return L("Flux HDR (écran compatible HDR)")
+        case .unstableWiFi: return L("Flux pour Wi-Fi faible / instable")
         }
     }
 
     public var summary: String {
         switch self {
         case .appleSiliconUltraLowLatency:
-            return L("1080p 60 FPS, 22 Mbps. Bon compromis qualité / stabilité.")
+            return L("1080p, 22 Mbps (PS4 : 15 Mbps). Bon compromis qualité / stabilité.")
         case .maximumQuality:
-            return L("1080p 60 FPS, 30 Mbps. Image la plus nette, idéal en Ethernet ou Wi-Fi 6.")
+            return L("1080p, 30 Mbps (PS4 : 20 Mbps). Image la plus nette, idéal en Ethernet ou Wi-Fi 6.")
         case .hdrCinema:
-            return L("1080p 60 FPS HDR, 28 Mbps. Pour les écrans HDR (MacBook Pro XDR…).")
+            return L("1080p HDR, 28 Mbps (PS4 : 20 Mbps, sans HDR). Pour les écrans HDR (MacBook Pro XDR…).")
         case .unstableWiFi:
-            return L("1080p 60 FPS, 12 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé.")
+            return L("PS5 1080p 12 Mbps, PS4 720p 10 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé.")
         }
     }
 }
@@ -270,7 +270,7 @@ public enum PerformancePriority: String, CaseIterable, Identifiable, Sendable {
 
     public var summary: String {
         switch self {
-        case .automatic: return L("Réactivité maximale : la manette répond le plus vite possible. Si le Mac n'arrive plus à suivre, la résolution de sortie automatique baisse d'un cran.")
+        case .automatic: return L("En Ethernet : réactivité maximale. En Wi-Fi : image régulière malgré les petits ratés du réseau (environ 10 ms de retard en plus). Si le Mac n'arrive plus à suivre, la résolution de sortie automatique baisse d'un cran.")
         case .smoothness: return L("Image la plus régulière, même quand le Wi-Fi varie (environ 10 à 20 ms de retard en plus). La résolution de sortie automatique peut baisser si le Mac n'arrive plus à suivre.")
         case .quality: return L("Image régulière et résolution de sortie jamais abaissée en cours de partie, même si le Mac peine (quelques images peuvent alors sauter).")
         }
@@ -279,9 +279,9 @@ public enum PerformancePriority: String, CaseIterable, Identifiable, Sendable {
     func apply(to p: inout SettingsStore.StoredPreferences) {
         p.streamFrameRate = .fps60
         switch self {
-        case .automatic: p.lowLatencyMode = true; p.strongFramePacing = true; p.allowOutputStepDown = true
-        case .smoothness: p.lowLatencyMode = false; p.strongFramePacing = true; p.allowOutputStepDown = true
-        case .quality: p.lowLatencyMode = false; p.strongFramePacing = true; p.allowOutputStepDown = false
+        case .automatic: p.lowLatencyMode = true; p.strongFramePacing = true; p.allowOutputStepDown = true; p.pacingFollowsNetwork = true
+        case .smoothness: p.lowLatencyMode = false; p.strongFramePacing = true; p.allowOutputStepDown = true; p.pacingFollowsNetwork = false
+        case .quality: p.lowLatencyMode = false; p.strongFramePacing = true; p.allowOutputStepDown = false; p.pacingFollowsNetwork = false
         }
     }
 
@@ -292,6 +292,53 @@ public enum PerformancePriority: String, CaseIterable, Identifiable, Sendable {
             option.apply(to: &q)
             return q.streamFrameRate == p.streamFrameRate && q.lowLatencyMode == p.lowLatencyMode
                 && q.strongFramePacing == p.strongFramePacing && q.allowOutputStepDown == p.allowOutputStepDown
+                && q.pacingFollowsNetwork == p.pacingFollowsNetwork
+        }
+    }
+}
+
+/// One-click profiles for specific games. Each writes real settings (and can be undone).
+public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
+    /// Games capped at 30 FPS on the console (GTA VI…), shown at 60 FPS with frame generation.
+    case thirtyToSixty
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .thirtyToSixty: return L("GTA VI · 30 → 60 FPS")
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .thirtyToSixty:
+            return L("Pour les jeux limités à 30 FPS sur la console (GTA VI…). La console envoie 30 FPS, donc deux fois plus de données par image au même débit ; DualStream Motion Flow crée l'image intermédiaire pour afficher 60 FPS. Ces images sont estimées : le jeu calcule toujours 30 images par seconde, et l'interpolation ajoute environ une image de retard (≈ 33 ms) plus l'anti-saccades renforcé.")
+        }
+    }
+
+    func apply(to p: inout SettingsStore.StoredPreferences) {
+        switch self {
+        case .thirtyToSixty:
+            p.lowLatencyMode = false
+            p.pacingFollowsNetwork = false
+            p.strongFramePacing = true
+            p.streamFrameRate = .fps30
+            // Measured on M3 (FrameGenerationBenchmarkTests): Motion Flow 37.7 dB / 2.6 ms per frame,
+            // Apple Frame Generation 36.4 dB / 14.2 ms, repeated frame 21.5 dB.
+            p.frameGeneration = .motionFlow
+            p.targetDisplayFPS = 60
+            p.allowOutputStepDown = true
+        }
+    }
+
+    public static func active(in p: SettingsStore.StoredPreferences) -> GameProfile? {
+        allCases.first { profile in
+            var q = p
+            profile.apply(to: &q)
+            return q.lowLatencyMode == p.lowLatencyMode && q.streamFrameRate == p.streamFrameRate
+                && q.frameGeneration == p.frameGeneration && q.targetDisplayFPS == p.targetDisplayFPS
+                && q.strongFramePacing == p.strongFramePacing
         }
     }
 }
@@ -602,6 +649,16 @@ public final class SettingsStore: ObservableObject {
         public var showVideoDiagnostics: Bool = false
         /// The automatic output resolution may be lowered during a session when the GPU cannot keep up.
         public var allowOutputStepDown: Bool = true
+        /// With "Latence minimale": use it on Ethernet only; on Wi-Fi, keep the stronger jitter buffer
+        /// (measured in simulation: ~40 % fewer repeated frames for ~9 ms more delay).
+        public var pacingFollowsNetwork: Bool = true
+        /// Bitrate asked of the console, in kbps (0 = automatic, from the connection and the quality profile).
+        public var ps5BitrateKbps: Int = 0
+        public var ps4BitrateKbps: Int = 0
+        nonisolated public static let ps5BitrateChoices = [6_000, 8_000, 10_000, 12_000, 15_000, 18_000, 20_000, 22_000, 25_000, 30_000, 35_000, 40_000, 45_000, 50_000]
+        nonisolated public static let ps4BitrateChoices = [4_000, 6_000, 8_000, 10_000, 12_000, 15_000, 18_000, 20_000, 22_000, 25_000, 30_000]
+        /// Connection type, kept current by AppState (read when the presenter settings are built).
+        nonisolated(unsafe) public static var networkIsWired = false
         /// Settings window shows the technical options.
         public var advancedSettings: Bool = false
         /// Configurations saved by the user (values only: no consoles, account or tokens).
@@ -659,6 +716,12 @@ public final class SettingsStore: ObservableObject {
             VideoQualityAdvisor.box(for: effectiveOutputResolution, recommended: effectiveOutputResolution)
         }
 
+        /// "Latence minimale" as actually applied: on Wi-Fi it gives way to the stronger jitter buffer
+        /// when the pacing follows the network.
+        public var usesLowLatencyPacing: Bool {
+            lowLatencyMode && (!pacingFollowsNetwork || Self.networkIsWired)
+        }
+
         public var frameEnhancement: FrameEnhancementSettings {
             let q = resolvedQuality
             var settings = FrameEnhancementSettings(upscaler: q.upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: q.sharpness, strongPacing: strongFramePacing)
@@ -669,7 +732,7 @@ public final class SettingsStore: ObservableObject {
             let box = outputBox
             settings.outputWidth = box.0
             settings.outputHeight = box.1
-            if lowLatencyMode {
+            if usesLowLatencyPacing {
                 // Frame generation stays available (useful on 120 Hz screens); only the jitter
                 // buffer is kept small.
                 settings.strongPacing = false
@@ -747,6 +810,12 @@ public final class SettingsStore: ObservableObject {
             self.autoHDR = (try? c.decodeIfPresent(Bool.self, forKey: .autoHDR)) ?? false
             self.showVideoDiagnostics = (try? c.decodeIfPresent(Bool.self, forKey: .showVideoDiagnostics)) ?? false
             self.allowOutputStepDown = (try? c.decodeIfPresent(Bool.self, forKey: .allowOutputStepDown)) ?? true
+            self.pacingFollowsNetwork = (try? c.decodeIfPresent(Bool.self, forKey: .pacingFollowsNetwork)) ?? true
+            // Older versions kept the bitrate in the manual stream profiles: keep it for manual users.
+            self.ps5BitrateKbps = (try? c.decodeIfPresent(Int.self, forKey: .ps5BitrateKbps))
+                ?? (useAutomaticQuality ? 0 : Int(localPS5Profile.bitrateKbps))
+            self.ps4BitrateKbps = (try? c.decodeIfPresent(Int.self, forKey: .ps4BitrateKbps))
+                ?? (useAutomaticQuality ? 0 : Int(localPS4Profile.bitrateKbps))
             self.advancedSettings = (try? c.decodeIfPresent(Bool.self, forKey: .advancedSettings)) ?? false
             self.savedConfigurations = (try? c.decodeIfPresent([SavedConfiguration].self, forKey: .savedConfigurations)) ?? []
             self.previousConfiguration = try? c.decodeIfPresent(Data.self, forKey: .previousConfiguration)
@@ -936,7 +1005,12 @@ public final class SettingsStore: ObservableObject {
             }
         } else {
             profile = videoProfile(isPS5: isPS5)
+            profile.bitrateKbps = Self.automaticProfile(isPS5: isPS5, wiredNetwork: wiredNetwork,
+                                                        highBitrate: preferences.resolvedQuality.highBitrate).bitrateKbps
         }
+        // Bitrate chosen by the user (Réseau › Débit), in automatic and manual stream modes alike.
+        let chosen = isPS5 ? preferences.ps5BitrateKbps : preferences.ps4BitrateKbps
+        if chosen > 0 { profile.bitrateKbps = UInt32(chosen) }
         profile.frameRate = preferences.lowLatencyMode ? .fps60 : preferences.streamFrameRate
         return profile
     }
@@ -1009,6 +1083,7 @@ public final class SettingsStore: ObservableObject {
                 target.targetDisplayFPS = source.targetDisplayFPS
                 target.frameGeneration = source.frameGeneration
                 target.allowOutputStepDown = source.allowOutputStepDown
+                target.pacingFollowsNetwork = source.pacingFollowsNetwork
             case .audio:
                 target.audioVolume = source.audioVolume
                 target.audioBufferFrames = source.audioBufferFrames
@@ -1017,6 +1092,8 @@ public final class SettingsStore: ObservableObject {
                 target.autoSuppressAWDL = source.autoSuppressAWDL
                 target.requestIDROnFECFailure = source.requestIDROnFECFailure
                 target.autoDowngradeBitrate = source.autoDowngradeBitrate
+                target.ps5BitrateKbps = source.ps5BitrateKbps
+                target.ps4BitrateKbps = source.ps4BitrateKbps
             case .controller:
                 target.enableDualSenseFeatures = source.enableDualSenseFeatures
                 target.rumbleIntensity = source.rumbleIntensity
@@ -1100,6 +1177,21 @@ public final class SettingsStore: ObservableObject {
     }
 
     public var performancePriority: PerformancePriority? { PerformancePriority.matching(preferences) }
+
+    public var activeGameProfile: GameProfile? { GameProfile.active(in: preferences) }
+
+    public func applyGameProfile(_ profile: GameProfile) {
+        applyConfigurationChange { profile.apply(to: &$0) }
+    }
+
+    /// Back to the automatic performance settings, without frame generation.
+    public func disableGameProfile() {
+        applyConfigurationChange { p in
+            PerformancePriority.automatic.apply(to: &p)
+            p.frameGeneration = .off
+            p.targetDisplayFPS = 0
+        }
+    }
 
     public func saveConfiguration(named name: String) {
         guard let values = encodeValues(preferences) else { return }
@@ -1211,59 +1303,38 @@ public final class SettingsStore: ObservableObject {
         flushPendingPersistence()
     }
 
+    /// Stream presets: codec, resolution and bitrate only (they no longer change audio, sleep or network options).
     public func applyPerformancePreset(_ preset: MacPerformancePreset) {
-        preferences.useAutomaticQuality = false
+        let v = Self.presetValues(preset)
+        var p = preferences
+        p.useAutomaticQuality = false
+        p.localPS5Profile.resolution = .p1080
+        p.localPS5Profile.codec = v.codec
+        p.localPS4Profile.resolution = v.ps4Resolution
+        p.localPS4Profile.codec = .avc
+        p.ps5BitrateKbps = v.ps5Kbps
+        p.ps4BitrateKbps = v.ps4Kbps
+        preferences = p
+    }
+
+    nonisolated static func presetValues(_ preset: MacPerformancePreset) -> (codec: DSVideoCodec, ps4Resolution: DSResolutionPreset, ps5Kbps: Int, ps4Kbps: Int) {
         switch preset {
-        case .appleSiliconUltraLowLatency:
-            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 22_000, codec: .hevc)
-            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 15_000, codec: .avc)
-            preferences.audioBufferFrames = 960
-            preferences.requestIDROnFECFailure = true
-            preferences.autoDowngradeBitrate = false
-            preferences.preventMacSleepDuringStream = true
-        case .maximumQuality:
-            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 30_000, codec: .hevc)
-            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 20_000, codec: .avc)
-            preferences.audioBufferFrames = 960
-            preferences.requestIDROnFECFailure = true
-            preferences.autoDowngradeBitrate = false
-            preferences.preventMacSleepDuringStream = true
-        case .hdrCinema:
-            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 28_000, codec: .hevcHDR10)
-            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 20_000, codec: .avc)
-            preferences.audioBufferFrames = 960
-            preferences.requestIDROnFECFailure = true
-            preferences.autoDowngradeBitrate = false
-            preferences.preventMacSleepDuringStream = true
-        case .unstableWiFi:
-            preferences.localPS5Profile = DSVideoEncodingProfile(resolution: .p1080, frameRate: .fps60, bitrateKbps: 12_000, codec: .hevc)
-            preferences.localPS4Profile = DSVideoEncodingProfile(resolution: .p720, frameRate: .fps60, bitrateKbps: 10_000, codec: .avc)
-            preferences.audioBufferFrames = 1440
-            preferences.requestIDROnFECFailure = true
-            preferences.autoDowngradeBitrate = true
-            preferences.preventMacSleepDuringStream = true
+        case .appleSiliconUltraLowLatency: return (.hevc, .p1080, 22_000, 15_000)
+        case .maximumQuality: return (.hevc, .p1080, 30_000, 20_000)
+        case .hdrCinema: return (.hevcHDR10, .p1080, 28_000, 20_000)
+        case .unstableWiFi: return (.hevc, .p720, 12_000, 10_000)
         }
     }
 
     /// Preset whose values match the current manual settings (for highlighting), if any.
     public var matchingPreset: MacPerformancePreset? {
-        guard !preferences.useAutomaticQuality else { return nil }
-        let p5 = preferences.localPS5Profile
-        let p4 = preferences.localPS4Profile
-        guard p5.resolution == .p1080 else { return nil }
-        for preset in MacPerformancePreset.allCases {
-            let expected: (UInt32, DSVideoCodec, DSResolutionPreset)
-            switch preset {
-            case .appleSiliconUltraLowLatency: expected = (22_000, .hevc, .p1080)
-            case .maximumQuality: expected = (30_000, .hevc, .p1080)
-            case .hdrCinema: expected = (28_000, .hevcHDR10, .p1080)
-            case .unstableWiFi: expected = (12_000, .hevc, .p720)
-            }
-            if p5.bitrateKbps == expected.0 && p5.codec == expected.1 && p4.resolution == expected.2 {
-                return preset
-            }
+        let p = preferences
+        guard !p.useAutomaticQuality, p.localPS5Profile.resolution == .p1080 else { return nil }
+        return MacPerformancePreset.allCases.first { preset in
+            let v = Self.presetValues(preset)
+            return p.localPS5Profile.codec == v.codec && p.localPS4Profile.resolution == v.ps4Resolution
+                && p.ps5BitrateKbps == v.ps5Kbps && p.ps4BitrateKbps == v.ps4Kbps
         }
-        return nil
     }
 
     public var effectiveLogMask: UInt32 {

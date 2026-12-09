@@ -1523,10 +1523,14 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     /// Jitter-buffer limits. Low latency still needs ~1.5 source frames of room (more with frame
     /// generation): a tighter cap turns every network hiccup into a repeated frame (stutter).
+    /// Low-latency jitter buffer: share of frames that must arrive in time, and its delay cap.
+    static var lowLatencyCoverage: Double { 0.985 }
+    static func lowLatencyMaxDelay(nominalInterval: CFTimeInterval) -> CFTimeInterval { 0.03 + 1.5 * nominalInterval }
+
     private func applyPacingLimitsLocked() {
         if _settings.lowLatency {
-            pacer.coverage = 0.985
-            pacer.maxDelay = 0.03 + 1.5 * pacer.nominalInterval
+            pacer.coverage = Self.lowLatencyCoverage
+            pacer.maxDelay = Self.lowLatencyMaxDelay(nominalInterval: pacer.nominalInterval)
         } else {
             pacer.coverage = _settings.strongPacing ? 0.995 : 0.97
             pacer.maxDelay = 0.12
@@ -1937,7 +1941,9 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         } == true
         // At most one job waiting behind the running one: beyond that we are not keeping up.
         let shouldGenerate = multiplier > 1 && sameSize && pendingJobs < 2
-        let throughQueue = s.frameGeneration != .off
+        // No frame to generate (e.g. 60 FPS on a 60 Hz screen, or generation paused): skip the extra
+        // queue hop. Frames still queued keep the path until they are out, so the order never changes.
+        let throughQueue = s.frameGeneration != .off && (multiplier > 1 || pendingJobs > 0)
         if !throughQueue {
             pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true)], previous: previousSlot, current: currentSlot, now: now)
             os_unfair_lock_unlock(lock)

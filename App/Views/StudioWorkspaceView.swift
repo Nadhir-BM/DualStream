@@ -79,6 +79,17 @@ public struct StudioWorkspaceView: View {
 
     public init() {}
 
+    /// Launch-time update prompt: once per launch, never over a game session.
+    @State private var updatePromptDismissed = false
+
+    private var showsUpdatePrompt: Bool {
+        guard !updatePromptDismissed, !appState.isStreaming, !appState.isConnecting else { return false }
+        switch updateManager.state {
+        case .updateAvailable, .downloading, .readyToRestart, .installing: return true
+        default: return false
+        }
+    }
+
     public var body: some View {
         NavigationSplitView {
             sidebar
@@ -88,6 +99,15 @@ public struct StudioWorkspaceView: View {
                 .background(Color(nsColor: .windowBackgroundColor))
         }
         .navigationSplitViewStyle(.balanced)
+        .overlay {
+            if showsUpdatePrompt {
+                UpdatePromptOverlay(updateManager: updateManager) {
+                    withAnimation(.easeOut(duration: 0.2)) { updatePromptDismissed = true }
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: showsUpdatePrompt)
         .sheet(isPresented: $showPairingSheet) {
             ConsolePairingModal(
                 initialHost: pairingTargetHost,
@@ -787,7 +807,7 @@ public struct StudioWorkspaceView: View {
                         Text(p == .automatic ? L("%@ (recommandé)", p.label) : p.label).tag(Optional(p))
                     }
                     if current == nil {
-                        Text("Personnalisé").tag(PerformancePriority?.none)
+                        Text(appState.settings.activeGameProfile.map { L("Profil de jeu : %@", $0.label) } ?? L("Personnalisé")).tag(PerformancePriority?.none)
                     }
                 }
                 .pickerStyle(.radioGroup)
@@ -800,6 +820,8 @@ public struct StudioWorkspaceView: View {
             } footer: {
                 Text("Aucune de ces options ne baisse la résolution ou le débit du flux envoyé par la console.")
             }
+
+            gameProfilesSection
 
             if isAdvanced {
                 smoothnessSection
@@ -835,6 +857,43 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("Performances"))
+    }
+
+    private var gameProfilesSection: some View {
+        let active = appState.settings.activeGameProfile
+        return Section {
+            ForEach(GameProfile.allCases) { profile in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label(profile.label, systemImage: "sparkles")
+                            .font(.headline)
+                        Spacer()
+                        if active == profile {
+                            Label("Actif", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Button("Désactiver") { appState.settings.disableGameProfile() }
+                        } else {
+                            Button("Activer") { appState.settings.applyGameProfile(profile) }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    caption(profile.summary)
+                }
+                .padding(.vertical, 2)
+            }
+        } header: {
+            Text("Profils de jeu")
+        } footer: {
+            Text("Le nombre d'images reçues change à la connexion suivante ; la génération d'images s'applique tout de suite. « Revenir à la configuration précédente » (Général) annule le changement.")
+        }
+    }
+
+    /// True when frame generation will actually add frames with the current stream and screen.
+    private var generationActive: Bool {
+        let prefs = appState.settings.preferences
+        let streamFPS = (prefs.lowLatencyMode ? DSFrameRatePreset.fps60 : prefs.streamFrameRate).rawValue
+        return prefs.frameGeneration != .off
+            && prefs.frameEnhancement.frameMultiplier(streamFPS: streamFPS, screenMaxFPS: screenMaxFPS) > 1
     }
 
     private var fpsResultText: String {
@@ -916,15 +975,13 @@ public struct StudioWorkspaceView: View {
     // MARK: - 3b. Réseau
 
     private var networkSettingsView: some View {
-        let prefs = appState.settings.preferences
         let ps5 = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
         return Form {
             Section {
                 LabeledContent("Connexion détectée", value: appState.isWiredNetwork ? L("Câble Ethernet") : "Wi-Fi")
-                LabeledContent("Optimisation réseau", value: prefs.useAutomaticQuality
-                    ? L("Automatique (PS5 : %ld Mbps)", Int(ps5.bitrateKbps / 1000))
-                    : L("Manuelle (Vidéo › Flux demandé à la console)"))
-                caption(L("En automatique, le débit demandé à la console dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
+                LabeledContent("Flux demandé", value: L("PS5 : %ld Mbps • PS4 : %ld Mbps", Int(ps5.bitrateKbps / 1000),
+                    Int(appState.settings.effectiveVideoProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork).bitrateKbps / 1000)))
+                caption(L("En débit automatique, il dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
                 Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
                     Text("Couper AirDrop / Handoff pendant le jeu en Wi-Fi")
                 }
@@ -934,6 +991,16 @@ public struct StudioWorkspaceView: View {
                 }
             } header: {
                 Text("Connexion")
+            }
+
+            Section {
+                bitratePicker(L("Débit PS5"), isPS5: true, selection: $appState.settings.preferences.ps5BitrateKbps,
+                              choices: SettingsStore.StoredPreferences.ps5BitrateChoices)
+                bitratePicker(L("Débit PS4"), isPS5: false, selection: $appState.settings.preferences.ps4BitrateKbps,
+                              choices: SettingsStore.StoredPreferences.ps4BitrateChoices)
+                caption(L("Plus de débit donne une image plus propre, si le réseau suit. Sinon : paquets perdus et saccades (le tableau de bord des performances affiche les pertes). En Wi-Fi, montez par paliers. S'applique à la connexion suivante."))
+            } header: {
+                Text("Débit")
             }
 
             if isAdvanced {
@@ -999,8 +1066,7 @@ public struct StudioWorkspaceView: View {
         Form {
             Section {
                 Toggle("Journal détaillé (mode verbeux)", isOn: $appState.settings.preferences.verboseLogging)
-                caption(L("Ajoute des détails techniques au journal (onglet Diagnostic). Utile pour signaler un problème ; légèrement plus coûteux."))
-                Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
+                caption(L("Ajoute des détails techniques au journal (Application › Diagnostic). Utile pour signaler un problème ; légèrement plus coûteux."))
                 Button {
                     selectedSection = .diagnostics
                 } label: {
@@ -1202,33 +1268,37 @@ public struct StudioWorkspaceView: View {
                         Text(res.displayName).tag(res)
                     }
                 }
-                bitrateSlider(L("Débit PS5"), value: $appState.settings.preferences.localPS5Profile.bitrateKbps, range: 6_000...50_000)
                 Picker("Résolution PS4", selection: $appState.settings.preferences.localPS4Profile.resolution) {
                     ForEach(DSResolutionPreset.allCases) { res in
                         Text(res.displayName).tag(res)
                     }
                 }
-                bitrateSlider(L("Débit PS4"), value: $appState.settings.preferences.localPS4Profile.bitrateKbps, range: 4_000...30_000)
+                caption(L("Le débit se règle dans Réseau › Débit."))
             }
         } header: {
             Text("Flux demandé à la console")
         } footer: {
-            Text("Ces valeurs sont demandées à la console à la connexion suivante (le protocole n'en permet pas d'autres : 360p à 1080p, 30 ou 60 FPS). La console peut les limiter.")
+            Text("Ces valeurs sont demandées à la console à la connexion suivante (le protocole n'en permet pas d'autres : 360p à 1080p, 30 ou 60 FPS). La console peut les limiter. Le débit se règle dans Réseau › Débit, en automatique comme en manuel.")
         }
     }
 
-    private func bitrateSlider(_ title: String, value: Binding<UInt32>, range: ClosedRange<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text("\(value.wrappedValue / 1000) Mbps")
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(.secondary)
+    private func bitratePicker(_ title: String, isPS5: Bool, selection: Binding<Int>, choices: [Int]) -> some View {
+        let prefs = appState.settings.preferences
+        let auto = SettingsStore.automaticProfile(isPS5: isPS5, wiredNetwork: appState.isWiredNetwork,
+                                                  highBitrate: prefs.resolvedQuality.highBitrate).bitrateKbps
+        var values = choices
+        if selection.wrappedValue > 0 && !values.contains(selection.wrappedValue) {
+            values.append(selection.wrappedValue)
+            values.sort()
+        }
+        return Picker(title, selection: selection) {
+            Text(L("Automatique (%ld Mbps selon la connexion)", Int(auto / 1000))).tag(0)
+            ForEach(values, id: \.self) { kbps in
+                Text("\(kbps / 1000) Mbps").tag(kbps)
             }
-            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = UInt32($0) }), in: range, step: 1_000)
         }
     }
+
 
     private static func outputName(_ output: OutputResolution, display: DisplayInfo) -> String {
         output == .native ? L("native %@", pixelSize(display.backingWidth, display.backingHeight)) : output.label
@@ -1276,11 +1346,17 @@ public struct StudioWorkspaceView: View {
                 Label("Latence minimale", systemImage: "bolt.fill")
             }
             caption(prefs.lowLatencyMode
-                    ? L("La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit. « FPS reçus » et « Anti-saccades renforcé » sont alors ignorés.")
+                    ? L("La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit. « FPS reçus » est alors ignoré.")
                     : L("Désactivé : les réglages ci-dessous s'appliquent, au prix de 20 à 60 ms de retard en plus."))
+            if prefs.lowLatencyMode {
+                Toggle("Seulement en Ethernet (en Wi-Fi : anti-saccades renforcé)", isOn: $appState.settings.preferences.pacingFollowsNetwork)
+                caption(prefs.usesLowLatencyPacing
+                        ? L("Actif maintenant : tampon anti-saccades réduit.")
+                        : L("Actif maintenant : anti-saccades renforcé, car vous êtes en Wi-Fi. En simulation, environ 40 % de saccades en moins pour environ 9 ms de retard en plus."))
+            }
             Picker("FPS reçus de la console", selection: $appState.settings.preferences.streamFrameRate) {
                 ForEach(DSFrameRatePreset.allCases) { fps in
-                    Text(fps == .fps30 ? L("30 FPS (moins de débit, idéal en Wi-Fi)") : L("60 FPS (recommandé)")).tag(fps)
+                    Text(fps == .fps30 ? L("30 FPS (jeux à 30 FPS : plus de détail par image)") : L("60 FPS (recommandé)")).tag(fps)
                 }
             }
             .disabled(prefs.lowLatencyMode)
@@ -1302,12 +1378,18 @@ public struct StudioWorkspaceView: View {
                  : L("Apple Frame Generation nécessite macOS 26 sur un Mac Apple Silicon. Choisissez DualStream Motion Flow, qui fonctionne sur tous les Mac."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if prefs.frameGeneration != .off && !generationActive {
+                Label(L("Aucune image à générer avec ces réglages : le flux reçu atteint déjà les FPS affichés. Passez à 30 FPS reçus (jeux à 30 FPS) ou utilisez un écran plus rapide."),
+                      systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
 
             Toggle("Anti-saccades renforcé", isOn: $appState.settings.preferences.strongFramePacing)
-                .disabled(prefs.lowLatencyMode)
+                .disabled(prefs.usesLowLatencyPacing)
             Text(prefs.strongFramePacing
                  ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus).")
-                 : L("Latence minimale : quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs."))
+                 : L("Désactivé : moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -1771,6 +1853,87 @@ public struct StudioWorkspaceView: View {
         case .warning: return .orange
         case .info: return .blue
         case .debug: return .secondary
+        }
+    }
+}
+
+/// Centered update card over a blurred window, shown when the launch check finds a new version or build.
+struct UpdatePromptOverlay: View {
+    @ObservedObject var updateManager: UpdateManager
+    let dismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {}   // blocks clicks to the window behind
+
+            VStack(spacing: 16) {
+                Image(systemName: "arrow.down.app.fill")
+                    .font(.system(size: 46))
+                    .foregroundStyle(.tint)
+                content
+            }
+            .padding(28)
+            .frame(width: 420)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.08)))
+            .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch updateManager.state {
+        case .updateAvailable(let version, let notes, _):
+            Text("Mise à jour disponible").font(.title2.bold())
+            Text(L("DualStream v%@ est prête à être téléchargée. Vous avez v%@.", version, updateManager.installedVersionLabel))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            if !notes.isEmpty {
+                ScrollView {
+                    Text(notes)
+                        .font(.callout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 140)
+                .padding(10)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            }
+            HStack {
+                Button("Plus tard", action: dismiss)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Mettre à jour") { updateManager.downloadAndInstall() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
+        case .downloading(let progress):
+            Text("Téléchargement…").font(.title2.bold())
+            ProgressView(value: progress)
+            Text(L("%ld %%", Int(progress * 100))).foregroundStyle(.secondary).monospacedDigit()
+            HStack {
+                Button("Annuler") { updateManager.cancelDownload() }
+                Spacer()
+                Button("Masquer", action: dismiss)
+            }
+        case .readyToRestart(let version):
+            Text("Prête à installer").font(.title2.bold())
+            Text(L("DualStream v%@ est téléchargée. L'app redémarre pour l'installer.", version))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Plus tard", action: dismiss)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Installer et redémarrer") { updateManager.applyUpdateAndRelaunch() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
+        default:
+            Text("Installation…").font(.title2.bold())
+            ProgressView().controlSize(.small)
         }
     }
 }

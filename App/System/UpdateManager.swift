@@ -143,7 +143,7 @@ public final class UpdateManager: NSObject, ObservableObject {
 
     private func scheduleAutomaticChecks() {
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard let self = self, self.autoCheckEnabled else { return }
             self.checkForUpdates(manual: false)
         }

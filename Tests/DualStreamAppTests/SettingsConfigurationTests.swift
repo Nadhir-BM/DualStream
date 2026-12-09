@@ -97,7 +97,10 @@ final class SettingsConfigurationTests: XCTestCase {
         XCTAssertTrue(p.strongFramePacing)
         XCTAssertTrue(p.frameEnhancement.strongPacing)
         PerformancePriority.automatic.apply(to: &p)
-        XCTAssertTrue(p.frameEnhancement.lowLatency)
+        let saved = SettingsStore.StoredPreferences.networkIsWired
+        SettingsStore.StoredPreferences.networkIsWired = true
+        XCTAssertTrue(p.frameEnhancement.lowLatency, "automatic on Ethernet: low latency")
+        SettingsStore.StoredPreferences.networkIsWired = saved
         PerformancePriority.quality.apply(to: &p)
         XCTAssertFalse(p.allowOutputStepDown)
         p.streamFrameRate = .fps30
@@ -187,6 +190,64 @@ final class SettingsConfigurationTests: XCTestCase {
         XCTAssertTrue(reopened.preferences.advancedSettings)
         XCTAssertFalse(reopened.preferences.allowOutputStepDown)
         XCTAssertEqual(reopened.preferences.savedConfigurations.map(\.name), ["Bureau"])
+    }
+
+    // MARK: Game profile (30 → 60 FPS)
+
+    func testThirtyToSixtyProfileWritesRealSettings() {
+        let store = makeStore()
+        XCTAssertNil(store.activeGameProfile)
+        store.applyGameProfile(.thirtyToSixty)
+        let p = store.preferences
+        XCTAssertEqual(store.activeGameProfile, .thirtyToSixty)
+        XCTAssertFalse(p.lowLatencyMode)
+        XCTAssertEqual(p.frameGeneration, .motionFlow)
+        // The console is asked for 30 FPS (60 is forced only in low-latency mode).
+        XCTAssertEqual(store.effectiveVideoProfile(isPS5: true, wiredNetwork: false).frameRate, .fps30)
+        // ×2 on a 60 Hz screen, and still ×2 (60 FPS) on a 120 Hz screen.
+        XCTAssertEqual(p.frameEnhancement.frameMultiplier(streamFPS: 30, screenMaxFPS: 60), 2)
+        XCTAssertEqual(p.frameEnhancement.frameMultiplier(streamFPS: 30, screenMaxFPS: 120), 2)
+        XCTAssertTrue(p.frameEnhancement.strongPacing)
+        XCTAssertFalse(p.frameEnhancement.lowLatency)
+
+        store.disableGameProfile()
+        XCTAssertNil(store.activeGameProfile)
+        XCTAssertEqual(store.preferences.frameGeneration, .off)
+        store.restorePreviousConfiguration()
+        XCTAssertEqual(store.activeGameProfile, .thirtyToSixty)
+    }
+
+    // MARK: Bitrate choice
+
+    func testChosenBitrateAppliesInAutomaticAndManualModes() {
+        let store = makeStore()
+        XCTAssertTrue(store.preferences.useAutomaticQuality)
+        let auto5 = store.effectiveVideoProfile(isPS5: true, wiredNetwork: false).bitrateKbps
+        XCTAssertEqual(auto5, SettingsStore.automaticProfile(isPS5: true, wiredNetwork: false,
+                                                             highBitrate: store.preferences.resolvedQuality.highBitrate).bitrateKbps)
+        store.preferences.ps5BitrateKbps = 35_000
+        store.preferences.ps4BitrateKbps = 8_000
+        XCTAssertEqual(store.effectiveVideoProfile(isPS5: true, wiredNetwork: false).bitrateKbps, 35_000)
+        XCTAssertEqual(store.effectiveVideoProfile(isPS5: false, wiredNetwork: true).bitrateKbps, 8_000)
+        store.applyPerformancePreset(.unstableWiFi)
+        XCTAssertFalse(store.preferences.useAutomaticQuality)
+        XCTAssertEqual(store.matchingPreset, .unstableWiFi)
+        XCTAssertEqual(store.effectiveVideoProfile(isPS5: true, wiredNetwork: true).bitrateKbps, 12_000)
+        XCTAssertEqual(store.effectiveVideoProfile(isPS5: false, wiredNetwork: true).resolution, .p720)
+        store.preferences.ps5BitrateKbps = 25_000
+        XCTAssertNil(store.matchingPreset)
+        XCTAssertEqual(store.effectiveVideoProfile(isPS5: true, wiredNetwork: true).bitrateKbps, 25_000)
+    }
+
+    func testOldManualBitrateIsKeptOnUpgrade() throws {
+        var old = SettingsStore.StoredPreferences()
+        old.useAutomaticQuality = false
+        old.localPS5Profile.bitrateKbps = 27_000
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as! [String: Any]
+        json.removeValue(forKey: "ps5BitrateKbps")
+        json.removeValue(forKey: "ps4BitrateKbps")
+        let decoded = try JSONDecoder().decode(SettingsStore.StoredPreferences.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(decoded.ps5BitrateKbps, 27_000)
     }
 
     // MARK: CPU sampler
