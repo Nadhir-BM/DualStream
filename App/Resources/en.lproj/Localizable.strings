@@ -699,3 +699,8 @@
 "1080p, 30 Mbps (PS4 : 20 Mbps). Image la plus nette, idéal en Ethernet ou Wi-Fi 6." = "1080p, 30 Mbps (PS4: 20 Mbps). Sharpest picture, ideal on Ethernet or Wi-Fi 6.";
 "1080p HDR, 28 Mbps (PS4 : 20 Mbps, sans HDR). Pour les écrans HDR (MacBook Pro XDR…)." = "1080p HDR, 28 Mbps (PS4: 20 Mbps, no HDR). For HDR screens (MacBook Pro XDR…).";
 "PS5 1080p 12 Mbps, PS4 720p 10 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé." = "PS5 1080p 12 Mbps, PS4 720p 10 Mbps. The most stable when Wi-Fi is far or busy.";
+"Compte PlayStation Network connecté" = "PlayStation Network account connected";
+"Le pseudo et la photo apparaissent après la prochaine synchronisation avec Sony." = "The online ID and picture appear after the next sync with Sony.";
+"Associez vos consoles par code PIN et jouez à distance avec ce compte." = "Pair your consoles with a PIN code and play remotely with this account.";
+"Compte vérifié" = "Verified account";
+"Profil PSN indisponible (pseudo et photo non récupérés)" = "PSN profile unavailable (online ID and picture not retrieved)";

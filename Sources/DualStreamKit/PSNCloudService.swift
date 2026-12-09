@@ -36,6 +36,19 @@ public struct DSPSNCredentials: Codable, Equatable, Sendable {
     }
 }
 
+/// Display information of the signed-in PSN account.
+public struct DSPSNProfile: Codable, Equatable, Sendable {
+    public var onlineID: String
+    public var avatarURL: String?
+    public var fetchedAt: Date
+
+    public init(onlineID: String, avatarURL: String?, fetchedAt: Date) {
+        self.onlineID = onlineID
+        self.avatarURL = avatarURL
+        self.fetchedAt = fetchedAt
+    }
+}
+
 public struct DSCloudConsoleEntry: Identifiable, Hashable, Sendable {
     public var id: String { duid }
     public var duid: String
@@ -264,6 +277,57 @@ public enum DSPSNCloudService {
             accountIDBase64: existing.accountIDBase64,
             userIDDecimal: existing.userIDDecimal
         )
+    }
+
+    /// Public profile of the signed-in account (online ID and avatar), for display only.
+    /// Tries Sony's profile service, then the token information (online ID only). Never throws:
+    /// missing fields just leave the card with initials.
+    public static func fetchProfile(accessToken: String, userIDDecimal: String) async -> DSPSNProfile? {
+        var onlineID: String?
+        var avatar: URL?
+        let ids = [userIDDecimal, "me"].filter { !$0.isEmpty && $0.allSatisfy { $0.isNumber || $0.isLetter } }
+        for id in ids {
+            guard let url = URL(string: "https://m.np.playstation.com/api/userProfile/v1/internal/users/\(id)/profiles") else { continue }
+            var req = URLRequest(url: url, timeoutInterval: requestTimeout)
+            req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            onlineID = json["onlineId"] as? String
+            avatar = profileAvatarURL(from: json)
+            if onlineID != nil { break }
+        }
+        if onlineID == nil {
+            var allowed = CharacterSet.urlPathAllowed
+            allowed.remove(charactersIn: "/")
+            if let encoded = accessToken.addingPercentEncoding(withAllowedCharacters: allowed),
+               let url = URL(string: "\(tokenEndpoint)/\(encoded)") {
+                var req = URLRequest(url: url, timeoutInterval: requestTimeout)
+                req.setValue(basicAuthorizationHeader, forHTTPHeaderField: "Authorization")
+                req.setValue("application/json", forHTTPHeaderField: "Accept")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    onlineID = (json["online_id"] as? String) ?? (json["onlineId"] as? String)
+                }
+            }
+        }
+        guard let onlineID, !onlineID.isEmpty else { return nil }
+        return DSPSNProfile(onlineID: onlineID, avatarURL: avatar?.absoluteString, fetchedAt: Date())
+    }
+
+    /// Largest HTTPS avatar in a userProfile answer (`avatars: [{size, url}]`).
+    static func profileAvatarURL(from json: [String: Any]) -> URL? {
+        let order = ["xl": 4, "l": 3, "m": 2, "s": 1]
+        let avatars = (json["avatars"] as? [[String: Any]]) ?? []
+        let best = avatars
+            .compactMap { a -> (Int, URL)? in
+                guard let raw = a["url"] as? String, let url = URL(string: raw), url.scheme == "https" else { return nil }
+                return (order[(a["size"] as? String ?? "").lowercased()] ?? 0, url)
+            }
+            .max { $0.0 < $1.0 }
+        return best?.1
     }
 
     /// Lists PlayStation 5 & PlayStation 4 consoles registered to the signed-in PSN account via Sony Cloud Navigation API.

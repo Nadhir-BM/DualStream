@@ -199,6 +199,7 @@ public struct PSNAuthModal: View {
                 let creds = try await DSPSNCloudService.exchangeAuthorizationCode(code)
                 await MainActor.run {
                     appState.settings.preferences.psnCredentials = creds
+                    appState.settings.preferences.psnProfile = nil
                     appState.telemetryLogger.info("Compte PSN connecté (Account ID prêt)", subsystem: "PSN")
                     appState.refreshPSNCloudConsoles()
                     isExchanging = false

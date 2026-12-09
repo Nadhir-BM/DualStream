@@ -742,6 +742,8 @@ public final class SettingsStore: ObservableObject {
         }
 
         public var psnCredentials: DSPSNCredentials? = nil
+        /// Online ID and avatar of the signed-in account (display only, refreshed from Sony).
+        public var psnProfile: DSPSNProfile? = nil
         public var manualPSNAccountIDBase64: String = ""
 
         public var keyMap: [UInt16: String] = SettingsStore.defaultKeyMap
@@ -784,6 +786,7 @@ public final class SettingsStore: ObservableObject {
             self.strongFramePacing = (try? c.decodeIfPresent(Bool.self, forKey: .strongFramePacing)) ?? true
             self.openHomeOnConnect = (try? c.decodeIfPresent(Bool.self, forKey: .openHomeOnConnect)) ?? true
             self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
+            self.psnProfile = try? c.decodeIfPresent(DSPSNProfile.self, forKey: .psnProfile)
             self.manualPSNAccountIDBase64 = (try? c.decodeIfPresent(String.self, forKey: .manualPSNAccountIDBase64)) ?? ""
             self.keyMap = (try? c.decodeIfPresent([UInt16: String].self, forKey: .keyMap)) ?? SettingsStore.defaultKeyMap
             self.controllerMap = (try? c.decodeIfPresent([String: String].self, forKey: .controllerMap)) ?? [:]

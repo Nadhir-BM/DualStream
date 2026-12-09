@@ -1471,6 +1471,14 @@ public struct StudioWorkspaceView: View {
 
     private var psnAccountView: some View {
         Form {
+            if let creds = appState.settings.preferences.psnCredentials {
+                Section {
+                    PSNProfileCard(profile: appState.settings.preferences.psnProfile, userID: creds.userIDDecimal)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
+
             Section("Identifiant PlayStation Network") {
                 if !appState.settings.activeAccountIDBase64.isEmpty {
                     HStack {
@@ -1502,6 +1510,7 @@ public struct StudioWorkspaceView: View {
                         Spacer()
                         Button("Effacer le compte PSN", role: .destructive) {
                             appState.settings.preferences.psnCredentials = nil
+                            appState.settings.preferences.psnProfile = nil
                             appState.settings.preferences.manualPSNAccountIDBase64 = ""
                             appState.refreshPSNCloudConsoles()
                         }
@@ -1934,6 +1943,117 @@ struct UpdatePromptOverlay: View {
         default:
             Text("Installation…").font(.title2.bold())
             ProgressView().controlSize(.small)
+        }
+    }
+}
+
+// MARK: - PSN profile card
+
+/// Signed-in account: PlayStation avatar, online ID and an animated "connected" badge.
+struct PSNProfileCard: View {
+    let profile: DSPSNProfile?
+    let userID: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            avatar
+                .frame(width: 92, height: 92)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 3))
+                .shadow(color: .black.opacity(0.35), radius: 12, y: 5)
+
+            HStack(spacing: 8) {
+                Text(profile?.onlineID ?? L("Compte PSN"))
+                    .font(.title2.bold())
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+                AnimatedVerifiedBadge()
+                    .frame(width: 26, height: 26)
+                    .help(L("Compte PlayStation Network connecté"))
+            }
+
+            Text("Compte PlayStation Network connecté")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text(profile == nil
+                 ? L("Le pseudo et la photo apparaissent après la prochaine synchronisation avec Sony.")
+                 : L("Associez vos consoles par code PIN et jouez à distance avec ce compte."))
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+        .padding(.horizontal, 16)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LinearGradient(colors: [Color.purple.opacity(0.16), Color.accentColor.opacity(0.05), .clear],
+                                     startPoint: .top, endPoint: .bottom))
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.08)))
+    }
+
+    @ViewBuilder private var avatar: some View {
+        if let raw = profile?.avatarURL, let url = URL(string: raw) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    placeholder
+                }
+            }
+        } else {
+            placeholder
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.0, green: 0.33, blue: 0.85), Color.purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let first = profile?.onlineID.first {
+                Text(String(first).uppercased())
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+            } else {
+                Image(systemName: "person.fill")
+                    .font(.system(size: 38))
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+        }
+    }
+}
+
+/// Violet seal with a check mark: the seal turns slowly and its glow breathes (still when "Reduce motion" is on).
+struct AnimatedVerifiedBadge: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spin = false
+    @State private var glow = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = min(geo.size.width, geo.size.height)
+            ZStack {
+                Image(systemName: "seal.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(LinearGradient(colors: [Color(red: 0.72, green: 0.45, blue: 1.0), Color(red: 0.49, green: 0.23, blue: 0.93)],
+                                                    startPoint: .top, endPoint: .bottom))
+                    .rotationEffect(.degrees(spin ? 360 : 0))
+                    .shadow(color: Color.purple.opacity(glow ? 0.9 : 0.35), radius: glow ? size * 0.35 : size * 0.12)
+                Image(systemName: "checkmark")
+                    .font(.system(size: size * 0.42, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .scaleEffect(glow ? 1.0 : 0.92)
+            }
+            .frame(width: size, height: size)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityLabel(Text("Compte vérifié"))
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 9).repeatForever(autoreverses: false)) { spin = true }
+            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { glow = true }
         }
     }
 }

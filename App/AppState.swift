@@ -377,6 +377,19 @@ public final class AppState: ObservableObject {
         }
     }
 
+    /// Online ID and avatar for the account card (Compte PSN). Refreshed once a day; failures keep the cache.
+    func refreshPSNProfileIfNeeded(accessToken: String, userID: String) async {
+        if let cached = settings.preferences.psnProfile, Date().timeIntervalSince(cached.fetchedAt) < 86_400 { return }
+        guard let profile = await DSPSNCloudService.fetchProfile(accessToken: accessToken, userIDDecimal: userID) else {
+            telemetryLogger.info("Profil PSN indisponible (pseudo et photo non récupérés)", subsystem: "PSN")
+            return
+        }
+        // The account may have been removed or changed while the request was running.
+        guard settings.preferences.psnCredentials?.userIDDecimal == userID else { return }
+        settings.preferences.psnProfile = profile
+        telemetryLogger.info("Profil PSN récupéré\(profile.avatarURL == nil ? " (sans photo)" : "")", subsystem: "PSN")
+    }
+
     public func refreshPSNCloudConsoles() {
         guard let creds = settings.preferences.psnCredentials else {
             cloudConsoles = []
@@ -427,6 +440,7 @@ public final class AppState: ObservableObject {
                     self.telemetryLogger.info("Compte PSN synchronisé : \(fetched.count) console(s) détectée(s)", subsystem: "PSN")
                     self.rebuildConsoleCards()
                 }
+                await self.refreshPSNProfileIfNeeded(accessToken: activeCreds.accessToken, userID: activeCreds.userIDDecimal)
             } catch {
                 await MainActor.run {
                     self.isRefreshingCloudConsoles = false
