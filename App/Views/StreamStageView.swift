@@ -95,6 +95,14 @@ public struct StreamStageView: View {
     @State private var lastHUDRevealTime: CFAbsoluteTime = 0
     @State private var streamWindow: NSWindow?
     @State private var showCaptureHint = false
+    /// Pointer auto-hide: last movement over the picture, and the arrow image fading out in its place.
+    @State private var lastPointerMove: CFAbsoluteTime = 0
+    @State private var pointerLocation: CGPoint?
+    @State private var pointerIdleCheck: DispatchWorkItem?
+    @State private var fadingPointerAt: CGPoint?
+    @State private var fadingPointerOpacity: Double = 1
+
+    private static let pointerIdleDelay: CFAbsoluteTime = 3
 
     public init() {}
 
@@ -182,14 +190,23 @@ public struct StreamStageView: View {
                 StreamFullScreenButton.shared.attach(win)
             }
         )
+        .overlay { fadingPointer }
         .onContinuousHover { phase in
-            if case .active = phase {
+            switch phase {
+            case .active(let location):
                 revealHUDTemporarily()
+                pointerMoved(to: location)
+            case .ended:
+                pointerLocation = nil
+                fadingPointerAt = nil
             }
         }
         .onAppear {
             revealHUDTemporarily()
             keyboardDraft = appState.remoteKeyboardText
+            if appState.isStreaming {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { hidePointer(fade: false) }
+            }
             // Nothing to show (connection refused before the window opened): close right away.
             if !appState.isStreaming && !appState.isConnecting {
                 DispatchQueue.main.async { dismiss() }
@@ -204,6 +221,10 @@ public struct StreamStageView: View {
                 }
             }
         }
+        // The picture opens without a pointer on it; it comes back as soon as the mouse moves.
+        .onChange(of: appState.isStreaming) { _, streaming in
+            if streaming { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { hidePointer(fade: false) } }
+        }
         .onChange(of: appState.isStreaming || appState.isConnecting) { _, active in
             // Session ended (console turned off, network lost, error…): close the stream window
             // instead of leaving a black screen. The reason stays visible in the main window.
@@ -214,6 +235,9 @@ public struct StreamStageView: View {
         .onDisappear {
             hideHUDWorkItem?.cancel()
             hideHUDWorkItem = nil
+            pointerIdleCheck?.cancel()
+            pointerIdleCheck = nil
+            fadingPointerAt = nil
             if appState.isStreaming || appState.isConnecting {
                 appState.disconnect(enterStandby: false)
             }
@@ -233,6 +257,72 @@ public struct StreamStageView: View {
         }
         .onChange(of: appState.remoteKeyboardText) { _, newValue in
             keyboardDraft = newValue
+        }
+    }
+
+    // MARK: - Pointer auto-hide
+
+    /// Arrow drawn where the pointer was, fading out once the real one is hidden (macOS can only
+    /// show or hide the pointer, not fade it).
+    @ViewBuilder
+    private var fadingPointer: some View {
+        if let at = fadingPointerAt, let image = NSCursor.arrow.image as NSImage? {
+            let hot = NSCursor.arrow.hotSpot
+            Image(nsImage: image)
+                .position(x: at.x - hot.x + image.size.width / 2, y: at.y - hot.y + image.size.height / 2)
+                .opacity(fadingPointerOpacity)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func pointerMoved(to location: CGPoint) {
+        pointerLocation = location
+        lastPointerMove = CFAbsoluteTimeGetCurrent()
+        // The real pointer is back (macOS shows it on movement): drop the fading copy at once.
+        if fadingPointerAt != nil {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { fadingPointerAt = nil }
+        }
+        scheduleIdleCheck(after: Self.pointerIdleDelay)
+    }
+
+    /// One pending check at a time (mouse moves arrive continuously): when it runs, it waits for
+    /// whatever is left of the 3 seconds since the last movement, then hides the pointer.
+    private func scheduleIdleCheck(after delay: CFAbsoluteTime) {
+        guard pointerIdleCheck == nil else { return }
+        let item = DispatchWorkItem {
+            pointerIdleCheck = nil
+            let idle = CFAbsoluteTimeGetCurrent() - lastPointerMove
+            if idle < Self.pointerIdleDelay {
+                scheduleIdleCheck(after: Self.pointerIdleDelay - idle)
+            } else {
+                hidePointer(fade: true)
+            }
+        }
+        pointerIdleCheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay), execute: item)
+    }
+
+    /// Hides the pointer until the mouse moves, only while streaming with the pointer over this window.
+    private func hidePointer(fade: Bool) {
+        guard appState.isStreaming, !appState.isMouseCaptured, !appState.showPasscodePrompt,
+              let window = streamWindow, window.isKeyWindow, NSApp.isActive,
+              window.frame.contains(NSEvent.mouseLocation) else { return }
+        if fade, let at = pointerLocation {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                fadingPointerAt = at
+                fadingPointerOpacity = 1
+            }
+            NSCursor.setHiddenUntilMouseMoves(true)
+            withAnimation(.easeOut(duration: 0.45)) { fadingPointerOpacity = 0 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if fadingPointerAt == at { fadingPointerAt = nil }
+            }
+        } else {
+            NSCursor.setHiddenUntilMouseMoves(true)
         }
     }
 
