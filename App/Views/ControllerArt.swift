@@ -346,3 +346,74 @@ struct ControllerArt: View, Animatable {
         }
     }
 }
+
+// MARK: - Console silhouettes (console cards)
+
+/// One part of a console drawing, traced on an 800×800 artboard and scaled to fit (vector, any size).
+struct ConsolePartShape: Shape {
+    let points: [CGPoint]
+    /// The drawing's bounds on the artboard: every part of a console shares them so the parts line up.
+    let artBounds: CGRect
+
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width / artBounds.width, rect.height / artBounds.height)
+        let dx = rect.midX - artBounds.midX * scale
+        let dy = rect.midY - artBounds.midY * scale
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: CGPoint(x: first.x * scale + dx, y: first.y * scale + dy))
+        for p in points.dropFirst() {
+            path.addLine(to: CGPoint(x: p.x * scale + dx, y: p.y * scale + dy))
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// PS5 or PS4 drawn as a silhouette, in the card's accent colour.
+struct ConsoleGlyph: View {
+    let isPS5: Bool
+    let color: Color
+
+    var body: some View {
+        if isPS5 {
+            let b = Self.ps5Bounds
+            ZStack {
+                // Black core between the two white covers, then the covers, the stand and the light.
+                ConsolePartShape(points: Self.ps5Core, artBounds: b).fill(color.opacity(0.45))
+                ConsolePartShape(points: Self.ps5FrontCover, artBounds: b).fill(color)
+                ConsolePartShape(points: Self.ps5SideCover, artBounds: b).fill(color)
+                ConsolePartShape(points: Self.ps5Stand, artBounds: b).fill(color.opacity(0.7))
+                ConsolePartShape(points: Self.ps5Light, artBounds: b).fill(color)
+            }
+        } else {
+            let b = Self.ps4Bounds
+            ZStack {
+                ForEach(Self.ps4Parts.indices, id: \.self) { i in
+                    ConsolePartShape(points: Self.ps4Parts[i], artBounds: b).fill(color)
+                }
+            }
+        }
+    }
+
+    private static func pts(_ xy: [(CGFloat, CGFloat)]) -> [CGPoint] { xy.map { CGPoint(x: $0.0, y: $0.1) } }
+
+    // PS5 (standing, seen from the front left).
+    static let ps5Bounds = CGRect(x: 213, y: 50, width: 373, height: 702)
+    static let ps5FrontCover = pts([(216, 150), (219, 142), (226, 138), (451, 51), (458, 52), (462, 58),
+                                    (527, 712), (523, 719), (222, 719), (216, 713)])
+    static let ps5Core = pts([(463, 86), (541, 86), (553, 98), (558, 130), (566, 400), (572, 716), (527, 716)])
+    static let ps5SideCover = pts([(470, 86), (576, 59), (583, 61), (586, 67), (586, 716), (572, 716),
+                                   (566, 400), (558, 130), (553, 98), (541, 90), (470, 90)])
+    static let ps5Stand = pts([(290, 722), (522, 722), (530, 752), (285, 752)])
+    static let ps5Light = pts([(532, 376), (538, 376), (538, 410), (532, 410)])
+
+    // PS4 (standing, seen from the front left): two vertical strips split by the horizontal groove.
+    static let ps4Bounds = CGRect(x: 138, y: 0, width: 523, height: 800)
+    static let ps4Parts: [[CGPoint]] = [
+        pts([(191, 0), (244, 0), (244, 237), (191, 237)]),
+        pts([(191, 258), (244, 258), (244, 800), (138, 800), (191, 748)]),
+        pts([(260, 0), (314, 0), (622, 103), (622, 308), (310, 243), (260, 238)]),
+        pts([(260, 258), (300, 260), (622, 326), (622, 748), (661, 800), (260, 800)])
+    ]
+}

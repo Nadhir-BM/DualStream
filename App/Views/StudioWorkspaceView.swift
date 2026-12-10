@@ -517,9 +517,9 @@ public struct StudioWorkspaceView: View {
                     RoundedRectangle(cornerRadius: 12)
                         .fill(card.isPS5 ? Color.blue.opacity(0.15) : Color.indigo.opacity(0.15))
                         .frame(width: 46, height: 46)
-                    Image(systemName: card.isPS5 ? "playstation.logo" : "gamecontroller.fill")
-                        .font(.title2)
-                        .foregroundStyle(card.isPS5 ? .blue : .indigo)
+                    ConsoleGlyph(isPS5: card.isPS5, color: card.isPS5 ? .blue : .indigo)
+                        .frame(width: 30, height: 34)
+                        .accessibilityHidden(true)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
