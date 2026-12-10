@@ -344,10 +344,6 @@ public struct InputTrigger: Hashable, Codable, Sendable, Identifiable, RawRepres
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
-
-    public var isMouse: Bool {
-        switch kind { case .key: return false; default: return true }
-    }
 }
 
 /// What mouse movement drives during a session.

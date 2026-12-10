@@ -763,9 +763,3 @@ enum HitZoneCache {
         return path
     }
 }
-
-struct TransformedShape: Shape {
-    let path: Path
-    let transform: CGAffineTransform
-    func path(in rect: CGRect) -> Path { path.applying(transform) }
-}

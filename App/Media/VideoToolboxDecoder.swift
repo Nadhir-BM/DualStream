@@ -8,7 +8,7 @@ import os
 import DualStreamKit
 import DualStreamCrypto
 
-public struct VideoStreamStats: Sendable {
+public struct VideoStreamStats: Sendable, Equatable {
     public var width: Int = 0
     public var height: Int = 0
     public var fps: Double = 0

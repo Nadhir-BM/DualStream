@@ -199,7 +199,9 @@ public struct StreamStageView: View {
                 PointerFadeOverlay.shared.cancel()
             }
         }
+        .onChange(of: showHUD) { _, visible in appState.setStreamHUDVisible(visible) }
         .onAppear {
+            appState.setStreamHUDVisible(showHUD)
             // Shown when the stream opens, then it fades out unless the cursor goes over it.
             scheduleHUDHide()
             keyboardDraft = appState.remoteKeyboardText
@@ -232,6 +234,7 @@ public struct StreamStageView: View {
             }
         }
         .onDisappear {
+            appState.setStreamHUDVisible(true)
             hideHUDWorkItem?.cancel()
             hideHUDWorkItem = nil
             pointerIdleCheck?.cancel()

@@ -288,7 +288,6 @@ private struct ControlsMappingScreen: View {
     @State private var modelOverride: ControllerModel?
     @State private var selectedPadID: ObjectIdentifier?
     @State private var pressed: Set<PSAction> = []
-    @State private var physicalButtons: DSGamepadButtons = []
     @State private var keyMonitor: Any?
     @State private var renaming = false
     @State private var renameText = ""
@@ -350,7 +349,7 @@ private struct ControlsMappingScreen: View {
             }
         }
         .onDisappear { stopListening() }
-        .onChange(of: prefs.activeControlProfileID) { _ in
+        .onChange(of: prefs.activeControlProfileID) { _, _ in
             undoStack.removeAll()
             stopListening()
             conflict = nil

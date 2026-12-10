@@ -9,6 +9,7 @@
 import AppKit
 import Combine
 import Foundation
+import Security
 import UserNotifications
 
 public enum UpdateState: Equatable, Sendable {
@@ -677,6 +678,12 @@ public final class UpdateManager: NSObject, ObservableObject {
     }
 
     private nonisolated func isValidAppBundle(_ appURL: URL) -> Bool {
+        Self.isTrustedUpdateBundle(appURL, expectedBundleID: Bundle.main.bundleIdentifier)
+    }
+
+    /// An update may only replace DualStream with DualStream: same bundle identifier, an executable,
+    /// and a code signature whose seal is intact (a truncated or altered download fails here).
+    nonisolated static func isTrustedUpdateBundle(_ appURL: URL, expectedBundleID: String?) -> Bool {
         let fm = FileManager.default
         let infoPlist = appURL.appendingPathComponent("Contents/Info.plist")
         let macOSDir = appURL.appendingPathComponent("Contents/MacOS")
@@ -686,8 +693,17 @@ public final class UpdateManager: NSObject, ObservableObject {
               !execName.isEmpty else {
             return false
         }
+        if let expectedBundleID, plist["CFBundleIdentifier"] as? String != expectedBundleID {
+            return false
+        }
         let execURL = macOSDir.appendingPathComponent(execName)
-        return fm.isExecutableFile(atPath: execURL.path)
+        guard fm.isExecutableFile(atPath: execURL.path) else { return false }
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(appURL as CFURL, [], &staticCode) == errSecSuccess, let staticCode else {
+            return false
+        }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+        return SecStaticCodeCheckValidity(staticCode, flags, nil) == errSecSuccess
     }
 
     private nonisolated func findAppBundle(in directory: URL) -> URL? {

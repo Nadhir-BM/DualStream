@@ -230,8 +230,12 @@ public struct StudioWorkspaceView: View {
                 performanceSettingsView
             case .audio:
                 audioSettingsView
+                    .onAppear { appState.liveStatsViewerAppeared() }
+                    .onDisappear { appState.liveStatsViewerDisappeared() }
             case .network:
                 networkSettingsView
+                    .onAppear { appState.liveStatsViewerAppeared() }
+                    .onDisappear { appState.liveStatsViewerDisappeared() }
             case .controller:
                 controllerSettingsView
             case .controls:
@@ -2463,7 +2467,8 @@ struct CenteredCardsLayout: Layout {
     var spacing: CGFloat
 
     private func columns(for width: CGFloat) -> (count: Int, cardWidth: CGFloat) {
-        let count = max(1, Int((width + spacing) / (minWidth + spacing)))
+        let fit = (max(0, width) + spacing) / (minWidth + spacing)
+        let count = fit.isFinite ? max(1, min(64, Int(fit))) : 1
         let cardWidth = min(maxWidth, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
         return (count, max(0, cardWidth))
     }
@@ -2479,7 +2484,8 @@ struct CenteredCardsLayout: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? (maxWidth * 2 + spacing)
+        // Unspecified or unbounded width (ideal-size queries): lay out as two full-width cards per row.
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? (maxWidth * 2 + spacing)
         let layout = rows(subviews, width: width)
         let height = layout.heights.reduce(0, +) + CGFloat(max(0, layout.heights.count - 1)) * spacing
         return CGSize(width: width, height: height)

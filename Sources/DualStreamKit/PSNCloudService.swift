@@ -89,7 +89,6 @@ public enum DSPSNCloudService {
     private static let clientID = "ba495a24-818c-472b-b12d-ff231c1b5745"
     private static let clientSecret = "mvaiZkRsAsI1IBkY"
     public static let redirectURI = "https://remoteplay.dl.playstation.net/remoteplay/redirect"
-    private static let authorizeEndpoint = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize"
     private static let tokenEndpoint = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token"
     private static let scopes = "psn:clientapp referenceDataService:countryConfig.read pushNotification:webSocket.desktop.connect sessionManager:remotePlaySession.system.update"
     private static let requestTimeout: TimeInterval = 15

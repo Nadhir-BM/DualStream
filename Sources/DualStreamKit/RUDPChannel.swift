@@ -54,10 +54,6 @@ final class DSRUDPChannel: @unchecked Sendable {
         self.header = UInt32.random(in: 0...UInt32.max) &+ 0x8000
     }
 
-    var isClosed: Bool {
-        lock.withLock { fd < 0 }
-    }
-
     // MARK: Serialization
 
     private static func frame(type: UInt16, data: [UInt8]) -> [UInt8] {

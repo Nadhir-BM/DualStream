@@ -289,7 +289,6 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
         }
 
         var decodedFramesTotal = 0
-        var packetCopy = [UInt8](repeating: 0, count: 512)
 
         while occupiedCount > 0 {
             var exactFound: Int?
@@ -299,12 +298,13 @@ public final class DSOpusAudioReceiver: @unchecked Sendable {
             }
             if let exactIdx = exactFound {
                 let len = slots[exactIdx].length
-                for b in 0..<len { packetCopy[b] = slots[exactIdx].bytes[b] }
                 slots[exactIdx].occupied = false
                 occupiedCount -= 1
                 nextExpectedSeq &+= 1
 
-                decodedFramesTotal += packetCopy.withUnsafeBufferPointer { buf -> Int in
+                // Decoded straight from the slot (still under the lock, nothing can overwrite it):
+                // no per-packet copy or heap buffer.
+                decodedFramesTotal += slots[exactIdx].bytes.withUnsafeBufferPointer { buf -> Int in
                     guard let base = buf.baseAddress else { return 0 }
                     return decodeSingleOpusPacketLocked(ptr: base, length: len)
                 }

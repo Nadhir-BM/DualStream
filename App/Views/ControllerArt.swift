@@ -203,12 +203,6 @@ struct ControllerGeometry {
     /// Outline used for highlights and click targets.
     func path(of action: PSAction) -> Path? { zones[action]?.path }
 
-    /// Radius of a round control, so callout lines stop at its edge (0 for other shapes).
-    func edgeRadius(of action: PSAction) -> CGFloat {
-        if case .circle(_, let r)? = zones[action], ![.l3, .r3].contains(action), !action.rawValue.contains("stick") { return r }
-        return 0
-    }
-
     private static func markables(of zones: [PSAction: Zone]) -> [(Path, Set<PSAction>)] {
         var out: [(Path, Set<PSAction>)] = [
             (zones[.l3]!.path, [.l3, .leftStickUp, .leftStickDown, .leftStickLeft, .leftStickRight]),

@@ -932,6 +932,9 @@ public final class SettingsStore: ObservableObject {
         self.preferencesFileURL = dir.appendingPathComponent("preferences.json")
 
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // The files hold the PSN tokens and the consoles' pairing keys: owner-only, like freebox.token.
+        Self.restrictToOwner(dir, directory: true)
+        for url in [consolesVaultURL, consolesBackupURL, preferencesFileURL] { Self.restrictToOwner(url) }
 
         // 1. Load general preferences (Application Support first, UserDefaults fallback)
         var loaded: StoredPreferences
@@ -1003,6 +1006,13 @@ public final class SettingsStore: ObservableObject {
         ioQueue.sync {}
     }
 
+    /// Read/write for the user only (0600; 0700 for the folder). Atomic writes create a new file with the
+    /// default 0644, so this runs after each write. Missing files are ignored.
+    private nonisolated static func restrictToOwner(_ url: URL, directory: Bool = false) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.setAttributes([.posixPermissions: directory ? 0o700 : 0o600], ofItemAtPath: url.path)
+    }
+
     /// Encodes the settings on the main thread (a consistent snapshot) and writes whatever changed
     /// on `ioQueue`. Write failures are logged instead of being dropped silently.
     private func persist() {
@@ -1018,7 +1028,10 @@ public final class SettingsStore: ObservableObject {
                 if useUserDefaults { UserDefaults.standard.set(encodedPrefs, forKey: storageKey) }
                 let url = preferencesFileURL
                 ioQueue.async {
-                    do { try encodedPrefs.write(to: url, options: .atomic) } catch {
+                    do {
+                        try encodedPrefs.write(to: url, options: .atomic)
+                        Self.restrictToOwner(url)
+                    } catch {
                         Self.log.error("preferences not saved: \(error.localizedDescription, privacy: .public)")
                     }
                 }
@@ -1044,11 +1057,17 @@ public final class SettingsStore: ObservableObject {
                 if let previous = try? Data(contentsOf: vaultURL),
                    !previous.isEmpty, previous != encodedVault,
                    (try? JSONDecoder().decode(ConsolesVault.self, from: previous)) != nil {
-                    do { try previous.write(to: backupURL, options: .atomic) } catch {
+                    do {
+                        try previous.write(to: backupURL, options: .atomic)
+                        Self.restrictToOwner(backupURL)
+                    } catch {
                         Self.log.error("consoles backup not saved: \(error.localizedDescription, privacy: .public)")
                     }
                 }
-                do { try encodedVault.write(to: vaultURL, options: .atomic) } catch {
+                do {
+                    try encodedVault.write(to: vaultURL, options: .atomic)
+                    Self.restrictToOwner(vaultURL)
+                } catch {
                     Self.log.error("consoles not saved: \(error.localizedDescription, privacy: .public)")
                 }
             }
@@ -1123,15 +1142,6 @@ public final class SettingsStore: ObservableObject {
     /// True when a connected screen can display HDR (Extended Dynamic Range above SDR white).
     public static var screenSupportsHDR: Bool {
         NSScreen.screens.contains { $0.maximumPotentialExtendedDynamicRangeColorComponentValue > 1.0 }
-    }
-
-    /// Back to what this Mac is recommended: profile and automatic output resolution. Measurements of past
-    /// sessions are kept (they are facts about this Mac, not preferences).
-    public func resetVideoQualityToRecommended() {
-        applyConfigurationChange { p in
-            p.videoQualityProfile = .automatic
-            p.outputResolution = .automatic
-        }
     }
 
     // MARK: - Configurations (recommendation, saved configurations, undo, resets)

@@ -41,6 +41,8 @@ public final class AppState: ObservableObject {
     @Published public var lastError: String? = nil
 
     @Published public var videoStats = VideoStreamStats()
+    /// Last decoder measurements, kept even while nothing on screen shows them (see `showsStreamStats`).
+    private var latestVideoStats = VideoStreamStats()
     @Published public var fecRecoveredFrames: UInt64 = 0
     @Published public var framesLostTotal: UInt64 = 0
     @Published public var isAWDLRunning: Bool = false
@@ -159,7 +161,9 @@ public final class AppState: ObservableObject {
 
         videoRenderer.onStatsUpdated = { [weak self] stats in
             Task { @MainActor [weak self] in
-                self?.videoStats = stats
+                guard let self else { return }
+                self.latestVideoStats = stats
+                if self.showsStreamStats, self.videoStats != stats { self.videoStats = stats }
             }
         }
         videoRenderer.onRequestIDR = { [weak self] in
@@ -1189,6 +1193,7 @@ public final class AppState: ObservableObject {
         framesLostTotal = 0
         streamBitrateMbps = 0
         packetLossPercent = 0
+        latestCounters = (0, 0, 0, 0)
         isAWDLRunning = ds_is_awdl_interface_running()
         statusMessage = internetTarget == nil ? L("Connexion à %@…", card.title) : L("Connexion à %@ via Internet…", card.title)
 
@@ -1298,6 +1303,67 @@ public final class AppState: ObservableObject {
         statusMessage = L("Déconnecté")
     }
 
+    /// The stream bar (with its stats) or the diagnostics overlay is on screen: the only places showing
+    /// the per-second stream counters.
+    private var showsStreamStats: Bool {
+        (settings.preferences.showHUDStats && isStreamHUDVisible) || settings.preferences.showVideoDiagnostics
+    }
+
+    /// Whether the bar at the top of the stream window is shown (set by the stream window).
+    private var isStreamHUDVisible = true
+    private var latestCounters: (fec: UInt64, lost: UInt64, mbps: Double, loss: Double) = (0, 0, 0, 0)
+
+    public func setStreamHUDVisible(_ visible: Bool) {
+        guard visible != isStreamHUDVisible else { return }
+        isStreamHUDVisible = visible
+        // Shown again: bring its figures up to date at once, as if they had been updated all along.
+        if visible && showsStreamStats {
+            if let session = activeSession {
+                let snap = session.telemetrySnapshot(), net = session.networkSnapshot()
+                latestCounters = (snap.fecRecovered, snap.framesLost, net.bitrateMbps, net.packetLossRatio)
+            }
+            publishStreamCounters()
+            publishPresenterRates()
+        }
+    }
+
+    private func publishStreamCounters() {
+        let c = latestCounters
+        if fecRecoveredFrames != c.fec { fecRecoveredFrames = c.fec }
+        if framesLostTotal != c.lost { framesLostTotal = c.lost }
+        let mbps = (c.mbps * 10).rounded() / 10
+        if abs(streamBitrateMbps - mbps) >= 0.1 { streamBitrateMbps = mbps }
+        let loss = (c.loss * 1000).rounded() / 10
+        if abs(packetLossPercent - loss) >= 0.1 { packetLossPercent = loss }
+        if videoStats != latestVideoStats { videoStats = latestVideoStats }
+    }
+
+    private func publishPresenterRates() {
+        guard usesEnhancedPresentation, let presenter = enhancedPresenter else { return }
+        let shown = Int(presenter.presentedFPS.rounded())
+        if displayedFPS != shown { displayedFPS = shown }
+        let generated = Int(presenter.generatedFPS.rounded())
+        if generatedFPS != generated { generatedFPS = generated }
+    }
+
+    /// Settings sections showing the live audio / network measurements currently on screen.
+    private var liveStatsViewers = 0
+
+    public func liveStatsViewerAppeared() {
+        liveStatsViewers += 1
+        publishLiveStats()
+    }
+
+    public func liveStatsViewerDisappeared() {
+        liveStatsViewers = max(0, liveStatsViewers - 1)
+    }
+
+    private func publishLiveStats() {
+        let audio = audioEngine.diagnostics()
+        if audio != audioDiagnostics { audioDiagnostics = audio }
+        if let rtt = activeSession?.roundTripStats(), rtt != roundTrip { roundTrip = rtt }
+    }
+
     private func startTelemetryPolling() {
         telemetryTimer?.invalidate()
         telemetryTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -1305,13 +1371,11 @@ public final class AppState: ObservableObject {
                 guard let self, let session = self.activeSession else { return }
                 let snap = session.telemetrySnapshot()
                 let net = session.networkSnapshot()
-                // Only publish real changes: every @Published write re-renders the windows.
-                if self.fecRecoveredFrames != snap.fecRecovered { self.fecRecoveredFrames = snap.fecRecovered }
-                if self.framesLostTotal != snap.framesLost { self.framesLostTotal = snap.framesLost }
-                let mbps = (net.bitrateMbps * 10).rounded() / 10
-                if abs(self.streamBitrateMbps - mbps) >= 0.1 { self.streamBitrateMbps = mbps }
-                let loss = (net.packetLossRatio * 1000).rounded() / 10
-                if abs(self.packetLossPercent - loss) >= 0.1 { self.packetLossPercent = loss }
+                // Only publish real changes, and only while the HUD stats or the diagnostics overlay can
+                // show them: every @Published write re-renders every window.
+                self.latestCounters = (snap.fecRecovered, snap.framesLost, net.bitrateMbps, net.packetLossRatio)
+                let showsStats = self.showsStreamStats
+                if showsStats { self.publishStreamCounters() }
                 // A/V sync: audio is played with the same delay after arrival as the picture.
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     self.audioEngine.setVideoLatency(presenter.measuredLatencyMs / 1000)
@@ -1320,9 +1384,7 @@ public final class AppState: ObservableObject {
                 }
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     let shown = Int(presenter.presentedFPS.rounded())
-                    if self.displayedFPS != shown { self.displayedFPS = shown }
-                    let generated = Int(presenter.generatedFPS.rounded())
-                    if self.generatedFPS != generated { self.generatedFPS = generated }
+                    if showsStats { self.publishPresenterRates() }
                     if shown > 0 && self.showVideoContentProtected {
                         self.showVideoContentProtected = false
                     }
@@ -1332,14 +1394,15 @@ public final class AppState: ObservableObject {
                     }
                     self.governOutputResolution(diag)
                 }
-                if self.videoStats.width > 0 {
-                    let src = (width: self.videoStats.width, height: self.videoStats.height, codec: self.videoStats.codecName)
+                if self.latestVideoStats.width > 0 {
+                    let src = (width: self.latestVideoStats.width, height: self.latestVideoStats.height, codec: self.latestVideoStats.codecName)
                     if self.lastStreamSource.map({ $0 != src }) ?? true { self.lastStreamSource = src }
                 }
-                // A/V sync state and RTT are also shown in Settings › Audio / Réseau: cheap, kept current.
-                let audio = self.audioEngine.diagnostics()
-                if audio != self.audioDiagnostics { self.audioDiagnostics = audio }
-                if let rtt = session.roundTripStats(), rtt != self.roundTrip { self.roundTrip = rtt }
+                // A/V sync state and RTT are only shown in the diagnostics overlay and in Settings › Audio /
+                // Réseau: published only while one of them is on screen (each write re-renders every window).
+                if self.settings.preferences.showVideoDiagnostics || self.liveStatsViewers > 0 {
+                    self.publishLiveStats()
+                }
                 if self.settings.preferences.showVideoDiagnostics {
                     if let input = session.inputPathStats(), input != self.inputPathStats { self.inputPathStats = input }
                     let report = self.controllerManager.inputProbe.snapshot()
@@ -1699,11 +1762,6 @@ public final class AppState: ObservableObject {
     public func handleScroll(_ event: NSEvent) {
         guard isStreaming else { return }
         keyboardMapper.handleScroll(deltaY: event.scrollingDeltaY)
-    }
-
-    /// Frees the cursor locked in the game window (also done by ⌘ and when DualStream loses focus).
-    public func releaseMouseCapture() {
-        keyboardMapper.releaseCursor()
     }
 
     public func handleMouseDragged(_ event: NSEvent, viewSize: CGSize) {

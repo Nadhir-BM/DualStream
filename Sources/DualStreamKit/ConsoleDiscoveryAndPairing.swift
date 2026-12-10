@@ -189,12 +189,6 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         if writeP >= 0 { Darwin.close(writeP) }
     }
 
-    public func refreshNow() {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            self?.sendProbeBurst()
-        }
-    }
-
     /// Strips optional `:port` from an IPv4/hostname string while preserving IPv6 literals.
     static func cleanHost(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

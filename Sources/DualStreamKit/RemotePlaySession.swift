@@ -1151,6 +1151,10 @@ public final class DSRemotePlaySession: @unchecked Sendable {
 
     private let lock = DSUnfairLock()
     private var isStopped = false
+    /// Set by `stop()`: the transport keeps receiving until its (asynchronous) close, and nothing it
+    /// still decodes may reach the app's decoder / audio engine, which may already serve the next session.
+    private let mediaStopLock = DSUnfairLock()
+    private var mediaStopped = false
     private var stage: StreamStage = .awaitingConnection
     private var negotiatedPlatform: DSConsolePlatform
     private var effectiveVideoProfile: DSVideoEncodingProfile
@@ -1202,12 +1206,15 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         stop(synchronous: true)
     }
 
+    private var isMediaStopped: Bool { mediaStopLock.withLock { mediaStopped } }
+
     private func setupMediaPipelines() {
         videoAssembler.onParameterSetHeader = { [weak self] headerData, width, height in
-            self?.onVideoParameterSets?(headerData, width, height)
+            guard let self, !self.isMediaStopped else { return }
+            self.onVideoParameterSets?(headerData, width, height)
         }
         videoAssembler.onVideoFrame = { [weak self] frameSlice, meta in
-            guard let self else { return true }
+            guard let self, !self.isMediaStopped else { return true }
             return self.onVideoFrame?(frameSlice, meta) ?? true
         }
         videoAssembler.onCorruptFrameRange = { [weak self] startSeq, endSeq in
@@ -1222,10 +1229,12 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         }
 
         audioReceiver.onFormatConfigured = { [weak self] channels, sampleRate in
-            self?.onAudioConfigured?(channels, sampleRate)
+            guard let self, !self.isMediaStopped else { return }
+            self.onAudioConfigured?(channels, sampleRate)
         }
         audioReceiver.onPCMDecoded = { [weak self] pcmPtr, frameCount in
-            self?.onAudioPCM?(pcmPtr, frameCount)
+            guard let self, !self.isMediaStopped else { return }
+            self.onAudioPCM?(pcmPtr, frameCount)
         }
     }
 
@@ -1238,6 +1247,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     public func stop(enterConsoleStandby: Bool = false, synchronous: Bool = false) {
+        mediaStopLock.withLock { mediaStopped = true }
         let components = lock.withLock {
             () -> (Bool, DSControlChannel?, DSTakionTransport?, DSFeedbackLoopSender?, DispatchSourceTimer?, DSInternetConnection?) in
             let alreadyStopped = isStopped
