@@ -58,6 +58,14 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     static let playGroup: [StudioSection] = [.consoles, .psnAccount]
     static let settingsGroup: [StudioSection] = [.general, .video, .performance, .audio, .network, .controller, .controls, .advanced]
     static let appGroup: [StudioSection] = [.appearance, .updates, .diagnostics]
+
+    /// Consoles, or the section named by DS_INITIAL_SECTION (development only, e.g. "controls"):
+    /// used with DS_SETTINGS_DIR to capture the README screenshots.
+    static var initial: StudioSection {
+        guard let name = ProcessInfo.processInfo.environment["DS_INITIAL_SECTION"],
+              let section = allCases.first(where: { "\($0)" == name }) else { return .consoles }
+        return section
+    }
 }
 
 public struct StudioWorkspaceView: View {
@@ -66,7 +74,7 @@ public struct StudioWorkspaceView: View {
     @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.openWindow) private var openWindow
 
-    @State private var selectedSection: StudioSection = .consoles
+    @State private var selectedSection: StudioSection = .initial
     @State private var showPairingSheet = false
     @State private var pairingTargetHost = ""
     @State private var pairingTargetPlatform: DSConsolePlatform = .ps5

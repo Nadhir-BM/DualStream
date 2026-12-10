@@ -26,7 +26,7 @@ Application Remote Play 100 % native pour macOS (Swift / SwiftUI), optimisée Ap
 
 <br><br>
 
-<img src="assets/screenshots/consoles.jpg" width="820" alt="DualStream : liste des consoles">
+<img src="assets/screenshots/fr/consoles.png" width="820" alt="DualStream : liste des consoles">
 
 ▶️ [Voir la démo de 30 secondes](assets/demo/dualstream-demo.mp4)
 
@@ -102,12 +102,20 @@ Agrandissement et netteté avec **AMD FidelityFX Super Resolution 1** (tous les 
 
 <table>
 <tr>
-<td width="50%"><img src="assets/screenshots/consoles.jpg" alt="Liste des consoles"><p align="center"><sub>Vos consoles, prêtes à jouer</sub></p></td>
-<td width="50%"><img src="assets/screenshots/video.jpg" alt="Réglages vidéo"><p align="center"><sub>Qualité automatique, génération d'images, MetalFX</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/consoles.png" alt="Liste des consoles"><p align="center"><sub>Vos consoles, prêtes à jouer</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/controls.png" alt="Touches clavier et souris"><p align="center"><sub>Chaque bouton sur votre clavier et votre souris</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/screenshots/audio-manette.jpg" alt="Réglages audio et manette"><p align="center"><sub>Audio, latence minimale, couleur de la barre lumineuse</sub></p></td>
-<td width="50%"><img src="assets/screenshots/touches.jpg" alt="Personnalisation des touches"><p align="center"><sub>Chaque bouton personnalisable</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/video.png" alt="Réglages vidéo"><p align="center"><sub>Qualité automatique, agrandissement FSR 1 / MetalFX</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/performance.png" alt="Réglages de performances"><p align="center"><sub>Fluidité, profils de jeu, génération d'images</sub></p></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/fr/audio.png" alt="Réglages audio"><p align="center"><sub>Synchro audio/vidéo automatique, tampon adaptatif</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/controller.png" alt="Réglages manette"><p align="center"><sub>Vibrations DualSense, barre lumineuse, clavier distant</sub></p></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/fr/network.png" alt="Réglages réseau"><p align="center"><sub>Débit, coupure d'AirDrop, stabilité</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/appearance.png" alt="Langue et icône"><p align="center"><sub>Français ou anglais, quatre icônes d'app</sub></p></td>
 </tr>
 </table>
 

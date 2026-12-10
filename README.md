@@ -26,7 +26,7 @@ A 100% native PlayStation Remote Play app for macOS (Swift / SwiftUI), built for
 
 <br><br>
 
-<img src="assets/screenshots/consoles.jpg" width="820" alt="DualStream: console list">
+<img src="assets/screenshots/en/consoles.png" width="820" alt="DualStream: console list">
 
 ▶️ [Watch the 30-second demo](assets/demo/dualstream-demo.mp4)
 
@@ -99,12 +99,20 @@ Upscaling and sharpening with **AMD FidelityFX Super Resolution 1** (every Mac, 
 
 <table>
 <tr>
-<td width="50%"><img src="assets/screenshots/consoles.jpg" alt="Console list"><p align="center"><sub>Your consoles, ready to play</sub></p></td>
-<td width="50%"><img src="assets/screenshots/video.jpg" alt="Video settings"><p align="center"><sub>Automatic quality, frame generation, MetalFX</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/consoles.png" alt="Console list"><p align="center"><sub>Your consoles, ready to play</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/controls.png" alt="Keyboard and mouse mapping"><p align="center"><sub>Map every button to your keyboard and mouse</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/screenshots/audio-manette.jpg" alt="Audio and controller settings"><p align="center"><sub>Audio, low latency mode, light bar colour</sub></p></td>
-<td width="50%"><img src="assets/screenshots/touches.jpg" alt="Button mapping"><p align="center"><sub>Remap every button</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/video.png" alt="Video settings"><p align="center"><sub>Automatic quality, FSR 1 / MetalFX upscaling</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/performance.png" alt="Performance settings"><p align="center"><sub>Smoothness, game profiles, frame generation</sub></p></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/en/audio.png" alt="Audio settings"><p align="center"><sub>Automatic audio/video sync, adaptive buffer</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/controller.png" alt="Controller settings"><p align="center"><sub>DualSense rumble, light bar, remote keyboard</sub></p></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/en/network.png" alt="Network settings"><p align="center"><sub>Bitrate, AirDrop cut-off, stability</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/appearance.png" alt="Language and app icon"><p align="center"><sub>English or French, four app icons</sub></p></td>
 </tr>
 </table>
 
