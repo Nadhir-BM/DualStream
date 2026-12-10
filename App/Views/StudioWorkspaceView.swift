@@ -70,6 +70,13 @@ public struct StudioWorkspaceView: View {
     @State private var showPairingSheet = false
     @State private var pairingTargetHost = ""
     @State private var pairingTargetPlatform: DSConsolePlatform = .ps5
+    @State private var pairingTargetAccountID = ""
+    @State private var pairingChangesAccount = false
+    /// Console whose name is being edited on its card, and the name being typed.
+    @State private var renamingCardID: String?
+    @State private var renameDraft = ""
+    @State private var hoveredCardID: String?
+    @FocusState private var renameFieldFocused: Bool
     @State private var showManualSheet = false
     @State private var manualTargetName = ""
     @State private var manualTargetMAC: Data? = nil
@@ -128,7 +135,9 @@ public struct StudioWorkspaceView: View {
         .sheet(isPresented: $showPairingSheet) {
             ConsolePairingModal(
                 initialHost: pairingTargetHost,
-                initialPlatform: pairingTargetPlatform
+                initialPlatform: pairingTargetPlatform,
+                initialAccountID: pairingTargetAccountID,
+                changingAccount: pairingChangesAccount
             )
             .environmentObject(appState)
         }
@@ -329,9 +338,7 @@ public struct StudioWorkspaceView: View {
                         .buttonStyle(.bordered)
 
                         Button {
-                            pairingTargetHost = ""
-                            pairingTargetPlatform = .ps5
-                            showPairingSheet = true
+                            openPairing(host: "", platform: .ps5)
                         } label: {
                             Label("Associer (PIN)", systemImage: "link.badge.plus")
                         }
@@ -415,11 +422,13 @@ public struct StudioWorkspaceView: View {
                 if appState.consoleCards.isEmpty {
                     emptyConsolesPlaceholder
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 310, maximum: 460), spacing: 16)], spacing: 16) {
+                    CenteredCardsLayout(minWidth: 310, maxWidth: 460, spacing: 16) {
                         ForEach(appState.consoleCards) { card in
                             consoleCardView(card)
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         }
                     }
+                    .animation(.spring(response: 0.45, dampingFraction: 0.86), value: appState.consoleCards.map(\.id))
                 }
             }
             .padding(24)
@@ -456,6 +465,39 @@ public struct StudioWorkspaceView: View {
         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 16))
     }
 
+    private func openPairing(host: String, platform: DSConsolePlatform, accountID: String = "", changingAccount: Bool = false) {
+        pairingTargetHost = host
+        pairingTargetPlatform = platform
+        pairingTargetAccountID = accountID
+        pairingChangesAccount = changingAccount
+        showPairingSheet = true
+    }
+
+    private func startRename(_ card: ConsoleCardModel) {
+        renameDraft = card.customName ?? card.name
+        renamingCardID = card.id
+        DispatchQueue.main.async { renameFieldFocused = true }
+    }
+
+    private func commitRename(_ card: ConsoleCardModel) {
+        guard renamingCardID == card.id else { return }
+        renamingCardID = nil
+        let typed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Typing the console's own name back (or nothing) removes the custom name.
+        appState.renameConsole(card, to: typed == card.name ? "" : typed)
+    }
+
+    /// Consoles that are not on the signed-in PSN account, or that were paired with another account's ID.
+    private func canChangeAccountID(_ card: ConsoleCardModel) -> Bool {
+        guard let mac = card.pairedConsole?.serverMAC else { return false }
+        return !card.isCloudLinked || appState.settings.pairingAccountID(mac: mac) != nil
+    }
+
+    private func changeAccountID(_ card: ConsoleCardModel) {
+        let stored = card.pairedConsole.flatMap { appState.settings.pairingAccountID(mac: $0.serverMAC) } ?? ""
+        openPairing(host: card.hostAddress, platform: card.platform, accountID: stored, changingAccount: true)
+    }
+
     private func consoleCardView(_ card: ConsoleCardModel) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
@@ -470,9 +512,24 @@ public struct StudioWorkspaceView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(card.name)
-                            .font(.headline)
-                            .lineLimit(1)
+                        if renamingCardID == card.id {
+                            TextField(card.name, text: $renameDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.headline)
+                                .frame(maxWidth: 200)
+                                .focused($renameFieldFocused)
+                                .onSubmit { commitRename(card) }
+                                .onExitCommand { renamingCardID = nil }
+                                .onChange(of: renameFieldFocused) { _, focused in
+                                    if !focused, renamingCardID == card.id { commitRename(card) }
+                                }
+                        } else {
+                            Text(card.title)
+                                .font(.headline)
+                                .lineLimit(1)
+                                .help(card.customName != nil ? L("Nom de la console : %@", card.name) : L("Double-cliquez pour renommer"))
+                                .onTapGesture(count: 2) { startRename(card) }
+                        }
                         Text(card.isPS5 ? "PS5" : "PS4")
                             .font(.caption2.weight(.bold))
                             .padding(.horizontal, 6)
@@ -510,6 +567,18 @@ public struct StudioWorkspaceView: View {
                 }
 
                 Spacer()
+
+                if renamingCardID != card.id && hoveredCardID == card.id {
+                    Button {
+                        startRename(card)
+                    } label: {
+                        Image(systemName: "pencil")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Renommer")
+                    .transition(.opacity)
+                }
 
                 if card.isPaired {
                     Image(systemName: "checkmark.seal.fill")
@@ -571,9 +640,7 @@ public struct StudioWorkspaceView: View {
                     .buttonStyle(.bordered)
                 } else {
                     Button {
-                        pairingTargetHost = card.hostAddress
-                        pairingTargetPlatform = card.platform
-                        showPairingSheet = true
+                        openPairing(host: card.hostAddress, platform: card.platform)
                     } label: {
                         Label("Associer avec PIN", systemImage: "key.fill")
                             .frame(maxWidth: .infinity)
@@ -599,7 +666,20 @@ public struct StudioWorkspaceView: View {
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+        .onHover { inside in
+            withAnimation(.easeOut(duration: 0.15)) {
+                if inside { hoveredCardID = card.id } else if hoveredCardID == card.id { hoveredCardID = nil }
+            }
+        }
         .contextMenu {
+            Button("Renommer…") { startRename(card) }
+            if card.customName != nil {
+                Button(L("Reprendre le nom « %@ »", card.name)) { appState.renameConsole(card, to: "") }
+            }
+            if canChangeAccountID(card) {
+                Button("Modifier l'ID PlayStation…") { changeAccountID(card) }
+            }
+            Divider()
             if appState.canPlay(card) {
                 Button("Jouer") {
                     appState.play(card)
@@ -2190,7 +2270,8 @@ struct ReleaseNotesView: View {
     @ObservedObject private var languages = LanguageManager.shared
     @ObservedObject private var cache = NotesTranslationCache.shared
     @State private var requested = false
-    @State private var showOriginal = false
+    /// Notes open in English; they are translated only when the Translate button is clicked.
+    @State private var showOriginal = true
     @State private var state: TranslationState = .idle
 
     enum TranslationState: Equatable { case idle, available, translating, unavailable }
@@ -2225,7 +2306,8 @@ struct ReleaseNotesView: View {
                 translationBar
                 ForEach(parsed.blocks) { block in
                     let lead = block.lead.map(shown)
-                    let text = shown(block.text)
+                    // Headings are "Build 43": machine translation turns "Build" into a verb.
+                    let text = block.kind == .heading ? block.text : shown(block.text)
                     switch block.kind {
                     case .heading:
                         Text(text)
@@ -2258,17 +2340,16 @@ struct ReleaseNotesView: View {
     @ViewBuilder private var translationBar: some View {
         if needsTranslation {
             HStack(spacing: 8) {
-                if fullyTranslated {
+                if !showOriginal && fullyTranslated {
                     Image(systemName: "character.bubble").foregroundStyle(.tint)
-                    Text(showOriginal ? L("Texte original (anglais)") : L("Traduit par macOS"))
-                        .foregroundStyle(.secondary)
+                    Text("Traduit par macOS").foregroundStyle(.secondary)
                     Spacer()
-                    Button(showOriginal ? L("Traduire en %@", targetLanguageName) : L("Afficher l'original")) {
-                        withAnimation(.easeInOut(duration: 0.15)) { showOriginal.toggle() }
+                    Button(L("Afficher l'original")) {
+                        withAnimation(.easeInOut(duration: 0.15)) { showOriginal = true }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                } else if state == .translating {
+                } else if !showOriginal && state == .translating {
                     ProgressView().controlSize(.mini)
                     Text("Traduction…").foregroundStyle(.secondary)
                 } else if state == .unavailable {
@@ -2279,8 +2360,8 @@ struct ReleaseNotesView: View {
                     Text("Notes rédigées en anglais").foregroundStyle(.secondary)
                     Spacer()
                     Button(L("Traduire en %@", targetLanguageName)) {
-                        showOriginal = false
-                        requested.toggle()   // each click asks again
+                        withAnimation(.easeInOut(duration: 0.15)) { showOriginal = false }
+                        if !missing.isEmpty { requested.toggle() }   // each click asks again
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -2295,8 +2376,8 @@ struct ReleaseNotesView: View {
     }
 }
 
-/// Runs the translation when macOS offers it: automatically if the language pair is already installed,
-/// after a click otherwise (macOS then asks to download the language).
+/// Runs the translation after a click on Translate (macOS asks to download the language if needed).
+/// Only the invisible prefetch copy translates on its own, to have the text ready for that click.
 struct ReleaseNotesTranslation: ViewModifier {
     let missing: [String]
     let target: String
@@ -2357,7 +2438,7 @@ private struct ReleaseNotesTranslator: ViewModifier {
         guard !target.hasPrefix("en"), !missing.isEmpty, state != .translating else { return }
         let status = await LanguageAvailability().status(from: Self.source, to: Locale.Language(identifier: target))
         switch status {
-        case .installed: start()
+        case .installed: if automaticOnly { start() } else if state == .idle { state = .available }
         case .supported: if state == .idle { state = .available }
         default: state = .unavailable
         }
@@ -2370,6 +2451,52 @@ private struct ReleaseNotesTranslator: ViewModifier {
             configuration?.invalidate()
         } else {
             configuration = TranslationSession.Configuration(source: Self.source, target: target)
+        }
+    }
+}
+
+/// Console cards in rows of equal width, each row centred: one or two consoles sit in the middle
+/// of the page, and a new one joins the row (or starts a new centred row).
+struct CenteredCardsLayout: Layout {
+    var minWidth: CGFloat
+    var maxWidth: CGFloat
+    var spacing: CGFloat
+
+    private func columns(for width: CGFloat) -> (count: Int, cardWidth: CGFloat) {
+        let count = max(1, Int((width + spacing) / (minWidth + spacing)))
+        let cardWidth = min(maxWidth, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
+        return (count, max(0, cardWidth))
+    }
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> (rows: [[Int]], cardWidth: CGFloat, heights: [CGFloat]) {
+        let (count, cardWidth) = columns(for: width)
+        let indices = Array(subviews.indices)
+        let rows = stride(from: 0, to: indices.count, by: count).map { Array(indices[$0..<min($0 + count, indices.count)]) }
+        let heights = rows.map { row in
+            row.map { subviews[$0].sizeThatFits(ProposedViewSize(width: cardWidth, height: nil)).height }.max() ?? 0
+        }
+        return (rows, cardWidth, heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? (maxWidth * 2 + spacing)
+        let layout = rows(subviews, width: width)
+        let height = layout.heights.reduce(0, +) + CGFloat(max(0, layout.heights.count - 1)) * spacing
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = rows(subviews, width: bounds.width)
+        var y = bounds.minY
+        for (row, height) in zip(layout.rows, layout.heights) {
+            let rowWidth = CGFloat(row.count) * layout.cardWidth + CGFloat(row.count - 1) * spacing
+            var x = bounds.minX + (bounds.width - rowWidth) / 2
+            for index in row {
+                subviews[index].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                                      proposal: ProposedViewSize(width: layout.cardWidth, height: height))
+                x += layout.cardWidth + spacing
+            }
+            y += height + spacing
         }
     }
 }

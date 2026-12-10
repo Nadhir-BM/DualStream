@@ -867,3 +867,11 @@
 /* App icons */
 "Verre dépoli & halo néon" = "Frosted glass & neon glow";
 "Bleu" = "Blue";
+
+/* Console names & PlayStation ID */
+"Double-cliquez pour renommer" = "Double-click to rename";
+"Nom de la console : %@" = "Console name: %@";
+"Reprendre le nom « %@ »" = "Use the name “%@” again";
+"Modifier l'ID PlayStation" = "Change PlayStation ID";
+"Modifier l'ID PlayStation…" = "Change PlayStation ID…";
+"L'ID est enregistré dans l'association elle-même : corrigez-le ci-dessous puis entrez un nouveau code PIN affiché par la console, sur le profil de ce compte. L'ancienne association est remplacée." = "The ID is stored in the pairing itself: correct it below, then enter a new PIN shown by the console on that account's profile. The old pairing is replaced.";

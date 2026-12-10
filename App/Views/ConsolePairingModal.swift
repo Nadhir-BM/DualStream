@@ -16,10 +16,16 @@ public struct ConsolePairingModal: View {
     @State private var isPairing: Bool = false
     @State private var errorMessage: String? = nil
     @State private var pairedConsole: DSPairedConsole? = nil
+    /// Opened from "Modifier l'ID PlayStation" on an already paired console.
+    private let changingAccount: Bool
 
-    public init(initialHost: String = "", initialPlatform: DSConsolePlatform = .ps5) {
+    public init(initialHost: String = "", initialPlatform: DSConsolePlatform = .ps5,
+                initialAccountID: String = "", changingAccount: Bool = false) {
         _hostAddress = State(initialValue: initialHost)
         _platform = State(initialValue: initialPlatform)
+        _otherAccountID = State(initialValue: initialAccountID)
+        _showOtherAccount = State(initialValue: changingAccount || !initialAccountID.isEmpty)
+        self.changingAccount = changingAccount
     }
 
     public var body: some View {
@@ -71,12 +77,20 @@ public struct ConsolePairingModal: View {
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Associer une console PlayStation")
+                    Text(changingAccount ? L("Modifier l'ID PlayStation") : L("Associer une console PlayStation"))
                         .font(.title3.weight(.semibold))
                     Text("Sur votre console : Paramètres → Système → Lecture à distance → Associer un périphérique.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            if changingAccount {
+                Label("L'ID est enregistré dans l'association elle-même : corrigez-le ci-dessous puis entrez un nouveau code PIN affiché par la console, sur le profil de ce compte. L'ancienne association est remplacée.",
+                      systemImage: "info.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Form {
@@ -174,6 +188,8 @@ public struct ConsolePairingModal: View {
                     accountIDOverride: otherAccountIDBytes
                 )
                 await MainActor.run {
+                    appState.settings.rememberPairingAccount(mac: paired.serverMAC,
+                                                             typedID: otherAccountIDBytes == nil ? nil : otherAccountIDTrimmed)
                     isPairing = false
                     pairedConsole = paired
                 }

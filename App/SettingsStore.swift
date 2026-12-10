@@ -361,6 +361,7 @@ public struct PreferenceChanges: Equatable, Sendable {
         input = old.keyMap != new.keyMap || old.controllerMap != new.controllerMap
             || old.controlProfiles != new.controlProfiles || old.activeControlProfileID != new.activeControlProfileID || old.customLightBarColor != new.customLightBarColor
         consoles = old.manualEntries != new.manualEntries || old.pairedConsoles != new.pairedConsoles
+            || old.consoleNames != new.consoleNames
         appIcon = old.selectedAppIcon != new.selectedAppIcon
         sleep = old.preventMacSleepDuringStream != new.preventMacSleepDuringStream
         presentation = old.displayMode != new.displayMode || old.frameEnhancement != new.frameEnhancement
@@ -605,6 +606,11 @@ public final class SettingsStore: ObservableObject {
         public var useAutomaticQuality: Bool = true
         /// MAC of the console the user played on last, shown first with a "Reprendre" button.
         public var lastConsoleMAC: Data? = nil
+        /// Names the user gave their consoles, by `ConsoleCardModel.nameKey` (MAC, or address without one).
+        public var consoleNames: [String: String] = [:]
+        /// Account ID typed in "Autre compte PSN" when pairing a console that is not on the user's account,
+        /// by console MAC (hex), so it can be corrected later.
+        public var pairingAccountIDs: [String: String] = [:]
         /// Keep the stats bar visible instead of auto-hiding the HUD.
         public var keepHUDVisible: Bool = false
 
@@ -807,6 +813,8 @@ public final class SettingsStore: ObservableObject {
             self.verboseLogging = (try? c.decodeIfPresent(Bool.self, forKey: .verboseLogging)) ?? false
             self.useAutomaticQuality = (try? c.decodeIfPresent(Bool.self, forKey: .useAutomaticQuality)) ?? true
             self.lastConsoleMAC = try? c.decodeIfPresent(Data.self, forKey: .lastConsoleMAC)
+            self.consoleNames = (try? c.decodeIfPresent([String: String].self, forKey: .consoleNames)) ?? [:]
+            self.pairingAccountIDs = (try? c.decodeIfPresent([String: String].self, forKey: .pairingAccountIDs)) ?? [:]
             self.keepHUDVisible = (try? c.decodeIfPresent(Bool.self, forKey: .keepHUDVisible)) ?? false
             self.streamFrameRate = (try? c.decodeIfPresent(DSFrameRatePreset.self, forKey: .streamFrameRate)) ?? .fps60
             self.upscaler = (try? c.decodeIfPresent(VideoUpscaler.self, forKey: .upscaler)) ?? .off
@@ -1374,6 +1382,31 @@ public final class SettingsStore: ObservableObject {
             preferences.manualEntries.append(
                 ManualConsoleEntry(hostAddress: trimmed, registeredMAC: mac, displayName: name)
             )
+        }
+        flushPendingPersistence()
+    }
+
+    /// Remembers which account a console was paired with (nil = the signed-in PSN account).
+    public func rememberPairingAccount(mac: Data, typedID: String?) {
+        let key = mac.map { String(format: "%02x", $0) }.joined()
+        let clean = typedID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let value: String? = clean.isEmpty ? nil : clean
+        guard preferences.pairingAccountIDs[key] != value else { return }
+        preferences.pairingAccountIDs[key] = value
+        flushPendingPersistence()
+    }
+
+    public func pairingAccountID(mac: Data) -> String? {
+        preferences.pairingAccountIDs[mac.map { String(format: "%02x", $0) }.joined()]
+    }
+
+    /// Gives a console its own name; an empty name goes back to the console's name.
+    public func renameConsole(key: String, to name: String) {
+        let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        if clean.isEmpty {
+            preferences.consoleNames[key] = nil
+        } else {
+            preferences.consoleNames[key] = clean
         }
         flushPendingPersistence()
     }

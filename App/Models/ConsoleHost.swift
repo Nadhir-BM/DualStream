@@ -43,6 +43,9 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
     public var manualEntryID: UUID?
     public var isAvailableOnLAN: Bool
     public var isCloudLinked: Bool
+    /// Name chosen by the user, shown instead of `name` (which stays the console's own name, used
+    /// to match it with PSN).
+    public var customName: String?
 
     public init(
         id: String,
@@ -78,6 +81,15 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
 
     public var isPaired: Bool {
         pairedConsole != nil
+    }
+
+    /// Name shown everywhere in the app.
+    public var title: String { customName ?? name }
+
+    /// Key the custom name is saved under: the console's MAC, or its address when it has none.
+    public var nameKey: String {
+        if let mac = pairedConsole?.serverMAC ?? macAddress { return "mac:" + mac.map { String(format: "%02x", $0) }.joined() }
+        return "host:" + hostAddress.lowercased()
     }
 
     public var hasReachableHost: Bool {

@@ -512,14 +512,26 @@ private struct ControlsMappingScreen: View {
 
             Divider().frame(height: 16)
 
-            if model.hasColorableLight {
-                lightPicker
-            } else {
-                Image(systemName: "lightbulb.slash")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.secondary)
-                    .help(L("Les manettes Xbox n'ont pas de lumière réglable : elles gardent leur apparence d'origine."))
+            // Colours (PlayStation) or the no-light icon (Xbox): the bar resizes smoothly while
+            // one fades out and the other fades in, the part leaving is cut at the bar's edge.
+            ZStack(alignment: .leading) {
+                if model.hasColorableLight {
+                    lightPicker
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.92, anchor: .leading))
+                                .animation(.easeOut(duration: 0.3).delay(0.08)),
+                            removal: .opacity.animation(.easeIn(duration: 0.16))))
+                } else {
+                    Image(systemName: "lightbulb.slash")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.secondary)
+                        .help(L("Les manettes Xbox n'ont pas de lumière réglable : elles gardent leur apparence d'origine."))
+                        .transition(.asymmetric(
+                            insertion: .opacity.animation(.easeOut(duration: 0.25).delay(0.1)),
+                            removal: .opacity.animation(.easeIn(duration: 0.14))))
+                }
             }
+            .clipped()
 
             Divider().frame(height: 16)
 
@@ -555,6 +567,7 @@ private struct ControlsMappingScreen: View {
         .frame(height: 34)
         .glassSurface(cornerRadius: 10)
         .fixedSize()
+        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: model)
     }
 
     private func resetProfile() {

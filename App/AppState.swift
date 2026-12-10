@@ -495,7 +495,7 @@ public final class AppState: ObservableObject {
         let host = card.hostAddress
         let isPS5 = card.isPS5
         let registKey = paired.registKey
-        statusMessage = L("Envoi du signal de réveil à %@…", card.name)
+        statusMessage = L("Envoi du signal de réveil à %@…", card.title)
         telemetryLogger.info("Envoi Wake-on-LAN vers \(host) (PS5=\(isPS5))", subsystem: "Discovery")
 
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -521,7 +521,7 @@ public final class AppState: ObservableObject {
         let isPS5 = card.isPS5
         wakingConsoleID = cardID
         lastError = nil
-        statusMessage = L("Réveil de %@ via Internet…", card.name)
+        statusMessage = L("Réveil de %@ via Internet…", card.title)
         telemetryLogger.info("Réveil via Internet (PSN) : la console n'est pas sur le réseau local", subsystem: "Discovery")
 
         internetWakeTask = Task { @MainActor [weak self] in
@@ -541,7 +541,7 @@ public final class AppState: ObservableObject {
             if self.wakingConsoleID == cardID { self.wakingConsoleID = nil }
             switch result {
             case .success:
-                self.statusMessage = L("%@ est réveillée", card.name)
+                self.statusMessage = L("%@ est réveillée", card.title)
                 self.refreshPSNCloudConsoles()
             case .failure(let error):
                 self.lastError = L("Échec du réveil : %@", error.localizedDescription)
@@ -683,6 +683,8 @@ public final class AppState: ObservableObject {
                 isCloudLinked: false
             ))
         }
+
+        for i in cards.indices { cards[i].customName = prefs.consoleNames[cards[i].nameKey] }
 
         // Last played console first, then consoles ready to play.
         let lastMAC = prefs.lastConsoleMAC
@@ -870,9 +872,9 @@ public final class AppState: ObservableObject {
         disconnect(enterStandby: false)
         wakeConsole(card)
         wakingConsoleID = card.id
-        activeConsoleName = card.name
+        activeConsoleName = card.title
         isConnecting = true
-        statusMessage = L("Réveil de %@…", card.name)
+        statusMessage = L("Réveil de %@…", card.title)
 
         let cardID = card.id
         wakeAndPlayTask = Task { @MainActor [weak self] in
@@ -884,7 +886,7 @@ public final class AppState: ObservableObject {
                 guard self.wakingConsoleID == cardID else { return } // cancelled by the user
                 if let fresh = self.consoleCards.first(where: { $0.id == cardID }), fresh.state == .ready {
                     self.wakingConsoleID = nil
-                    self.statusMessage = L("%@ est prête, connexion…", fresh.name)
+                    self.statusMessage = L("%@ est prête, connexion…", fresh.title)
                     // Give the console a moment to open its Remote Play service after waking.
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     guard !Task.isCancelled, self.isConnecting else { return }
@@ -901,7 +903,7 @@ public final class AppState: ObservableObject {
             guard let self, !Task.isCancelled, self.wakingConsoleID == cardID else { return }
             self.wakingConsoleID = nil
             self.isConnecting = false
-            self.lastError = L("%@ ne s'est pas réveillée. Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé.", card.name)
+            self.lastError = L("%@ ne s'est pas réveillée. Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé.", card.title)
             self.statusMessage = L("Réveil impossible")
         }
     }
@@ -942,6 +944,11 @@ public final class AppState: ObservableObject {
 
     public func addManualEndpoint(address: String, name: String?, mac: Data? = nil) {
         settings.addManualEndpoint(address: address, name: name, mac: mac)
+        rebuildConsoleCards()
+    }
+
+    public func renameConsole(_ card: ConsoleCardModel, to name: String) {
+        settings.renameConsole(key: card.nameKey, to: name)
         rebuildConsoleCards()
     }
 
@@ -1027,7 +1034,7 @@ public final class AppState: ObservableObject {
                 lastError = L("PS4 hors de votre réseau : connectez votre compte PSN pour joindre votre PS4 principale via Internet, ou, depuis le réseau de la PS4, cliquez sur « Ouvrir l'accès » pour la joindre par son adresse publique.")
                 return
             }
-            lastError = L("Adresse IP non détectée pour %@ (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle.", card.name)
+            lastError = L("Adresse IP non détectée pour %@ (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle.", card.title)
             return
         }
 
@@ -1049,12 +1056,12 @@ public final class AppState: ObservableObject {
         directFallbackCardID = (!card.isPS5 && card.isPaired && hasPublicHost(card)) ? card.id : nil
         directPublicAttemptCardID = nil
         psnFailureDetail = nil
-        activeConsoleName = card.name
+        activeConsoleName = card.title
         lastError = nil
         isConnecting = true
         statusMessage = card.state == .standby
-            ? L("Réveil de %@ via Internet…", card.name)
-            : L("Connexion à %@ via Internet…", card.name)
+            ? L("Réveil de %@ via Internet…", card.title)
+            : L("Connexion à %@ via Internet…", card.title)
 
         let cardID = card.id
         wakeAndPlayTask = Task { @MainActor [weak self] in
@@ -1131,7 +1138,7 @@ public final class AppState: ObservableObject {
             }
         }
         guard let duid else {
-            lastError = L("%@ n'apparaît pas sur votre compte PSN. Sur la PS5 : Paramètres › Système › Lecture à distance, activez-la, et vérifiez que c'est le même compte PSN.", card.name)
+            lastError = L("%@ n'apparaît pas sur votre compte PSN. Sur la PS5 : Paramètres › Système › Lecture à distance, activez-la, et vérifiez que c'est le même compte PSN.", card.title)
             return nil
         }
         guard let accountID = active.accountIDBytes ?? settings.activeAccountIDBytes else {
@@ -1171,7 +1178,7 @@ public final class AppState: ObservableObject {
             internetTarget: internetTarget
         )
 
-        activeConsoleName = card.name
+        activeConsoleName = card.title
         lastError = nil
         isConnecting = true
         isStreaming = false
@@ -1183,7 +1190,7 @@ public final class AppState: ObservableObject {
         streamBitrateMbps = 0
         packetLossPercent = 0
         isAWDLRunning = ds_is_awdl_interface_running()
-        statusMessage = internetTarget == nil ? L("Connexion à %@…", card.name) : L("Connexion à %@ via Internet…", card.name)
+        statusMessage = internetTarget == nil ? L("Connexion à %@…", card.title) : L("Connexion à %@ via Internet…", card.title)
 
         videoRenderer.updateCodec(profile.codec)
         videoRenderer.reset()
@@ -1481,7 +1488,8 @@ public final class AppState: ObservableObject {
             settings.upsertPairedConsole(updated)
 
         case .consoleNicknameResolved(let name):
-            if !name.isEmpty {
+            // A name the user gave the console stays in place of the console's own one.
+            if !name.isEmpty, !settings.preferences.consoleNames.values.contains(activeConsoleName) {
                 activeConsoleName = name
             }
 

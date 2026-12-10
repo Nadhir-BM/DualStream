@@ -288,7 +288,7 @@ struct AccentSegmented<Value: Hashable>: View {
                         .frame(width: 1, height: compact ? 11 : 14)
                 }
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { selection = item.value }
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { selection = item.value }
                 } label: {
                     Text(item.title)
                         .font(.system(size: compact ? 11 : 13, weight: on ? .medium : .regular))
@@ -311,7 +311,7 @@ struct AccentSegmented<Value: Hashable>: View {
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: radius + 2, style: .continuous).fill(Color.primary.opacity(0.08)))
-        .animation(.easeInOut(duration: 0.3), value: accent)
+        .animation(.easeInOut(duration: 0.35), value: accent)
         .fixedSize()
     }
 }

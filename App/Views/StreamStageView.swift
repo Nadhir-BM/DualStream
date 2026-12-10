@@ -92,15 +92,14 @@ public struct StreamStageView: View {
     @State private var hideHUDWorkItem: DispatchWorkItem?
     @State private var passcodeDraft: String = ""
     @State private var keyboardDraft: String = ""
-    @State private var lastHUDRevealTime: CFAbsoluteTime = 0
+    /// The cursor is over the bar (top strip of the picture).
+    @State private var pointerOverHUD = false
     @State private var streamWindow: NSWindow?
     @State private var showCaptureHint = false
     /// Pointer auto-hide: last movement over the picture, and the arrow image fading out in its place.
     @State private var lastPointerMove: CFAbsoluteTime = 0
     @State private var pointerLocation: CGPoint?
     @State private var pointerIdleCheck: DispatchWorkItem?
-    @State private var fadingPointerAt: CGPoint?
-    @State private var fadingPointerOpacity: Double = 1
 
     private static let pointerIdleDelay: CFAbsoluteTime = 3
 
@@ -116,7 +115,6 @@ public struct StreamStageView: View {
                 presenter: appState.enhancedPresenterForView,
                 onMouseDown: { event, size in
                     appState.handleMouseDown(event, viewSize: size)
-                    revealHUDTemporarily()
                 },
                 onMouseUp: { event, size in
                     appState.handleMouseUp(event, viewSize: size)
@@ -157,7 +155,7 @@ public struct StreamStageView: View {
                         .padding(.horizontal, 18)
                     Spacer()
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(.opacity)
             }
 
             if appState.isStreaming && appState.settings.preferences.showVideoDiagnostics {
@@ -190,19 +188,20 @@ public struct StreamStageView: View {
                 StreamFullScreenButton.shared.attach(win)
             }
         )
-        .overlay { fadingPointer }
         .onContinuousHover { phase in
             switch phase {
             case .active(let location):
-                revealHUDTemporarily()
+                hudPointer(over: location.y <= Self.hudRevealHeight)
                 pointerMoved(to: location)
             case .ended:
+                hudPointer(over: false)
                 pointerLocation = nil
-                fadingPointerAt = nil
+                PointerFadeOverlay.shared.cancel()
             }
         }
         .onAppear {
-            revealHUDTemporarily()
+            // Shown when the stream opens, then it fades out unless the cursor goes over it.
+            scheduleHUDHide()
             keyboardDraft = appState.remoteKeyboardText
             if appState.isStreaming {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { hidePointer(fade: false) }
@@ -237,7 +236,7 @@ public struct StreamStageView: View {
             hideHUDWorkItem = nil
             pointerIdleCheck?.cancel()
             pointerIdleCheck = nil
-            fadingPointerAt = nil
+            PointerFadeOverlay.shared.cancel()
             if appState.isStreaming || appState.isConnecting {
                 appState.disconnect(enterStandby: false)
             }
@@ -262,28 +261,11 @@ public struct StreamStageView: View {
 
     // MARK: - Pointer auto-hide
 
-    /// Arrow drawn where the pointer was, fading out once the real one is hidden (macOS can only
-    /// show or hide the pointer, not fade it).
-    @ViewBuilder
-    private var fadingPointer: some View {
-        if let at = fadingPointerAt, let image = NSCursor.arrow.image as NSImage? {
-            let hot = NSCursor.arrow.hotSpot
-            Image(nsImage: image)
-                .position(x: at.x - hot.x + image.size.width / 2, y: at.y - hot.y + image.size.height / 2)
-                .opacity(fadingPointerOpacity)
-                .allowsHitTesting(false)
-        }
-    }
-
     private func pointerMoved(to location: CGPoint) {
         pointerLocation = location
         lastPointerMove = CFAbsoluteTimeGetCurrent()
         // The real pointer is back (macOS shows it on movement): drop the fading copy at once.
-        if fadingPointerAt != nil {
-            var instant = Transaction()
-            instant.disablesAnimations = true
-            withTransaction(instant) { fadingPointerAt = nil }
-        }
+        PointerFadeOverlay.shared.cancel()
         scheduleIdleCheck(after: Self.pointerIdleDelay)
     }
 
@@ -309,18 +291,8 @@ public struct StreamStageView: View {
         guard appState.isStreaming, !appState.isMouseCaptured, !appState.showPasscodePrompt,
               let window = streamWindow, window.isKeyWindow, NSApp.isActive,
               window.frame.contains(NSEvent.mouseLocation) else { return }
-        if fade, let at = pointerLocation {
-            var instant = Transaction()
-            instant.disablesAnimations = true
-            withTransaction(instant) {
-                fadingPointerAt = at
-                fadingPointerOpacity = 1
-            }
-            NSCursor.setHiddenUntilMouseMoves(true)
-            withAnimation(.easeOut(duration: 0.45)) { fadingPointerOpacity = 0 }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if fadingPointerAt == at { fadingPointerAt = nil }
-            }
+        if fade, pointerLocation != nil {
+            PointerFadeOverlay.shared.fadeOut()
         } else {
             NSCursor.setHiddenUntilMouseMoves(true)
         }
@@ -612,26 +584,98 @@ public struct StreamStageView: View {
 
     // MARK: - HUD Auto-Hide & Keyboard Monitors
 
-    private func revealHUDTemporarily() {
-        // Mouse moves fire continuously: only restart the timer a few times per second.
-        let now = CFAbsoluteTimeGetCurrent()
-        if showHUD && now - lastHUDRevealTime < 0.4 { return }
-        lastHUDRevealTime = now
+    /// Height of the top strip that brings the bar back (the bar and a little margin under it).
+    private static let hudRevealHeight: CGFloat = 90
 
-        if !showHUD {
-            withAnimation(.easeOut(duration: 0.18)) {
-                showHUD = true
-            }
+    /// The bar shows while the cursor is over it and fades out 3 seconds after the cursor leaves it.
+    /// Moving the mouse elsewhere on the picture neither shows it nor keeps it on screen.
+    private func hudPointer(over: Bool) {
+        guard over != pointerOverHUD else { return }
+        pointerOverHUD = over
+        if over {
+            hideHUDWorkItem?.cancel()
+            hideHUDWorkItem = nil
+            if !showHUD { withAnimation(.easeOut(duration: 0.2)) { showHUD = true } }
+        } else if showHUD {
+            scheduleHUDHide()
         }
+    }
+
+    private func scheduleHUDHide() {
         hideHUDWorkItem?.cancel()
         let item = DispatchWorkItem {
-            if appState.isStreaming && !appState.settings.preferences.keepHUDVisible {
-                withAnimation(.easeIn(duration: 0.35)) {
-                    showHUD = false
-                }
-            }
+            hideHUDWorkItem = nil
+            guard !pointerOverHUD, appState.isStreaming, !appState.settings.preferences.keepHUDVisible else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { showHUD = false }
         }
         hideHUDWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: item)
+    }
+}
+
+/// Fades the pointer out. macOS can only show or hide the pointer, so a copy of the current cursor
+/// is put in a click-through window exactly over it (screen coordinates and hot spot), the real one
+/// is hidden underneath and the copy fades: nothing moves on screen.
+@MainActor
+final class PointerFadeOverlay {
+    static let shared = PointerFadeOverlay()
+
+    private var panel: NSPanel?
+    private var generation = 0
+
+    func fadeOut() {
+        let cursor = NSCursor.currentSystem ?? NSCursor.current
+        let image = cursor.image
+        let size = image.size
+        guard size.width > 0, size.height > 0 else {
+            NSCursor.setHiddenUntilMouseMoves(true)
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let hot = cursor.hotSpot   // from the image's top-left corner
+        let frame = NSRect(x: mouse.x - hot.x, y: mouse.y - (size.height - hot.y), width: size.width, height: size.height)
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
+        (panel.contentView as? NSImageView)?.image = image
+        panel.setFrame(frame, display: false)
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+        NSCursor.setHiddenUntilMouseMoves(true)
+
+        generation += 1
+        let current = generation
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.45
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.generation == current else { return }
+                self.panel?.orderOut(nil)
+            }
+        })
+    }
+
+    /// The real pointer is visible again: remove the copy at once.
+    func cancel() {
+        guard let panel, panel.isVisible else { return }
+        generation += 1
+        panel.alphaValue = 0
+        panel.orderOut(nil)
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .screenSaver
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let view = NSImageView()
+        view.imageScaling = .scaleNone
+        view.imageAlignment = .alignCenter
+        panel.contentView = view
+        return panel
     }
 }
