@@ -161,6 +161,17 @@ public struct StreamStageView: View {
                 .allowsHitTesting(false)
             }
 
+            if let notice = appState.streamNotice, appState.isStreaming {
+                VStack {
+                    StreamNoticePill(notice: notice)
+                        .padding(.top, 70)
+                    Spacer()
+                }
+                .id(notice.id)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+
             if showHUD || !appState.isStreaming {
                 VStack {
                     floatingHUD
@@ -693,5 +704,19 @@ final class PointerFadeOverlay {
         view.imageAlignment = .alignCenter
         panel.contentView = view
         return panel
+    }
+}
+
+
+/// Short message over the stream (microphone on/off…).
+struct StreamNoticePill: View {
+    let notice: StreamNotice
+
+    var body: some View {
+        Label(notice.text, systemImage: notice.systemImage)
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
     }
 }

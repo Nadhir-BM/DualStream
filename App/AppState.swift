@@ -90,6 +90,14 @@ public final class AppState: ObservableObject {
     @Published public var isAudioMuted: Bool = false
     @Published public var isMicEnabled: Bool = false
     @Published public var isMicMuted: Bool = true
+    /// Short message shown over the stream (e.g. microphone on/off), hidden after a couple of seconds.
+    @Published public private(set) var streamNotice: StreamNotice?
+    private var streamNoticeTask: Task<Void, Never>?
+    /// The DualSense microphone button toggles the microphone during a stream.
+    private lazy var dualSenseMuteButton = DualSenseMuteButtonMonitor { [weak self] in
+        guard let self, self.isStreaming else { return }
+        self.toggleMicrophone()
+    }
     /// Microphone peak level over the last half second (0...1), for the meter.
     @Published public var micInputLevel: Float = 0
     /// The chosen microphone is missing: the macOS default input is used instead.
@@ -1409,6 +1417,7 @@ public final class AppState: ObservableObject {
 
         activeSession = session
         controllerManager.router.setSession(session)
+        dualSenseMuteButton.start()
         if settings.preferences.preventMacSleepDuringStream {
             powerManager.setPreventDisplaySleep(true)
         }
@@ -1433,6 +1442,7 @@ public final class AppState: ObservableObject {
         telemetryTimer = nil
 
         controllerManager.router.setSession(nil)
+        dualSenseMuteButton.stop()
         if let session = activeSession {
             activeSession = nil
             session.stop(enterConsoleStandby: enterStandby)
@@ -1818,6 +1828,23 @@ public final class AppState: ObservableObject {
             settings.preferences.isMicMuted = isMicMuted
             micEngine.setMuted(isMicMuted)
             activeSession?.setMicrophoneMuted(isMicMuted)
+            showMicrophoneNotice()
+        }
+    }
+
+    private func showMicrophoneNotice() {
+        showStreamNotice(isMicMuted ? L("Micro coupé") : L("Micro activé"),
+                         systemImage: isMicMuted ? "mic.slash.fill" : "mic.fill")
+    }
+
+    /// Shows `text` over the stream for two seconds (a newer message replaces it).
+    public func showStreamNotice(_ text: String, systemImage: String) {
+        streamNoticeTask?.cancel()
+        streamNotice = StreamNotice(text: text, systemImage: systemImage)
+        streamNoticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.streamNotice = nil
         }
     }
 
@@ -1847,12 +1874,15 @@ public final class AppState: ObservableObject {
                     self.isMicMuted = false
                     self.settings.preferences.isMicMuted = false
                     self.activeSession?.setMicrophoneMuted(false)
+                    self.showMicrophoneNotice()
                 case .permissionDenied:
                     self.isMicEnabled = false
                     self.lastError = L("Autorisation microphone refusée par macOS.")
+                    self.showStreamNotice(L("Micro indisponible : autorisation refusée"), systemImage: "mic.slash.fill")
                 case .hardwareUnavailable:
                     self.isMicEnabled = false
                     self.lastError = L("Aucun microphone d'entrée disponible ou compatible sur ce Mac.")
+                    self.showStreamNotice(L("Micro indisponible"), systemImage: "mic.slash.fill")
                 }
             }
         }
@@ -2007,4 +2037,12 @@ public final class AppState: ObservableObject {
     private func pushCombinedGamepadState() {
         controllerManager.router.keyboardChanged(keyboardMapper.currentState())
     }
+}
+
+
+/// A short message shown over the stream.
+public struct StreamNotice: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public let text: String
+    public let systemImage: String
 }

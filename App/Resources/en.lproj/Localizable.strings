@@ -963,3 +963,7 @@
 "Adaptative (recommandé)" = "Adaptive (recommended)";
 "0 % : interpolation classique" = "0 %: classic interpolation";
 "Part du mouvement prolongée dans les images prédites. Adaptative : suit la justesse mesurée des prédictions. 0 % : interpolation classique, qui attend l'image suivante (plus de latence). Quel que soit le niveau, la prédiction est réduite ou coupée quand elle se trompe." = "Share of the motion extended into predicted frames. Adaptive: follows the measured accuracy of the predictions. 0 %: classic interpolation, which waits for the next frame (more latency). At every level, prediction is reduced or stopped when it is wrong.";
+"Micro coupé" = "Mic muted";
+"Micro activé" = "Mic on";
+"Micro indisponible : autorisation refusée" = "Mic unavailable: permission denied";
+"Micro indisponible" = "Mic unavailable";
