@@ -479,6 +479,10 @@ struct SpatialBoard: View {
                 .opacity(appeared ? 1 : 0)
                 .scaleEffect(appeared ? 1 : 0.97)
                 .allowsHitTesting(false)
+                // Changing controller cross-fades the photos: the new one settles in, the old one fades away.
+                .id(model)
+                .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.95)),
+                                        removal: .opacity.combined(with: .scale(scale: 1.03))))
 
             // Hover and click on the real buttons: one layer, hit-tested against each button's outline.
             let toArt = CGAffineTransform(a: k, b: 0, c: 0, d: k, tx: artOrigin.x, ty: artOrigin.y + artDY)
@@ -556,6 +560,8 @@ struct SpatialBoard: View {
             }
         }
         .frame(width: w, height: h, alignment: .topLeading)
+        // Panels resize and move smoothly to the new controller's list of buttons.
+        .animation(.spring(response: 0.5, dampingFraction: 0.88), value: model)
     }
 
     private func hover(_ id: String, _ inside: Bool) {

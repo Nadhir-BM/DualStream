@@ -18,9 +18,8 @@ APP_VER="${APP_VER#v}"
 OUTPUT_DMG="$DIST_DIR/DualStream-v${APP_VER}.dmg"
 OUTPUT_ZIP="$DIST_DIR/DualStream-v${APP_VER}.zip"
 
-echo "1. Génération de l'icône moderne DualStream (AppIcon.icns)..."
-swiftc -module-cache-path /tmp/clang-module-cache "$PROJECT_DIR/Scripts/generate_icon_models.swift" -o /tmp/gen_dualstream_icon
-/tmp/gen_dualstream_icon --apply 1
+echo "1. Icônes : AppIcon.icns et AppIcon-<Couleur>.png sont déjà dans App/Resources"
+echo "   (pour les refaire depuis Scripts/icon-sources : swift Scripts/make_app_icons.swift)"
 
 echo "2. Génération du fond Liquid Glass Retina (640x440 @2x)..."
 swiftc -module-cache-path /tmp/clang-module-cache "$PROJECT_DIR/Scripts/generate_dmg_background.swift" -o /tmp/gen_dualstream_dmg_bg

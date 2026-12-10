@@ -315,9 +315,10 @@ public final class AppState: ObservableObject {
     }
 
     public func applySelectedAppIcon(_ iconID: Int) {
-        let clamped = (1...6).contains(iconID) ? iconID : 1
+        let style = AppIconStyle.resolved(iconID)
+        let clamped = style.rawValue
         guard clamped != lastAppliedIconID else { return }
-        guard let url = Bundle.main.url(forResource: "AppIcon-\(clamped)", withExtension: "png"),
+        guard let url = Bundle.main.url(forResource: style.resourceName, withExtension: "png"),
               let img = NSImage(contentsOf: url) else {
             return
         }

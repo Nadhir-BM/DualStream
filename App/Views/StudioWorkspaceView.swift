@@ -1730,7 +1730,7 @@ public struct StudioWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Icône de l'application")
                         .font(.title2.weight(.bold))
-                    Text("Choisissez l'édition PlayStation Portal 3D affichée dans le Dock macOS et le sélecteur d'applications.")
+                    Text("Choisissez la couleur de l'icône affichée dans le Dock macOS et le sélecteur d'applications.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -1797,12 +1797,12 @@ public struct StudioWorkspaceView: View {
 
                 HStack {
                     Spacer()
-                    Button("Réinitialiser (#1 Cyber Cobalt)") {
-                        appState.settings.preferences.selectedAppIcon = AppIconStyle.cyberCobalt.rawValue
-                        appState.applySelectedAppIcon(AppIconStyle.cyberCobalt.rawValue)
+                    Button("Réinitialiser (Violet)") {
+                        appState.settings.preferences.selectedAppIcon = AppIconStyle.defaultStyle.rawValue
+                        appState.applySelectedAppIcon(AppIconStyle.defaultStyle.rawValue)
                     }
                     .buttonStyle(.bordered)
-                    .disabled(appState.settings.preferences.selectedAppIcon == AppIconStyle.cyberCobalt.rawValue)
+                    .disabled(appState.settings.preferences.selectedAppIcon == AppIconStyle.defaultStyle.rawValue)
                 }
             }
             .padding(24)

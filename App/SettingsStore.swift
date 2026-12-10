@@ -8,39 +8,39 @@ import DualStreamKit
 import os
 
 public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
-    case cyberCobalt = 1
-    case stealthObsidian = 2
-    case visionGlass = 3
-    case titaniumPro = 4
-    case hyperWave = 5
-    case studioCeramic = 6
+    // New numbers for the current set: a choice saved from the old icons (1…6) falls back to violet.
+    case violet = 11
+    case red = 12
+    case green = 13
+    case blue = 14
 
     public var id: Int { rawValue }
 
+    /// Icon used when none (or an icon that no longer exists) is saved.
+    public static let defaultStyle: AppIconStyle = .violet
+
+    public static func resolved(_ rawValue: Int) -> AppIconStyle { AppIconStyle(rawValue: rawValue) ?? defaultStyle }
+
     public var title: String {
         switch self {
-        case .cyberCobalt: return "PS Portal Cyber Cobalt"
-        case .stealthObsidian: return "PS Portal Stealth Obsidian"
-        case .visionGlass: return "PS Portal Vision Glass"
-        case .titaniumPro: return "PS Portal Titanium Pro"
-        case .hyperWave: return "PS Portal HyperWave 120Hz"
-        case .studioCeramic: return "PS Portal Studio Ceramic"
+        case .violet: return L("Violet")
+        case .red: return L("Rouge")
+        case .green: return L("Vert")
+        case .blue: return L("Bleu")
         }
     }
 
     public var subtitle: String {
-        switch self {
-        case .cyberCobalt: return L("Néo-Verre 3D, anneau orbital & OLED")
-        case .stealthObsidian: return L("Titane carbone 3D & néon saphir")
-        case .visionGlass: return L("Coques givrées & aurora Sequoia")
-        case .titaniumPro: return L("Titane brossé & touches rétro")
-        case .hyperWave: return L("Ondes laser & double prisme 120 Hz")
-        case .studioCeramic: return L("Céramique argent & orbe saphir")
-        }
+        self == Self.defaultStyle ? L("Par défaut") : L("Verre dépoli & halo néon")
     }
 
     public var resourceName: String {
-        "AppIcon-\(rawValue)"
+        switch self {
+        case .violet: return "AppIcon-Violet"
+        case .red: return "AppIcon-Red"
+        case .green: return "AppIcon-Green"
+        case .blue: return "AppIcon-Blue"
+        }
     }
 }
 
@@ -631,7 +631,7 @@ public final class SettingsStore: ObservableObject {
         /// Light bar colour forced on the controller (nil = the colour the game asks for).
         public var customLightBarColor: LightBarColor? = nil
         /// Selected PlayStation Portal 3D app icon (1...6).
-        public var selectedAppIcon: Int = 1
+        public var selectedAppIcon: Int = AppIconStyle.defaultStyle.rawValue
 
         /// Image-quality profile (new installs: the one recommended for this Mac; existing installs keep their own settings).
         public var videoQualityProfile: VideoQualityProfile = .automatic
@@ -834,7 +834,7 @@ public final class SettingsStore: ObservableObject {
             if customLightBarColor == LightBarColor(r: 150, g: 0, b: 255) {
                 customLightBarColor = LightBarColor(r: 165, g: 80, b: 167)
             }
-            self.selectedAppIcon = (try? c.decodeIfPresent(Int.self, forKey: .selectedAppIcon)) ?? 1
+            self.selectedAppIcon = AppIconStyle.resolved((try? c.decodeIfPresent(Int.self, forKey: .selectedAppIcon)) ?? 0).rawValue
             // Missing key = settings saved by an older version: keep the user's own choices.
             self.videoQualityProfile = (try? c.decodeIfPresent(VideoQualityProfile.self, forKey: .videoQualityProfile)) ?? .custom
             self.fsrLevel = (try? c.decodeIfPresent(FSRQualityLevel.self, forKey: .fsrLevel)) ?? .automatic

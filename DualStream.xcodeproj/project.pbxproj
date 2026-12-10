@@ -48,17 +48,15 @@
 		1A8024EC6A1611D27C93864B /* UnfairLock.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */; };
 		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
 		693BE50207B941477AD45573 /* DualStreamKitTests.swift in DualStreamKitTests */ = {isa = PBXBuildFile; fileRef = 63BA37A82240F559D8BE05B9 /* DualStreamKitTests.swift */; };
-		7DC872504CB6A8BBB2659CCC /* AppIcon-1.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 18C3233B52FAE149CA1B7828 /* AppIcon-1.png */; };
+		7DC872504CB6A8BBB2659CCC /* AppIcon-Violet.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 18C3233B52FAE149CA1B7828 /* AppIcon-Violet.png */; };
 		D189E3CDFD25147BC5092E09 /* Controller-Xbox.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */; };
 		07A452165B3239FE98DA5677 /* Controller-DualShock4-Light.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */; };
 		31AC1B377180CFC991A07D2D /* Controller-DualShock4.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */; };
 		A8776FE3DE96642D4B62E367 /* Controller-DualSense-Light.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */; };
 		9CB92AD4CC1FB134A6428697 /* Controller-DualSense.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */; };
-		0EB251CC05602B190B793532 /* AppIcon-2.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 65435E9E5D87C51C35359EFC /* AppIcon-2.png */; };
-		7B966A27E092E2AB5C554D9E /* AppIcon-3.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */; };
-		89B517763362600CAE685B44 /* AppIcon-4.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */; };
-		F3B6E14F88C0846966FE9391 /* AppIcon-5.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 1BD5D373A1B17F8A5005A264 /* AppIcon-5.png */; };
-		1BF3854549CF363BFBEAAABF /* AppIcon-6.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 55C5CF812E26CDDE4B4CD49A /* AppIcon-6.png */; };
+		0EB251CC05602B190B793532 /* AppIcon-Red.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 65435E9E5D87C51C35359EFC /* AppIcon-Red.png */; };
+		7B966A27E092E2AB5C554D9E /* AppIcon-Green.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */; };
+		89B517763362600CAE685B44 /* AppIcon-Blue.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */; };
 		84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in DualStream_res */ = {isa = PBXBuildFile; fileRef = AF7463A94F0C1411B2A00070 /* AppIcon.icns */; };
 		3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
 		F4DB4E41F231241090C4BD60 /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
@@ -100,17 +98,15 @@
 		379AA4684ACC1CA7621B62C9 /* AWDLSuppressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AWDLSuppressor.swift"; path = "App/Network/AWDLSuppressor.swift"; sourceTree = "<group>"; };
 		BCC49380DD2DD10C4608619D /* FreeboxClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FreeboxClient.swift"; path = "App/Network/FreeboxClient.swift"; sourceTree = "<group>"; };
 		43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemoteAccessHelper.swift"; path = "App/Network/RemoteAccessHelper.swift"; sourceTree = "<group>"; };
-		18C3233B52FAE149CA1B7828 /* AppIcon-1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-1.png"; path = "App/Resources/AppIcon-1.png"; sourceTree = "<group>"; };
+		18C3233B52FAE149CA1B7828 /* AppIcon-Violet.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Violet.png"; path = "App/Resources/AppIcon-Violet.png"; sourceTree = "<group>"; };
 		24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-Xbox.png"; path = "App/Resources/Controller-Xbox.png"; sourceTree = "<group>"; };
 		101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualShock4-Light.png"; path = "App/Resources/Controller-DualShock4-Light.png"; sourceTree = "<group>"; };
 		3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualShock4.png"; path = "App/Resources/Controller-DualShock4.png"; sourceTree = "<group>"; };
 		2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualSense-Light.png"; path = "App/Resources/Controller-DualSense-Light.png"; sourceTree = "<group>"; };
 		A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualSense.png"; path = "App/Resources/Controller-DualSense.png"; sourceTree = "<group>"; };
-		65435E9E5D87C51C35359EFC /* AppIcon-2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-2.png"; path = "App/Resources/AppIcon-2.png"; sourceTree = "<group>"; };
-		DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-3.png"; path = "App/Resources/AppIcon-3.png"; sourceTree = "<group>"; };
-		FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-4.png"; path = "App/Resources/AppIcon-4.png"; sourceTree = "<group>"; };
-		1BD5D373A1B17F8A5005A264 /* AppIcon-5.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-5.png"; path = "App/Resources/AppIcon-5.png"; sourceTree = "<group>"; };
-		55C5CF812E26CDDE4B4CD49A /* AppIcon-6.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-6.png"; path = "App/Resources/AppIcon-6.png"; sourceTree = "<group>"; };
+		65435E9E5D87C51C35359EFC /* AppIcon-Red.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Red.png"; path = "App/Resources/AppIcon-Red.png"; sourceTree = "<group>"; };
+		DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Green.png"; path = "App/Resources/AppIcon-Green.png"; sourceTree = "<group>"; };
+		FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Blue.png"; path = "App/Resources/AppIcon-Blue.png"; sourceTree = "<group>"; };
 		AF7463A94F0C1411B2A00070 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "AppIcon.icns"; path = "App/Resources/AppIcon.icns"; sourceTree = "<group>"; };
 		7B79D5AC399575770C8B81A9 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsStore.swift"; path = "App/SettingsStore.swift"; sourceTree = "<group>"; };
 		6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MacPowerManager.swift"; path = "App/System/MacPowerManager.swift"; sourceTree = "<group>"; };
@@ -212,17 +208,15 @@
 				1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */,
 				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
 				A1B2C3D4E5F60718293A4B04 /* Localizable.strings */,
-				18C3233B52FAE149CA1B7828 /* AppIcon-1.png */,
+				18C3233B52FAE149CA1B7828 /* AppIcon-Violet.png */,
 				24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */,
 				101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */,
 				3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */,
 				2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */,
 				A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */,
-				65435E9E5D87C51C35359EFC /* AppIcon-2.png */,
-				DB9C1A9D685F163C9D38A235 /* AppIcon-3.png */,
-				FD88442ECF009696B4F2AAE0 /* AppIcon-4.png */,
-				1BD5D373A1B17F8A5005A264 /* AppIcon-5.png */,
-				55C5CF812E26CDDE4B4CD49A /* AppIcon-6.png */,
+				65435E9E5D87C51C35359EFC /* AppIcon-Red.png */,
+				DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */,
+				FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */,
 				36291340F8E26B93BEB58318 /* Info.plist */,
 				91DE6DDE08AF6E2E38C47F9A /* DualStream.entitlements */,
 			);
@@ -366,17 +360,15 @@
 			files = (
 				84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in Resources */,
 				A1B2C3D4E5F60718293A4B03 /* Localizable.strings in Resources */,
-				7DC872504CB6A8BBB2659CCC /* AppIcon-1.png in Resources */,
+				7DC872504CB6A8BBB2659CCC /* AppIcon-Violet.png in Resources */,
 				D189E3CDFD25147BC5092E09 /* Controller-Xbox.png in Resources */,
 				07A452165B3239FE98DA5677 /* Controller-DualShock4-Light.png in Resources */,
 				31AC1B377180CFC991A07D2D /* Controller-DualShock4.png in Resources */,
 				A8776FE3DE96642D4B62E367 /* Controller-DualSense-Light.png in Resources */,
 				9CB92AD4CC1FB134A6428697 /* Controller-DualSense.png in Resources */,
-				0EB251CC05602B190B793532 /* AppIcon-2.png in Resources */,
-				7B966A27E092E2AB5C554D9E /* AppIcon-3.png in Resources */,
-				89B517763362600CAE685B44 /* AppIcon-4.png in Resources */,
-				F3B6E14F88C0846966FE9391 /* AppIcon-5.png in Resources */,
-				1BF3854549CF363BFBEAAABF /* AppIcon-6.png in Resources */,
+				0EB251CC05602B190B793532 /* AppIcon-Red.png in Resources */,
+				7B966A27E092E2AB5C554D9E /* AppIcon-Green.png in Resources */,
+				89B517763362600CAE685B44 /* AppIcon-Blue.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

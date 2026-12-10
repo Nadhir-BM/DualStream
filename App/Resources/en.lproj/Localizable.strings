@@ -38,12 +38,6 @@
 "Bouton PlayStation (Accueil)" = "PlayStation button (Home)";
 "Déconnecter la session" = "Disconnect session";
 "DualStream — Flux" = "DualStream — Stream";
-"Néo-Verre 3D, anneau orbital & OLED" = "3D Neo-Glass, orbital ring & OLED";
-"Titane carbone 3D & néon saphir" = "3D carbon titanium & sapphire neon";
-"Coques givrées & aurora Sequoia" = "Frosted shells & Sequoia aurora";
-"Titane brossé & touches rétro" = "Brushed titanium & retro buttons";
-"Ondes laser & double prisme 120 Hz" = "Laser waves & dual 120 Hz prism";
-"Céramique argent & orbe saphir" = "Silver ceramic & sapphire orb";
 "Ajuster (16:9)" = "Fit (16:9)";
 "Remplir (Zoom)" = "Fill (Zoom)";
 "Étirer" = "Stretch";
@@ -275,8 +269,8 @@
 "Télécharger manuellement depuis GitHub" = "Download manually from GitHub";
 "Rechercher des mises à jour" = "Check for updates";
 "Icône de l'application" = "App icon";
-"Choisissez l'édition PlayStation Portal 3D affichée dans le Dock macOS et le sélecteur d'applications." = "Choose the 3D PlayStation Portal edition shown in the macOS Dock and app switcher.";
-"Réinitialiser (#1 Cyber Cobalt)" = "Reset (#1 Cyber Cobalt)";
+"Choisissez la couleur de l'icône affichée dans le Dock macOS et le sélecteur d'applications." = "Choose the colour of the icon shown in the macOS Dock and app switcher.";
+"Réinitialiser (Violet)" = "Reset (Violet)";
 "Langue" = "Language";
 "Choisissez la langue de DualStream. Le changement est immédiat, sans redémarrer." = "Choose DualStream's language. The change is instant, no restart needed.";
 "Les menus système de macOS (Fichier, Édition…) changent de langue au prochain lancement de l'app." = "macOS system menus (File, Edit…) switch language the next time the app starts.";
@@ -869,3 +863,7 @@
 "Profil personnel" = "Personal profile";
 "Profil intégré" = "Built-in profile";
 "%ld touches" = "%ld keys";
+
+/* App icons */
+"Verre dépoli & halo néon" = "Frosted glass & neon glow";
+"Bleu" = "Blue";
