@@ -1,219 +1,234 @@
 <div align="center">
 
-<img src="icon.png" width="128" alt="Icône DualStream">
+<img src="icon.png" width="112" alt="Icône DualStream">
 
 # DualStream
 
-**Jouez à votre PS5 et PS4 sur votre Mac, en toute fluidité.**
+### Le Remote Play PlayStation, repensé nativement pour le Mac.
 
-Application Remote Play 100 % native pour macOS (Swift / SwiftUI), optimisée Apple Silicon.
+Jouez à votre PS5 et PS4 sur n'importe quel Mac Apple Silicon : décodage matériel,<br>correction d'erreurs en temps réel et prise en charge complète de la DualSense.
 
-[English](README.md) · **Français**
+[![Dernière version](https://img.shields.io/github/v/release/Nadhir-BM/DualStream?label=version&color=6E56CF&style=flat-square)](https://github.com/Nadhir-BM/DualStream/releases/latest)
+[![Téléchargements](https://img.shields.io/github/downloads/Nadhir-BM/DualStream/total?label=t%C3%A9l%C3%A9chargements&color=2EA043&style=flat-square)](https://github.com/Nadhir-BM/DualStream/releases)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111?style=flat-square&logo=apple&logoColor=white)
+![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-natif-1F6FEB?style=flat-square)
+![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)
+[![Licence : AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-informational?style=flat-square)](LICENSE)
 
-[![Dernière version](https://img.shields.io/github/v/release/Nadhir-BM/DualStream?label=version&color=6E56CF&style=for-the-badge)](https://github.com/Nadhir-BM/DualStream/releases/latest)
-[![Téléchargements](https://img.shields.io/github/downloads/Nadhir-BM/DualStream/total?color=2EA043&style=for-the-badge)](https://github.com/Nadhir-BM/DualStream/releases)
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?style=for-the-badge&logo=apple&logoColor=white)
-![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-M1%20→%20M4-1F6FEB?style=for-the-badge)
-[![Licence : AGPL v3](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=for-the-badge)](LICENSE)
+<a href="https://github.com/Nadhir-BM/DualStream/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger_pour_Mac-6E56CF?style=for-the-badge&logo=apple&logoColor=white" alt="Télécharger pour Mac" height="40"></a>
+
+<sub>Gratuit · Open source · App native Apple Silicon · Aucune dépendance</sub>
+
+[Fonctionnalités](#fonctionnalités) · [Captures](#captures-décran) · [Installation](#installation) · [Premiers pas](#premiers-pas) · [FAQ](#faq) · [English](README.md)
 
 <br>
 
-<a href="https://github.com/Nadhir-BM/DualStream/releases/latest">
-  <img src="https://img.shields.io/badge/⬇%20Télécharger%20pour%20Mac-Dernière%20version-6E56CF?style=for-the-badge" alt="Télécharger DualStream" height="44">
-</a>
-
-<sub>Fichier .dmg • gratuit • aucune dépendance à installer</sub>
-
-<br><br>
-
-<img src="assets/screenshots/fr/consoles.png" width="820" alt="DualStream : liste des consoles">
-
-▶️ [Voir la démo de 30 secondes](assets/demo/dualstream-demo.mp4)
+<img src="assets/screenshots/fr/controls.png" width="860" alt="DualStream : personnalisation de la manette et du clavier">
 
 </div>
 
----
+<br>
 
-## ✨ Pourquoi DualStream ?
+## Fonctionnalités
 
 <table>
 <tr>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-### 🎮 Un seul bouton : Jouer
-DualStream réveille votre console si elle est en repos, attend qu'elle soit prête et lance la partie. Votre dernière console apparaît toujours en premier avec **Reprendre**.
-
-</td>
-<td width="50%" valign="top">
-
-### ⚡ Fluide, même en Wi-Fi
-Correction d'erreurs en temps réel (Reed-Solomon), aucune image figée après une perte de paquet, et une qualité choisie automatiquement selon votre connexion (Ethernet ou Wi-Fi).
+**▶ Un clic pour jouer**<br>
+<sub>DualStream sort la console du mode repos, attend qu'elle soit prête et lance la session. Votre dernière console reste en premier avec <b>Reprendre</b>.</sub>
 
 </td>
-</tr>
-<tr>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-### 🖥️ Décodage matériel Apple
-HEVC, HEVC HDR10 et H.264 décodés par la puce de votre Mac : faible latence, faible consommation, ventilateurs silencieux.
+**⚡ Fluide, même en Wi-Fi**<br>
+<sub>La correction d'erreurs Reed-Solomon reconstruit les paquets perdus en temps réel, et la qualité s'adapte à votre connexion. AirDrop est coupé pendant le jeu pour éviter les micro-coupures Wi-Fi.</sub>
 
 </td>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-### 🕹️ Toutes les manettes
-DualSense (vibrations, gâchettes adaptatives, barre lumineuse, pavé tactile), DualShock 4, Xbox, Switch Pro et manettes MFi, en câble ou en Bluetooth. Ou jouez au clavier et à la souris, avec vos propres touches.
+**🖥 Décodage matériel**<br>
+<sub>HEVC, HEVC HDR10 et H.264 décodés par la puce du Mac et affichés avec Metal : faible latence, faible consommation, ventilateurs silencieux.</sub>
 
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-### 🔐 Connexion PSN intégrée
-Connectez-vous à votre compte PlayStation directement dans l'app. Vos consoles liées au compte s'affichent automatiquement.
+**🎮 DualSense complète**<br>
+<sub>Vibrations, gâchettes adaptatives, barre lumineuse, pavé tactile et capteurs de mouvement. DualShock 4, Xbox et les autres manettes reconnues par macOS fonctionnent aussi, en filaire ou en Bluetooth.</sub>
 
 </td>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-### 🌍 Français ou anglais
-Choisissez la langue de l'interface dans **Langue & Style** : le changement est immédiat.
+**⌨️ Clavier & souris**<br>
+<sub>Attribuez chaque bouton sur une manette interactive, réglez les sticks et enregistrez plusieurs profils.</sub>
 
-### 🔄 Mises à jour automatiques
-DualStream vous prévient quand une nouvelle version sort et l'installe en un clic. Vos consoles associées sont conservées.
+</td>
+<td width="33%" valign="top">
+
+**🔍 FSR 1 & MetalFX**<br>
+<sub>Agrandissement et netteté avec AMD FidelityFX Super Resolution 1 (tous les Mac) ou Apple MetalFX, jusqu'à la résolution native de votre écran.</sub>
 
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-### 🚀 Génération d'images
-Deux technologies au choix : **DualStream Motion Flow** (flux optique Metal, tous les Mac) ou l'interpolation d'**Apple** (Metal + Neural Engine, macOS 26). Un flux 30 FPS affiché à 60 FPS, ou 60 → 120 FPS sur écran 120 Hz.
+**🚀 Génération d'images**<br>
+<sub>DualStream Motion Flow (flux optique Metal, tous les Mac) ou l'interpolation d'Apple (macOS 26) : un jeu à 30 FPS affiché à 60 FPS.</sub>
 
 </td>
-<td width="50%" valign="top">
+<td width="33%" valign="top">
 
-### 🔍 AMD FSR & MetalFX
-Agrandissement et netteté avec **AMD FidelityFX Super Resolution 1** (tous les Mac, 5 niveaux de qualité) ou **Apple MetalFX Upscaling**, jusqu'à la résolution native de votre écran. Profils de qualité, réduction des artefacts de compression et panneau de diagnostic en jeu : voir [VIDEO_QUALITY.fr.md](VIDEO_QUALITY.fr.md).
+**🌐 Jouez de partout**<br>
+<sub>Connectez votre compte PlayStation : vos consoles apparaissent automatiquement et restent joignables via Internet.</sub>
+
+</td>
+<td width="33%" valign="top">
+
+**🔄 Mises à jour automatiques**<br>
+<sub>Les nouvelles versions s'installent en un clic, après vérification de leur signature. Vos consoles et réglages sont conservés.</sub>
 
 </td>
 </tr>
 </table>
 
-## 📸 Captures d'écran
+Qualité d'image, profils et panneau de diagnostic en jeu en détail : **[VIDEO_QUALITY.fr.md](VIDEO_QUALITY.fr.md)**.
+
+## Captures d'écran
 
 <table>
 <tr>
-<td width="50%"><img src="assets/screenshots/fr/consoles.png" alt="Liste des consoles"><p align="center"><sub>Vos consoles, prêtes à jouer</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/controls.png" alt="Touches clavier et souris"><p align="center"><sub>Chaque bouton sur votre clavier et votre souris</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/consoles.png" alt="Liste des consoles"><p align="center"><sub><b>Consoles</b> · réveil, association et jeu</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/controls.png" alt="Touches clavier et souris"><p align="center"><sub><b>Touches</b> · chaque bouton au clavier et à la souris</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/screenshots/fr/video.png" alt="Réglages vidéo"><p align="center"><sub>Qualité automatique, agrandissement FSR 1 / MetalFX</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/performance.png" alt="Réglages de performances"><p align="center"><sub>Fluidité, profils de jeu, génération d'images</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/video.png" alt="Réglages vidéo"><p align="center"><sub><b>Vidéo</b> · qualité automatique, FSR 1 / MetalFX</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/performance.png" alt="Réglages de performances"><p align="center"><sub><b>Performances</b> · fluidité, profils de jeu, génération d'images</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/screenshots/fr/audio.png" alt="Réglages audio"><p align="center"><sub>Synchro audio/vidéo automatique, tampon adaptatif</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/controller.png" alt="Réglages manette"><p align="center"><sub>Vibrations DualSense, barre lumineuse, clavier distant</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/audio.png" alt="Réglages audio"><p align="center"><sub><b>Audio</b> · synchro audio/vidéo automatique, tampon adaptatif</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/controller.png" alt="Réglages manette"><p align="center"><sub><b>Manette</b> · vibrations, barre lumineuse, clavier distant</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/screenshots/fr/network.png" alt="Réglages réseau"><p align="center"><sub>Débit, coupure d'AirDrop, stabilité</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/appearance.png" alt="Langue et icône"><p align="center"><sub>Français ou anglais, quatre icônes d'app</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/network.png" alt="Réglages réseau"><p align="center"><sub><b>Réseau</b> · débit, coupure d'AirDrop, stabilité</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/appearance.png" alt="Langue et icône"><p align="center"><sub><b>Langue & Style</b> · français ou anglais, quatre icônes d'app</sub></p></td>
 </tr>
 </table>
 
----
+<p align="center"><a href="assets/demo/dualstream-demo.mp4">▶ Voir la démo de 30 secondes</a></p>
 
-## 🚀 Installation
+## Configuration requise
 
-1. **Téléchargez** le fichier `DualStream-vX.Y.Z.dmg` depuis la [dernière version](https://github.com/Nadhir-BM/DualStream/releases/latest).
-2. **Ouvrez le DMG** et glissez **DualStream** dans le dossier **Applications**.
-3. **Premier lancement** : l'app n'étant pas distribuée par l'App Store, faites **clic droit → Ouvrir** sur DualStream, puis **Ouvrir**.
-   <br><sub>Si macOS bloque quand même : Réglages Système → Confidentialité et sécurité → <b>Ouvrir quand même</b>.</sub>
+| | |
+|---|---|
+| **Mac** | Apple Silicon (M1 ou plus récent) |
+| **macOS** | 14 Sonoma ou plus récent · l'interpolation d'Apple nécessite macOS 26 |
+| **Console** | PS5 ou PS4 avec le Remote Play activé |
+| **Réseau** | Même réseau local, ou compte PlayStation pour jouer via Internet · Ethernet recommandé |
+
+## Installation
+
+1. Téléchargez **`DualStream-vX.Y.Z.dmg`** depuis la [dernière version](https://github.com/Nadhir-BM/DualStream/releases/latest).
+2. Ouvrez le DMG et glissez **DualStream** dans **Applications**.
+3. Premier lancement : DualStream n'est pas distribuée par l'App Store, donc **clic droit sur l'app → Ouvrir**, puis confirmez.
 
 > [!TIP]
-> Si vous aviez déjà une ancienne version, remplacez-la simplement dans Applications : vos consoles et réglages sont conservés.
+> Si macOS la bloque encore, allez dans **Réglages Système → Confidentialité et sécurité** et cliquez sur **Ouvrir quand même**.
+> Mise à jour ? Remplacez l'app dans Applications : vos consoles et réglages sont conservés.
 
-📖 Guide pas à pas avec la configuration de la console et les solutions aux problèmes : **[INSTALL.fr.md](INSTALL.fr.md)**
+Guide pas à pas avec la configuration de la console et le dépannage : **[INSTALL.fr.md](INSTALL.fr.md)**.
 
-## 🎯 Premiers pas (2 minutes, une seule fois)
+## Premiers pas
 
-| Étape | Dans DualStream | Sur la console |
+À faire une seule fois, environ deux minutes :
+
+| | Dans DualStream | Sur la console |
 |:-:|---|---|
-| **1** | **Compte PSN** → *Se connecter avec PlayStation* | — |
-| **2** | Cliquez **Associer avec PIN** sur votre console | Paramètres → Système → Lecture à distance → **Associer un appareil** |
-| **3** | Tapez le code à 8 chiffres, puis **Jouer maintenant** | — |
+| **1** | **Compte PSN** → connexion avec PlayStation | — |
+| **2** | **Consoles** → **Associer (PIN)** | Paramètres → Système → Remote Play → **Lier un appareil** |
+| **3** | Saisissez le code à 8 chiffres | — |
 
-Ensuite, il suffit de cliquer sur **Jouer**. 🎉
+Ensuite, il suffit de cliquer sur **Jouer**. L'interface passe du français à l'anglais dans **Langue & Style**.
 
-## 💡 Conseils pour la meilleure fluidité
+> [!NOTE]
+> Pour un flux le plus fluide possible, branchez la console en **Ethernet** et utilisez le **Wi-Fi 5 GHz / Wi-Fi 6** sur le Mac. Pendant le jeu, la barre du stream affiche les FPS, le débit et les pertes de paquets.
 
-- 🔌 **Câble Ethernet** sur la console (et si possible sur le Mac) : c'est ce qui change le plus.
-- 📶 En Wi-Fi, préférez le **5 GHz / Wi-Fi 6** et restez proche de la box.
-- 📴 DualStream coupe **AirDrop** pendant le jeu : il provoque des micro-coupures Wi-Fi.
-- 📊 Pendant le jeu, la barre du haut affiche **FPS, débit et % de perte** pour vérifier votre connexion.
-
-## ❓ Questions fréquentes
+## FAQ
 
 <details>
 <summary><b>Ma console n'apparaît pas</b></summary>
 <br>
 
-Vérifiez que le Mac et la console sont sur le même réseau, que la console est allumée ou en mode repos, et que **Lecture à distance** est activée sur la console. Vous pouvez aussi ajouter son adresse IP avec **IP Manuelle**.
+Vérifiez que le Mac et la console sont sur le même réseau, que la console est allumée ou en mode repos, et que le **Remote Play** y est activé. Vous pouvez aussi l'ajouter par son adresse avec **IP Manuelle**.
 </details>
 
 <details>
-<summary><b>La console ne se réveille pas depuis le mode repos</b></summary>
+<summary><b>La console ne sort pas du mode repos</b></summary>
 <br>
 
-Sur la console : Paramètres → Système → Économie d'énergie → Fonctions disponibles en mode repos → activez **Rester connecté à Internet** et **Activer la mise sous tension de la PS5 depuis le réseau**.
+Sur la console : **Paramètres → Système → Économie d'énergie → Fonctionnalités disponibles en mode repos**, puis activez **Rester connecté à Internet** et **Activer l'allumage de la PS5 depuis le réseau**.
 </details>
 
 <details>
 <summary><b>L'image saccade ou se pixelise</b></summary>
 <br>
 
-Laissez la **qualité automatique** activée (onglet Vidéo). Si votre Wi-Fi est faible, choisissez le préréglage **Wi-Fi faible / instable**. Un câble Ethernet reste la meilleure solution.
+Gardez la **qualité automatique** (onglet Vidéo). Sur une connexion faible, choisissez **Flux pour Wi-Fi faible / instable**. Un câble Ethernet reste la solution la plus efficace.
 </details>
 
 <details>
 <summary><b>La mise à jour automatique ne fonctionne pas</b></summary>
 <br>
 
-Téléchargez la dernière version depuis la [page des versions](https://github.com/Nadhir-BM/DualStream/releases/latest), puis glissez-la dans **Applications** en remplaçant l'ancienne. Vos consoles et réglages sont conservés.
+Téléchargez la dernière version sur la [page des versions](https://github.com/Nadhir-BM/DualStream/releases/latest) et remplacez l'app dans **Applications**. Vos consoles et réglages sont conservés.
 </details>
-
----
 
 <details>
-<summary><b>🛠️ Pour les développeurs</b></summary>
+<summary><b>Où sont enregistrés mes réglages ?</b></summary>
 <br>
 
-**Architecture**
-
-| Module | Rôle |
-|---|---|
-| `DualStreamCrypto` (C, `-O3`) | Reed-Solomon Cauchy vectorisé ARM64 NEON, ECDH secp256k1, réglage des sockets temps réel |
-| `DualStreamKit` (Swift) | Protocole Takion, assemblage vidéo + FEC, audio Opus (AudioToolbox), découverte, association, PSN |
-| `DualStream` (SwiftUI) | Interface, décodage VideoToolbox, rendu `AVSampleBufferDisplayLayer` ou Metal (FSR 1, MetalFX, interpolation Motion Flow et VideoToolbox), manettes, mises à jour |
-
-**Compiler**
-
-```bash
-# Tests unitaires
-swift test
-
-# Build Release + DMG + ZIP
-./Scripts/build_dmg.sh 1.0.6
-```
-
-Prérequis : macOS 14+, Xcode 15+, Mac Apple Silicon.
+Dans `~/Library/Application Support/DualStream/`, lisible uniquement par votre compte macOS. Votre connexion PSN et les clés d'association des consoles ne quittent pas votre Mac, sauf pour communiquer avec PlayStation et vos consoles.
 </details>
 
-## 📄 Licence
+## Sous le capot
 
-DualStream est un logiciel libre, distribué sous la licence **[GNU Affero General Public License v3.0](LICENSE)**.
-Vous pouvez l'utiliser, l'étudier, le partager et le modifier. Si vous distribuez une version modifiée, ou la faites tourner comme service en ligne, vous devez publier votre code source sous la même licence.
+| Module | Langage | Rôle |
+|---|---|---|
+| `DualStreamCrypto` | C (`-O3`, NEON) | Correction d'erreurs Reed-Solomon de Cauchy, ECDH secp256k1, réglage temps réel des sockets |
+| `DualStreamKit` | Swift | Protocole Takion, assemblage des images, audio Opus, découverte, association, PSN |
+| `DualStream` | SwiftUI | Interface, décodage VideoToolbox, rendu Metal (FSR 1, MetalFX, génération d'images), manettes, mises à jour |
 
-Le code du protocole Remote Play est un portage en Swift de parties de [chiaki-ng](https://github.com/streetpea/chiaki-ng) (AGPL-3.0). Les shaders FSR 1 viennent d'AMD FidelityFX (MIT). Détails dans [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+La réception se fait sans allocation : les paquets sont déchiffrés sur place, les images assemblées dans des tampons réutilisés puis décodées par VideoToolbox en textures Metal, sans copie.
+
+<details>
+<summary><b>Compiler depuis les sources</b></summary>
+<br>
+
+Nécessite macOS 14+, Xcode 15+ et un Mac Apple Silicon.
+
+```bash
+# Lancer les tests
+swift test
+
+# Build Release, DMG et ZIP
+./Scripts/build_dmg.sh 1.0.6
+```
+</details>
+
+## Contribuer
+
+Les signalements de bugs et suggestions sont les bienvenus dans les [Issues](https://github.com/Nadhir-BM/DualStream/issues). Indiquez votre modèle de Mac, la version de macOS, le modèle de console et, si possible, le journal de l'onglet **Diagnostic**.
+
+## Licence
+
+DualStream est un logiciel libre sous **[GNU Affero General Public License v3.0](LICENSE)**. Vous pouvez l'utiliser, l'étudier, le partager et le modifier ; si vous distribuez une version modifiée ou la proposez comme service en ligne, vous devez publier son code source sous la même licence.
+
+Le code du protocole Remote Play est un portage en Swift de parties de [chiaki-ng](https://github.com/streetpea/chiaki-ng) (AGPL-3.0). Les shaders FSR 1 proviennent d'AMD FidelityFX (MIT). Voir [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+<br>
 
 <div align="center">
-<sub>DualStream n'est pas affilié à Sony Interactive Entertainment. PlayStation, PS4, PS5 et DualSense sont des marques de Sony Interactive Entertainment Inc.</sub>
+<sub>DualStream est un projet indépendant, ni affilié ni approuvé par Sony Interactive Entertainment.<br>PlayStation, PS4, PS5 et DualSense sont des marques de Sony Interactive Entertainment Inc.</sub>
 </div>
