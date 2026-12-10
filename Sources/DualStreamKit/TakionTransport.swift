@@ -298,6 +298,9 @@ public final class DSTakionTransport: @unchecked Sendable {
     private var inboundControlReorder: [UInt32: InboundControlChunk] = [:]
     private var assemblingControlSubtype: UInt8?
     private var assemblingControlPayload = Data()
+    /// A control message went over `maxFragmentedControlBytes`: its remaining chunks are skipped until its
+    /// last one, instead of each being read as the start of a new message.
+    private var discardingOversizedControlMessage = false
     private var postponedEncryptedDatagrams: [[UInt8]] = []
 
     // Sliding 256-packet congestion loss tracker (zero heap allocations)
@@ -1343,7 +1346,9 @@ public final class DSTakionTransport: @unchecked Sendable {
                         expectedRemoteSeqNum &+= 1
 
                         let isEndOfMessage = (next.chunkFlags & 1) != 0
-                        if let activeSubtype = assemblingControlSubtype {
+                        if discardingOversizedControlMessage {
+                            if isEndOfMessage { discardingOversizedControlMessage = false }
+                        } else if let activeSubtype = assemblingControlSubtype {
                             if assemblingControlPayload.count + next.rawBody.count <= Self.maxFragmentedControlBytes {
                                 assemblingControlPayload.append(next.rawBody)
                                 if isEndOfMessage {
@@ -1356,6 +1361,7 @@ public final class DSTakionTransport: @unchecked Sendable {
                             } else {
                                 assemblingControlSubtype = nil
                                 assemblingControlPayload.removeAll(keepingCapacity: false)
+                                discardingOversizedControlMessage = !isEndOfMessage
                             }
                         } else if let firstByte = next.rawBody.first {
                             let rest = Data(next.rawBody.dropFirst())

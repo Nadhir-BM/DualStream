@@ -256,6 +256,7 @@ public final class GameControllerManager: ObservableObject {
         let probe = self.inputProbe
         let oid = ObjectIdentifier(controller)
         let motionGate = MotionGate()
+        router.controllerAdded(oid)
         controller.handlerQueue = Self.inputQueue
 
         if let extended = controller.extendedGamepad {

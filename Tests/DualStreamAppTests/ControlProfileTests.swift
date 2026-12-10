@@ -299,6 +299,23 @@ final class ControlProfileTests: XCTestCase {
         XCTAssertEqual(router.mergedState().buttons, [.triangle])
     }
 
+    func testLateReportFromDisconnectedControllerIsIgnored() {
+        let router = InputRouter()
+        let pad = ObjectIdentifier(NSObject())
+        var phys = DSGamepadState()
+        phys.buttons = [.cross]
+        router.controllerAdded(pad)
+        router.controllerChanged(pad, physical: phys)
+        router.controllerRemoved(pad)
+        // A report still queued when the controller went away: the button must not come back.
+        router.controllerChanged(pad, physical: phys)
+        XCTAssertEqual(router.mergedState().buttons, [])
+        // Reconnected (same id): its reports count again.
+        router.controllerAdded(pad)
+        router.controllerChanged(pad, physical: phys)
+        XCTAssertEqual(router.mergedState().buttons, [.cross])
+    }
+
     // MARK: Controller models
 
     func testModelDetection() {

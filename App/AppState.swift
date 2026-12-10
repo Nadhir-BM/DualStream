@@ -1224,12 +1224,13 @@ public final class AppState: ObservableObject {
             )
         }
 
-        session.onAudioConfigured = { [weak self] channels, sampleRate in
+        session.onAudioConfigured = { [weak self, weak session] channels, sampleRate in
             guard let self else { return }
             let ch = max(1, Int(channels))
             self.activeAudioChannels.withLock { $0 = ch }
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+            Task { @MainActor [weak self, weak session] in
+                // Stopped (or replaced) meanwhile: don't restart the audio engine after the disconnect.
+                guard let self, let session, session === self.activeSession else { return }
                 self.audioEngine.configure(
                     channels: channels,
                     sampleRate: sampleRate,
@@ -1246,9 +1247,18 @@ public final class AppState: ObservableObject {
             self.audioEngine.enqueuePCM(samples: pcmPtr, sampleCount: frameCount * channels)
         }
 
-        session.onEvent = { [weak self] event in
-            Task { @MainActor [weak self] in
-                self?.handleSessionEvent(event)
+        session.onEvent = { [weak self, weak session] event in
+            Task { @MainActor [weak self, weak session] in
+                guard let self else { return }
+                // Events reach the main thread later: one from a session that was stopped or replaced
+                // meanwhile ("connected", "terminated"…) must not act on the next one. A pairing the
+                // console confirmed is still saved.
+                if case .autoPaired = event {
+                    self.handleSessionEvent(event)
+                    return
+                }
+                guard let session, session === self.activeSession else { return }
+                self.handleSessionEvent(event)
             }
         }
 

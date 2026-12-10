@@ -195,6 +195,9 @@ public final class InputRouter: @unchecked Sendable {
     private struct State {
         var controllerStates: [ObjectIdentifier: DSGamepadState] = [:]
         var physicalStates: [ObjectIdentifier: DSGamepadState] = [:]
+        /// Disconnected controllers: a report of theirs still queued on the input queue must not
+        /// bring their buttons back (they would stay held on the console).
+        var removedControllers = Set<ObjectIdentifier>()
         var keyboardState = DSGamepadState()
         var controllerMap = CompiledControllerMap()
         var stickTuning = StickTuning()
@@ -253,14 +256,23 @@ public final class InputRouter: @unchecked Sendable {
 
     public func controllerChanged(_ id: ObjectIdentifier, physical: DSGamepadState) {
         stateLock.withLock { s in
+            guard !s.removedControllers.contains(id) else { return }
             s.physicalStates[id] = physical
             s.controllerStates[id] = s.stickTuning.apply(to: s.controllerMap.apply(to: physical))
             s.publish()
         }
     }
 
+    /// A controller is (again) connected under this id: its reports are taken.
+    public func controllerAdded(_ id: ObjectIdentifier) {
+        stateLock.withLock { s in
+            _ = s.removedControllers.remove(id)
+        }
+    }
+
     public func controllerRemoved(_ id: ObjectIdentifier) {
         stateLock.withLock { s in
+            s.removedControllers.insert(id)
             s.physicalStates.removeValue(forKey: id)
             s.controllerStates.removeValue(forKey: id)
             s.publish()

@@ -396,6 +396,11 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         let decodeMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
 
         guard status == noErr, decodeSucceeded, let pixelBuffer = decodedPixelBuffer else {
+            // The decoder itself is gone (sleep/wake, display or GPU change): drop it so the keyframe
+            // requested below builds a new one, instead of failing every frame until a reconnect.
+            if Self.sessionNeedsRecreation(status) {
+                teardownVTSession()
+            }
             // Reference chain broken: wait for a keyframe instead of feeding frames that will all fail.
             os_unfair_lock_lock(inFlightLock)
             let firstFailure = !awaitingKeyframe && currentGen == self.resetGeneration
@@ -547,6 +552,12 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         lock.unlock()
 
         return created
+    }
+
+    /// Decode errors after which the VideoToolbox session cannot be used again.
+    static func sessionNeedsRecreation(_ status: OSStatus) -> Bool {
+        status == kVTInvalidSessionErr || status == kVTVideoDecoderMalfunctionErr
+            || status == kVTVideoDecoderNotAvailableNowErr
     }
 
     private func teardownVTSession() {

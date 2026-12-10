@@ -859,6 +859,8 @@ public enum DSConsolePairingClient {
             let n = chunk.withUnsafeMutableBytes { Darwin.recv(fd, $0.baseAddress, $0.count, 0) }
             if n > 0 {
                 response.append(contentsOf: chunk.prefix(n))
+                // Console replies are a few KB: stop reading a peer that keeps sending.
+                if response.count > 1_048_576 { break }
                 if let sepRange = response.range(of: delimiter),
                    let head = DSWireHTTPMessage.parseResponse(from: response.subdata(in: response.startIndex..<sepRange.lowerBound)),
                    let clStr = head.value(caseInsensitive: "Content-Length"),
