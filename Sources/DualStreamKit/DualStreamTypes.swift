@@ -168,6 +168,8 @@ public struct DSDiscoveredBeacon: Identifiable, Hashable, Sendable {
     public var hostType: String
     public var hostID: String
     public var runningAppName: String
+    /// Title ID of the running game (e.g. "PPSA01234"), when the console reports it ("" otherwise).
+    public var runningAppTitleID: String
     public var lastSeenAt: Date
 
     public init(
@@ -179,6 +181,7 @@ public struct DSDiscoveredBeacon: Identifiable, Hashable, Sendable {
         hostType: String,
         hostID: String,
         runningAppName: String,
+        runningAppTitleID: String = "",
         lastSeenAt: Date = Date()
     ) {
         self.state = state
@@ -189,6 +192,7 @@ public struct DSDiscoveredBeacon: Identifiable, Hashable, Sendable {
         self.hostType = hostType
         self.hostID = hostID
         self.runningAppName = runningAppName
+        self.runningAppTitleID = runningAppTitleID
         self.lastSeenAt = lastSeenAt
     }
 

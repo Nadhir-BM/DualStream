@@ -93,7 +93,7 @@ final class FrameGenerationBenchmarkTests: XCTestCase {
             case .motionFlow: gen = MetalOpticalFlowFrameGenerator(width: w, height: h, count: 1)
             case .appleLowLatency:
                 if #available(macOS 26.0, *) { gen = AppleLowLatencyFrameGenerator(width: w, height: h, count: 1) } else { gen = nil }
-            case .off: gen = nil
+            case .off, .motionPredict: gen = nil
             }
             guard let gen else { log("\(mode.rawValue): indisponible"); continue }
             var outputs: [Int: [Float]] = [:]

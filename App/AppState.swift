@@ -90,6 +90,29 @@ public final class AppState: ObservableObject {
     @Published public var isAudioMuted: Bool = false
     @Published public var isMicEnabled: Bool = false
     @Published public var isMicMuted: Bool = true
+    /// Microphone peak level over the last half second (0...1), for the meter.
+    @Published public var micInputLevel: Float = 0
+    /// The chosen microphone is missing: the macOS default input is used instead.
+    @Published public var micUsesFallbackDevice: Bool = false
+    /// Last connection test (Réglages › Réseau) and its progress.
+    @Published public var connectionTestReport: ConnectionTestReport?
+    @Published public var connectionTestProgress: String?
+    /// Suggestion from the test run before a game, waiting for the user's answer.
+    @Published public var pendingConnectionAdvice: PendingConnectionAdvice?
+    public struct PendingConnectionAdvice: Identifiable {
+        public let id = UUID()
+        public let card: ConsoleCardModel
+        public let recommendation: StreamRecommendation
+        public let current: DSVideoEncodingProfile
+    }
+    private var connectionTestTask: Task<Void, Never>?
+    /// Game reported by the console being played on (local network only; nil when unknown).
+    @Published public var currentGame: RunningGame?
+    /// Name of the control profile loaded automatically for `currentGame` (nil = none loaded).
+    @Published public var autoLoadedProfileName: String?
+    /// Console being streamed on the local network (host ID, or address when it has none).
+    private var streamingLANConsoleKey: (hostID: String, address: String)?
+    private var gameProfileSwitcher = GameProfileSwitcher()
     @Published public var isRemoteKeyboardOpen: Bool = false
     @Published public var remoteKeyboardText: String = ""
     @Published public var showPasscodePrompt: Bool = false
@@ -271,12 +294,26 @@ public final class AppState: ObservableObject {
 
     /// Last preferences applied by the `settings.$preferences` observer (nil before the first one).
     private var lastAppliedPreferences: SettingsStore.StoredPreferences?
+    /// Microphone choice last handed to the capture engine.
+    private var appliedMicrophoneUID: String?
 
     private func applyPreferenceChanges(_ changes: PreferenceChanges, prefs: SettingsStore.StoredPreferences) {
         if changes.logging {
             telemetryLogger.severityMask = prefs.verboseLogging ? DSTelemetryLogger.verboseMask : DSTelemetryLogger.standardMask
         }
         if changes.audio {
+            audioEngine.setCrossfeed(prefs.headphoneCrossfeed)
+            micEngine.setGain(prefs.microphoneGain)
+            if appliedMicrophoneUID != prefs.microphoneDeviceUID {
+                appliedMicrophoneUID = prefs.microphoneDeviceUID
+                micEngine.setPreferredDevice(uid: prefs.microphoneDeviceUID)
+                if isMicEnabled {
+                    if !micEngine.restartIfCapturing() {
+                        lastError = L("Aucun microphone d'entrée disponible ou compatible sur ce Mac.")
+                    }
+                    micUsesFallbackDevice = micEngine.isUsingFallbackDevice
+                }
+            }
             audioEngine.setVolume(prefs.audioVolume)
             audioEngine.setMuted(prefs.isAudioMuted)
             if isAudioMuted != prefs.isAudioMuted { isAudioMuted = prefs.isAudioMuted }
@@ -478,6 +515,7 @@ public final class AppState: ObservableObject {
             Task { @MainActor [weak self] in
                 self?.discoveredBeacons = beacons
                 self?.rebuildConsoleCards()
+                self?.handleRunningGameReport()
             }
         }
         scanner.start()
@@ -866,6 +904,108 @@ public final class AppState: ObservableObject {
     public func play(_ card: ConsoleCardModel) {
         wakeAndPlayTask?.cancel()
         wakeAndPlayTask = nil
+        connectionTestTask?.cancel()
+        connectionTestTask = nil
+        pendingConnectionAdvice = nil
+
+        // Connection test before the game: by itself on a network not tested yet (local network: console round
+        // trips and link, ≈ 2 s; Internet: the Mac's Internet capacity, ≈ 8 s), or before every local game when
+        // the user asked for it. Only a suggestion: nothing changes unless the user applies it.
+        let overInternet = usesInternetRoute(card) || !card.isAvailableOnLAN
+        let canProbe = !overInternet && !card.hostAddress.isEmpty
+        let everyGame = settings.preferences.testConnectionBeforePlay && canProbe
+        let host = card.hostAddress, isPS5 = card.isPS5
+        preplayTestRunning = true
+        connectionTestTask = Task { @MainActor [weak self] in
+            let fingerprint = await Task.detached(priority: .userInitiated) {
+                NetworkFingerprint.current(toward: canProbe ? host : nil)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            let newNetwork = fingerprint.map { !self.settings.preferences.testedNetworks.contains($0) } ?? false
+            guard everyGame || newNetwork else {
+                self.endPreplayTest()
+                self.continuePlay(card)
+                return
+            }
+            self.isConnecting = true
+            self.activeConsoleName = card.title
+            self.statusMessage = newNetwork ? L("Nouveau réseau : test de la connexion…") : L("Test de la connexion…")
+            let (link, probe) = await Task.detached(priority: .userInitiated) {
+                (ConnectionQualityTester.linkInfo(toward: canProbe ? host : nil),
+                 canProbe ? ConnectionQualityTester.probeConsole(host: host, isPS5: isPS5, count: 15) : nil)
+            }.value
+            guard !Task.isCancelled, self.isConnecting else { return }
+            var internet: InternetQualityResult?
+            if overInternet {
+                self.statusMessage = L("Nouveau réseau : mesure du débit Internet (≈ 8 s)…")
+                internet = await ConnectionQualityTester.measureInternet()
+                guard !Task.isCancelled, self.isConnecting else { return }
+            }
+            self.endPreplayTest()
+            let current = self.settings.effectiveVideoProfile(isPS5: isPS5, wiredNetwork: self.isWiredNetwork)
+            let rec = StreamRecommender.recommend(isPS5: isPS5, overInternet: overInternet, link: link, console: probe, internet: internet)
+            // A network counts as tested once the measurements were reliable (the question is asked once).
+            if let fingerprint, rec != nil { self.settings.markNetworkTested(fingerprint) }
+            self.telemetryLogger.info("Test avant la partie (\(newNetwork ? "nouveau réseau" : "chaque partie")) : \(rec?.summary ?? "mesures insuffisantes")", subsystem: "Network")
+            if let rec, newNetwork ? rec.differs(from: current) : rec.isBelow(current) {
+                self.statusMessage = rec.summary
+                self.pendingConnectionAdvice = PendingConnectionAdvice(card: card, recommendation: rec, current: current)
+            } else {
+                self.continuePlay(card)
+            }
+        }
+    }
+
+    /// True while the test that precedes a game runs (a disconnect cancels it, not a test from the settings).
+    private var preplayTestRunning = false
+
+    private func endPreplayTest() {
+        preplayTestRunning = false
+        connectionTestTask = nil
+    }
+
+    /// Answer to the suggestion shown before a game.
+    public func resolveConnectionAdvice(apply: Bool) {
+        guard let advice = pendingConnectionAdvice else { return }
+        pendingConnectionAdvice = nil
+        if apply {
+            settings.applyStreamRecommendation(advice.recommendation, isPS5: advice.card.isPS5, wiredNetwork: isWiredNetwork)
+        }
+        guard isConnecting else { return }
+        continuePlay(consoleCards.first { $0.id == advice.card.id } ?? advice.card)
+    }
+
+    /// Runs the connection test of Réglages › Réseau. Never during a game: it would disturb it.
+    public func runConnectionTest(card: ConsoleCardModel, includeInternet: Bool) {
+        guard !isStreaming, !isConnecting, connectionTestTask == nil else { return }
+        let overInternet = usesInternetRoute(card) || !card.isAvailableOnLAN
+        let host = card.hostAddress, isPS5 = card.isPS5, name = card.title
+        connectionTestProgress = overInternet ? L("Mesure du lien…") : L("Mesure de la latence vers la console…")
+        connectionTestTask = Task { @MainActor [weak self] in
+            let canProbe = !overInternet && !host.isEmpty
+            let (link, probe) = await Task.detached(priority: .userInitiated) {
+                (ConnectionQualityTester.linkInfo(toward: canProbe ? host : nil),
+                 canProbe ? ConnectionQualityTester.probeConsole(host: host, isPS5: isPS5) : nil)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            var internet: InternetQualityResult?
+            if includeInternet || overInternet {
+                self.connectionTestProgress = L("Mesure du débit Internet (≈ 8 s)…")
+                internet = await ConnectionQualityTester.measureInternet()
+                guard !Task.isCancelled else { return }
+            }
+            let rec = StreamRecommender.recommend(isPS5: isPS5, overInternet: overInternet, link: link, console: probe, internet: internet)
+            self.connectionTestReport = ConnectionTestReport(consoleName: name, isPS5: isPS5, overInternet: overInternet,
+                                                             link: link, console: probe, internet: internet, recommendation: rec)
+            self.connectionTestProgress = nil
+            self.connectionTestTask = nil
+            self.telemetryLogger.info("Test de connexion \(name) : \(rec?.summary ?? "mesures insuffisantes")", subsystem: "Network")
+        }
+    }
+
+    public var isTestingConnection: Bool { connectionTestProgress != nil }
+
+    private func continuePlay(_ card: ConsoleCardModel) {
 
         // Over the Internet PSN wakes the console itself when the session starts.
         guard card.state == .standby, !usesInternetRoute(card) else {
@@ -1159,6 +1299,11 @@ public final class AppState: ObservableObject {
             let mobileCapKbps: UInt32 = card.isPS5 ? 14_000 : 10_000
             profile.bitrateKbps = min(profile.bitrateKbps, mobileCapKbps)
         }
+        // The running game is only reported on the local network (discovery reply).
+        streamingLANConsoleKey = internetTarget == nil ? (card.hostID ?? "", card.hostAddress) : nil
+        gameProfileSwitcher.reset()
+        currentGame = nil
+        autoLoadedProfileName = nil
         if let mac = paired?.serverMAC ?? card.macAddress, settings.preferences.lastConsoleMAC != mac {
             settings.preferences.lastConsoleMAC = mac
         }
@@ -1278,6 +1423,12 @@ public final class AppState: ObservableObject {
         internetWakeTask?.cancel()
         internetWakeTask = nil
         wakingConsoleID = nil
+        if pendingConnectionAdvice != nil || preplayTestRunning {
+            connectionTestTask?.cancel()
+            connectionTestTask = nil
+            preplayTestRunning = false
+        }
+        pendingConnectionAdvice = nil
         telemetryTimer?.invalidate()
         telemetryTimer = nil
 
@@ -1306,6 +1457,11 @@ public final class AppState: ObservableObject {
         isConnecting = false
         isStreaming = false
         isMicEnabled = false
+        micInputLevel = 0
+        streamingLANConsoleKey = nil
+        gameProfileSwitcher.reset()
+        currentGame = nil
+        autoLoadedProfileName = nil
         isRemoteKeyboardOpen = false
         showPasscodePrompt = false
         passcodeError = false
@@ -1386,6 +1542,12 @@ public final class AppState: ObservableObject {
                 self.latestCounters = (snap.fecRecovered, snap.framesLost, net.bitrateMbps, net.packetLossRatio)
                 let showsStats = self.showsStreamStats
                 if showsStats { self.publishStreamCounters() }
+                if self.isMicEnabled {
+                    let level = self.micEngine.takePeakLevel()
+                    if abs(level - self.micInputLevel) > 0.01 { self.micInputLevel = level }
+                    let fallback = self.micEngine.isUsingFallbackDevice
+                    if fallback != self.micUsesFallbackDevice { self.micUsesFallbackDevice = fallback }
+                }
                 // A/V sync: audio is played with the same delay after arrival as the picture.
                 if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                     self.audioEngine.setVideoLatency(presenter.measuredLatencyMs / 1000)
@@ -1654,12 +1816,16 @@ public final class AppState: ObservableObject {
         } else {
             isMicMuted.toggle()
             settings.preferences.isMicMuted = isMicMuted
+            micEngine.setMuted(isMicMuted)
             activeSession?.setMicrophoneMuted(isMicMuted)
         }
     }
 
     private func startMicrophoneIfAllowed() {
         guard let currentSession = activeSession else { return }
+        micEngine.setPreferredDevice(uid: settings.preferences.microphoneDeviceUID)
+        micEngine.setGain(settings.preferences.microphoneGain)
+        micEngine.setMuted(false)
         Task { [weak self, weak currentSession] in
             guard let self else { return }
             let outcome = await self.micEngine.requestPermissionAndStart { [weak currentSession] pcmPtr in
@@ -1676,6 +1842,7 @@ public final class AppState: ObservableObject {
                 }
                 switch outcome {
                 case .started:
+                    self.micUsesFallbackDevice = self.micEngine.isUsingFallbackDevice
                     self.isMicEnabled = true
                     self.isMicMuted = false
                     self.settings.preferences.isMicMuted = false
@@ -1688,6 +1855,60 @@ public final class AppState: ObservableObject {
                     self.lastError = L("Aucun microphone d'entrée disponible ou compatible sur ce Mac.")
                 }
             }
+        }
+    }
+
+    // MARK: - Control profile per game
+
+    /// Game shown in the profiles page to link: the one being played, or the one running on a console
+    /// of the local network.
+    public var detectedGame: RunningGame? {
+        if let currentGame { return currentGame }
+        return discoveredBeacons.lazy
+            .filter { !$0.runningAppName.isEmpty }
+            .map { RunningGame(name: $0.runningAppName, titleID: $0.runningAppTitleID) }
+            .first
+    }
+
+    /// Called on every discovery reply batch (every ~2.5 s): follows the game on the console being played
+    /// and loads its linked profile once it has been reported twice in a row.
+    private func handleRunningGameReport() {
+        guard isStreaming || isConnecting, let key = streamingLANConsoleKey else { return }
+        let beacon = discoveredBeacons.first { b in
+            (!key.hostID.isEmpty && b.hostID == key.hostID.lowercased()) || b.hostAddress == key.address
+        }
+        // No reply this round: keep what we know (a missed UDP reply is not a change of game).
+        guard let beacon else { return }
+        let game = beacon.runningAppName.isEmpty ? nil : RunningGame(name: beacon.runningAppName, titleID: beacon.runningAppTitleID)
+        if currentGame != game { currentGame = game }
+        let prefs = settings.preferences
+        guard let profileID = gameProfileSwitcher.observe(game, links: prefs.gameControlProfileLinks,
+                                                          profiles: prefs.controlProfiles,
+                                                          activeProfileID: prefs.activeControlProfileID,
+                                                          enabled: prefs.autoSwitchControlProfileByGame),
+              let profile = prefs.controlProfiles.first(where: { $0.id == profileID }) else { return }
+        // Only the active profile changes: no profile is ever edited or replaced.
+        settings.preferences.activeControlProfileID = profileID
+        let name = profile.kind == .user ? profile.name : L(profile.name)
+        autoLoadedProfileName = name
+        telemetryLogger.info("Profil de commandes « \(name) » chargé pour \(game?.name ?? "?")", subsystem: "Input")
+    }
+
+    /// Links `game` to `profileID` (replacing that game's previous link only).
+    public func linkGame(_ game: RunningGame, to profileID: UUID) {
+        var links = settings.preferences.gameControlProfileLinks
+        if let existing = GameProfileMatcher.link(for: game, in: links, profiles: settings.preferences.controlProfiles)
+            ?? links.first(where: { GameProfileMatcher.normalize($0.gameName) == GameProfileMatcher.normalize(game.name) }),
+           let i = links.firstIndex(where: { $0.id == existing.id }) {
+            links[i].profileID = profileID
+            if links[i].titleID == nil { links[i].titleID = game.titleID }
+        } else {
+            links.append(GameControlProfileLink(gameName: game.name, titleID: game.titleID, profileID: profileID))
+        }
+        settings.preferences.gameControlProfileLinks = links
+        // The game being played now: apply at once.
+        if currentGame?.key == game.key, settings.preferences.autoSwitchControlProfileByGame {
+            settings.preferences.activeControlProfileID = profileID
         }
     }
 

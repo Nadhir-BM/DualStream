@@ -26,6 +26,9 @@ public final class AudioOutputEngine: @unchecked Sendable {
     private var fillFrames = 0
     private var volume: Float = 1.0
     private var isMuted = false
+    /// Headphone crossfeed (stereo only) and its low-pass state.
+    private var crossfeedEnabled = false
+    private var crossfeed = HeadphoneCrossfeed()
 
     private var playing = false
     private var fadeInRemaining = 0
@@ -88,6 +91,15 @@ public final class AudioOutputEngine: @unchecked Sendable {
     public func setVolume(_ volume: Float) {
         os_unfair_lock_lock(lock)
         self.volume = max(0, min(1.5, volume))
+        os_unfair_lock_unlock(lock)
+    }
+
+    /// Headphone crossfeed: removes the "inside the head", hard-panned feeling of stereo on headphones
+    /// without delay or reverb. No effect on speakers' content other than a slight channel blend.
+    public func setCrossfeed(_ enabled: Bool) {
+        os_unfair_lock_lock(lock)
+        if enabled != crossfeedEnabled { crossfeed.reset() }
+        crossfeedEnabled = enabled
         os_unfair_lock_unlock(lock)
     }
 
@@ -534,6 +546,99 @@ public final class AudioOutputEngine: @unchecked Sendable {
                 underrunBoostFrames = min(Int(sr * 0.08), underrunBoostFrames + Int(sr * 0.008))
             }
         }
+
+        if crossfeedEnabled, ch == 2, abl.count >= 2,
+           let left = abl[0].mData?.assumingMemoryBound(to: Float.self),
+           let right = abl[1].mData?.assumingMemoryBound(to: Float.self) {
+            crossfeed.process(left: left, right: right, frames: frames, sampleRate: sr)
+        }
+    }
+}
+
+/// Gentle headphone crossfeed (in the spirit of Bauer's stereophonic-to-binaural filter): each ear also
+/// gets the other channel low-passed at 700 Hz and 10.5 dB lower, as it would from speakers in a room.
+/// No delay line and no reverb: zero added latency, the game's mix is otherwise unchanged.
+public struct HeadphoneCrossfeed: Sendable {
+    public static let cutoffHz: Double = 700
+    public static let crossGain: Float = 0.3
+    /// Keeps a centred (mono) sound at about the same loudness (+1 dB in the bass, −1.2 dB in the treble).
+    public static let normalisation: Float = 1 / (1 + crossGain * 0.5)
+
+    private var lowLeft: Float = 0
+    private var lowRight: Float = 0
+
+    public init() {}
+
+    public mutating func reset() {
+        lowLeft = 0
+        lowRight = 0
+    }
+
+    public mutating func process(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int, sampleRate: Double) {
+        let a = Float(exp(-2 * Double.pi * Self.cutoffHz / max(8_000, sampleRate)))
+        let b = 1 - a
+        let g = Self.crossGain, n = Self.normalisation
+        var ll = lowLeft, lr = lowRight
+        for i in 0..<frames {
+            let l = left[i], r = right[i]
+            ll = b * l + a * ll
+            lr = b * r + a * lr
+            left[i] = (l + g * lr) * n
+            right[i] = (r + g * ll) * n
+        }
+        // Denormal guard after silence.
+        lowLeft = abs(ll) < 1e-20 ? 0 : ll
+        lowRight = abs(lr) < 1e-20 ? 0 : lr
+    }
+}
+
+/// Current macOS output device, for the Audio settings page.
+public struct AudioOutputDeviceInfo: Equatable, Sendable {
+    public var name: String
+    public var isBluetooth: Bool
+    public var isHeadphoneLike: Bool
+    /// Output latency macOS reports for it (device + safety offset), in milliseconds.
+    public var reportedLatencyMs: Double
+
+    public static func current() -> AudioOutputDeviceInfo? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
+              device != 0 else { return nil }
+
+        var nameAddress = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName,
+                                                     mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+        var cfName: Unmanaged<CFString>?
+        var nameSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(device, &nameAddress, 0, nil, &nameSize, &cfName) == noErr, let cfName else { return nil }
+        let name = cfName.takeRetainedValue() as String
+
+        func u32(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32 {
+            var a = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            var v: UInt32 = 0
+            var s = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(device, &a, 0, nil, &s, &v) == noErr ? v : 0
+        }
+        let transport = u32(kAudioDevicePropertyTransportType)
+        let bluetooth = transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+        // Data source of the built-in output: 'hdpn' when headphones are plugged into the jack.
+        let source = u32(kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput)
+        let headphoneLike = bluetooth || source == 0x6864_706E /* 'hdpn' */
+        var rateAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+                                                     mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+        var nominal: Float64 = 0
+        var rateSize = UInt32(MemoryLayout<Float64>.size)
+        _ = AudioObjectGetPropertyData(device, &rateAddress, 0, nil, &rateSize, &nominal)
+        let rate = nominal > 0 ? nominal : 48_000
+        let frames = Double(u32(kAudioDevicePropertyLatency, scope: kAudioDevicePropertyScopeOutput))
+            + Double(u32(kAudioDevicePropertySafetyOffset, scope: kAudioDevicePropertyScopeOutput))
+        return AudioOutputDeviceInfo(name: name, isBluetooth: bluetooth, isHeadphoneLike: headphoneLike,
+                                     reportedLatencyMs: frames / rate * 1000)
     }
 }
 

@@ -108,6 +108,19 @@ public struct StreamStageView: View {
     public var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+                .alert(
+                    appState.pendingConnectionAdvice?.recommendation.tier.label ?? "",
+                    isPresented: Binding(get: { appState.pendingConnectionAdvice != nil },
+                                         set: { if !$0 && appState.pendingConnectionAdvice != nil { appState.resolveConnectionAdvice(apply: false) } }),
+                    presenting: appState.pendingConnectionAdvice
+                ) { _ in
+                    Button(L("Appliquer et jouer")) { appState.resolveConnectionAdvice(apply: true) }
+                    Button(L("Garder mes réglages")) { appState.resolveConnectionAdvice(apply: false) }
+                } message: { advice in
+                    Text(L("%@ Réglages actuels : %ldp %@ à %ld Mb/s. Annulable dans Général › Revenir à la configuration précédente.",
+                           advice.recommendation.summary, Int(advice.current.resolution.dimensions.height),
+                           advice.current.frameRate.displayName, Int(advice.current.bitrateKbps / 1000)))
+                }
 
             VideoRendererView(
                 renderer: appState.videoRenderer,

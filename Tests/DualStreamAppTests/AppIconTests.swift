@@ -2,7 +2,7 @@ import XCTest
 import AppKit
 @testable import DualStream
 
-/// The four app icons: violet by default, old saved choices fall back to it, every icon has its file.
+/// The five app icons: violet by default, old saved choices fall back to it, every icon has its file.
 final class AppIconTests: XCTestCase {
     func testDefaultAndOldChoicesAreViolet() {
         XCTAssertEqual(AppIconStyle.defaultStyle, .violet)

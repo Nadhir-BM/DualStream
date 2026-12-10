@@ -13,6 +13,7 @@ public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
     case red = 12
     case green = 13
     case blue = 14
+    case amber = 15
 
     public var id: Int { rawValue }
 
@@ -27,6 +28,7 @@ public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
         case .red: return L("Rouge")
         case .green: return L("Vert")
         case .blue: return L("Bleu")
+        case .amber: return L("Ambre")
         }
     }
 
@@ -40,6 +42,7 @@ public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
         case .red: return "AppIcon-Red"
         case .green: return "AppIcon-Green"
         case .blue: return "AppIcon-Blue"
+        case .amber: return "AppIcon-Amber"
         }
     }
 }
@@ -358,6 +361,8 @@ public struct PreferenceChanges: Equatable, Sendable {
         guard let old else { return }
         logging = old.verboseLogging != new.verboseLogging
         audio = old.audioVolume != new.audioVolume || old.isAudioMuted != new.isAudioMuted
+            || old.headphoneCrossfeed != new.headphoneCrossfeed || old.microphoneGain != new.microphoneGain
+            || old.microphoneDeviceUID != new.microphoneDeviceUID
         input = old.keyMap != new.keyMap || old.controllerMap != new.controllerMap
             || old.controlProfiles != new.controlProfiles || old.activeControlProfileID != new.activeControlProfileID || old.customLightBarColor != new.customLightBarColor
         consoles = old.manualEntries != new.manualEntries || old.pairedConsoles != new.pairedConsoles
@@ -590,6 +595,24 @@ public final class SettingsStore: ObservableObject {
         public var isAudioMuted: Bool = false
         public var enableMicrophone: Bool = false
         public var isMicMuted: Bool = true
+        /// Core Audio UID of the microphone sent to the console ("" = the macOS default input).
+        public var microphoneDeviceUID: String = ""
+        /// Gain applied to the microphone before encoding (1 = unchanged).
+        public var microphoneGain: Float = 1.0
+        /// Headphone crossfeed: a little of each channel, low-passed, mixed into the other (stereo only).
+        public var headphoneCrossfeed: Bool = false
+        /// Display-only accessibility filters (final Metal draw).
+        public var colorVisionFilter: ColorVisionFilter = .off
+        public var highContrastDisplay: Bool = false
+        /// Quick connection test (≈ 2 s, console round trips) before each local game, with a suggestion.
+        public var testConnectionBeforePlay: Bool = false
+        /// Networks already tested before a game (hashes from `NetworkFingerprint`, newest first): the test
+        /// runs by itself, and asks before changing anything, only on a network not in this list.
+        public var testedNetworks: [String] = []
+        /// Load the control profile linked to the game reported by the console.
+        public var autoSwitchControlProfileByGame: Bool = true
+        /// Game → control profile links made by the user.
+        public var gameControlProfileLinks: [GameControlProfileLink] = []
         public var enableDualSenseFeatures: Bool = true
         public var rumbleIntensity: Float = 1.0
 
@@ -619,6 +642,8 @@ public final class SettingsStore: ObservableObject {
         /// Image enhancement applied on the Mac.
         public var upscaler: VideoUpscaler = .off
         public var frameGeneration: FrameGenerationMode = .off
+        /// DualStream Motion Predict (beta): how far the motion is extended.
+        public var framePredictionLevel: FramePredictionLevel = .adaptive
         /// FPS shown on screen (0 = maximum of the screen). Above the stream FPS, frame generation fills the gap.
         public var targetDisplayFPS: Int = 0
         public var upscalerSharpness: Float = 0.8
@@ -734,9 +759,11 @@ public final class SettingsStore: ObservableObject {
             let q = resolvedQuality
             var settings = FrameEnhancementSettings(upscaler: q.upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: q.sharpness, strongPacing: strongFramePacing)
             settings.fsrLevel = q.fsrLevel
+            settings.predictionLevel = framePredictionLevel
             settings.artifactReduction = q.artifactReduction
             settings.denoise = q.denoise
             settings.temporalDenoise = q.temporalDenoise
+            settings.accessibility = DisplayAccessibility(colorFilter: colorVisionFilter, highContrast: highContrastDisplay)
             let box = outputBox
             settings.outputWidth = box.0
             settings.outputHeight = box.1
@@ -819,6 +846,7 @@ public final class SettingsStore: ObservableObject {
             self.streamFrameRate = (try? c.decodeIfPresent(DSFrameRatePreset.self, forKey: .streamFrameRate)) ?? .fps60
             self.upscaler = (try? c.decodeIfPresent(VideoUpscaler.self, forKey: .upscaler)) ?? .off
             self.frameGeneration = (try? c.decodeIfPresent(FrameGenerationMode.self, forKey: .frameGeneration)) ?? .off
+            self.framePredictionLevel = (try? c.decodeIfPresent(FramePredictionLevel.self, forKey: .framePredictionLevel)) ?? .adaptive
             self.targetDisplayFPS = (try? c.decodeIfPresent(Int.self, forKey: .targetDisplayFPS)) ?? 0
             self.upscalerSharpness = (try? c.decodeIfPresent(Float.self, forKey: .upscalerSharpness)) ?? 0.8
             self.strongFramePacing = (try? c.decodeIfPresent(Bool.self, forKey: .strongFramePacing)) ?? true
@@ -870,6 +898,15 @@ public final class SettingsStore: ObservableObject {
             self.advancedSettings = (try? c.decodeIfPresent(Bool.self, forKey: .advancedSettings)) ?? false
             self.savedConfigurations = (try? c.decodeIfPresent([SavedConfiguration].self, forKey: .savedConfigurations)) ?? []
             self.previousConfiguration = try? c.decodeIfPresent(Data.self, forKey: .previousConfiguration)
+            self.microphoneDeviceUID = (try? c.decodeIfPresent(String.self, forKey: .microphoneDeviceUID)) ?? ""
+            self.microphoneGain = max(0, min(4, (try? c.decodeIfPresent(Float.self, forKey: .microphoneGain)) ?? 1.0))
+            self.headphoneCrossfeed = (try? c.decodeIfPresent(Bool.self, forKey: .headphoneCrossfeed)) ?? false
+            self.colorVisionFilter = (try? c.decodeIfPresent(ColorVisionFilter.self, forKey: .colorVisionFilter)) ?? .off
+            self.highContrastDisplay = (try? c.decodeIfPresent(Bool.self, forKey: .highContrastDisplay)) ?? false
+            self.testConnectionBeforePlay = (try? c.decodeIfPresent(Bool.self, forKey: .testConnectionBeforePlay)) ?? false
+            self.testedNetworks = (try? c.decodeIfPresent([String].self, forKey: .testedNetworks)) ?? []
+            self.autoSwitchControlProfileByGame = (try? c.decodeIfPresent(Bool.self, forKey: .autoSwitchControlProfileByGame)) ?? true
+            self.gameControlProfileLinks = (try? c.decodeIfPresent([GameControlProfileLink].self, forKey: .gameControlProfileLinks)) ?? []
         }
     }
 
@@ -1172,24 +1209,31 @@ public final class SettingsStore: ObservableObject {
                 target.temporalDenoise = source.temporalDenoise
                 target.autoHDR = source.autoHDR
                 target.displayMode = source.displayMode
+                target.colorVisionFilter = source.colorVisionFilter
+                target.highContrastDisplay = source.highContrastDisplay
             case .performance:
                 target.lowLatencyMode = source.lowLatencyMode
                 target.strongFramePacing = source.strongFramePacing
                 target.streamFrameRate = source.streamFrameRate
                 target.targetDisplayFPS = source.targetDisplayFPS
                 target.frameGeneration = source.frameGeneration
+                target.framePredictionLevel = source.framePredictionLevel
                 target.allowOutputStepDown = source.allowOutputStepDown
                 target.pacingFollowsNetwork = source.pacingFollowsNetwork
             case .audio:
                 target.audioVolume = source.audioVolume
                 target.audioBufferFrames = source.audioBufferFrames
                 target.enableMicrophone = source.enableMicrophone
+                target.microphoneDeviceUID = source.microphoneDeviceUID
+                target.microphoneGain = source.microphoneGain
+                target.headphoneCrossfeed = source.headphoneCrossfeed
             case .network:
                 target.autoSuppressAWDL = source.autoSuppressAWDL
                 target.requestIDROnFECFailure = source.requestIDROnFECFailure
                 target.autoDowngradeBitrate = source.autoDowngradeBitrate
                 target.ps5BitrateKbps = source.ps5BitrateKbps
                 target.ps4BitrateKbps = source.ps4BitrateKbps
+                target.testConnectionBeforePlay = source.testConnectionBeforePlay
             case .controller:
                 target.enableDualSenseFeatures = source.enableDualSenseFeatures
                 target.rumbleIntensity = source.rumbleIntensity
@@ -1199,6 +1243,8 @@ public final class SettingsStore: ObservableObject {
                 target.controllerMap = source.controllerMap
                 target.controlProfiles = source.controlProfiles
                 target.activeControlProfileID = source.activeControlProfileID
+                target.autoSwitchControlProfileByGame = source.autoSwitchControlProfileByGame
+                target.gameControlProfileLinks = source.gameControlProfileLinks
             case .advanced:
                 target.verboseLogging = source.verboseLogging
                 target.showVideoDiagnostics = source.showVideoDiagnostics
@@ -1239,6 +1285,38 @@ public final class SettingsStore: ObservableObject {
         guard let data = preferences.previousConfiguration, let old = decodeValues(data) else { return }
         applyConfigurationChange { p in
             Self.copySettings(Set(SettingsCategory.allCases), from: old, into: &p)
+        }
+    }
+
+    /// Applies a connection-test suggestion (undoable with "Revenir à la configuration précédente").
+    /// The bitrate always applies; a lower resolution switches the stream to manual for that console type;
+    /// 30 FPS turns off "Latence minimale", which forces 60.
+    /// Remembers that the network `fingerprint` was tested (kept for the 64 most recent networks).
+    public func markNetworkTested(_ fingerprint: String) {
+        var list = preferences.testedNetworks.filter { $0 != fingerprint }
+        list.insert(fingerprint, at: 0)
+        if list.count > 64 { list.removeLast(list.count - 64) }
+        guard list != preferences.testedNetworks else { return }
+        preferences.testedNetworks = list
+    }
+
+    public func applyStreamRecommendation(_ rec: StreamRecommendation, isPS5: Bool, wiredNetwork: Bool) {
+        let current = effectiveVideoProfile(isPS5: isPS5, wiredNetwork: wiredNetwork)
+        applyConfigurationChange { p in
+            if isPS5 { p.ps5BitrateKbps = rec.bitrateKbps } else { p.ps4BitrateKbps = rec.bitrateKbps }
+            if rec.resolution.rawValue < current.resolution.rawValue {
+                if p.useAutomaticQuality {
+                    // Manual mode starts from what automatic mode was asking for.
+                    p.localPS5Profile.codec = Self.automaticProfile(isPS5: true, wiredNetwork: wiredNetwork).codec
+                    p.localPS4Profile.codec = Self.automaticProfile(isPS5: false, wiredNetwork: wiredNetwork).codec
+                    p.useAutomaticQuality = false
+                }
+                if isPS5 { p.localPS5Profile.resolution = rec.resolution } else { p.localPS4Profile.resolution = rec.resolution }
+            }
+            if rec.frameRate == .fps30 {
+                p.lowLatencyMode = false
+                p.streamFrameRate = .fps30
+            }
         }
     }
 

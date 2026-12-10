@@ -112,10 +112,10 @@ public final class VideoContainerNSView: NSView {
                 updateScreenRefreshRate()
                 updateDrawableSize()
                 if window != nil {
-                    newPresenter.attach(layer: metalLayer)
+                    newPresenter.attach(layer: metalLayer, view: self)
                 }
             } else if window != nil {
-                newPresenter.attach(layer: metalLayer)
+                newPresenter.attach(layer: metalLayer, view: self)
             }
             if metalLayer.isHidden || !displayLayer.isHidden {
                 CATransaction.begin()
@@ -156,7 +156,7 @@ public final class VideoContainerNSView: NSView {
             updateScreenRefreshRate()
             updateDrawableSize()
             if let presenter {
-                presenter.attach(layer: metalLayer)
+                presenter.attach(layer: metalLayer, view: self)
             }
             screenObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didChangeScreenNotification,

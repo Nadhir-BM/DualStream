@@ -412,6 +412,7 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         let hostType = parsed.value(caseInsensitive: "host-type") ?? ""
         let hostID = (parsed.value(caseInsensitive: "host-id") ?? "").lowercased()
         let appName = parsed.value(caseInsensitive: "running-app-name") ?? ""
+        let appTitleID = parsed.value(caseInsensitive: "running-app-titleid") ?? ""
 
         let beacon = DSDiscoveredBeacon(
             state: power,
@@ -422,6 +423,7 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
             hostType: hostType,
             hostID: hostID,
             runningAppName: appName,
+            runningAppTitleID: appTitleID,
             lastSeenAt: Date()
         )
 

@@ -13,7 +13,7 @@
 import AppKit
 
 /// Source file → resource name (AppIconStyle.resourceName); the first one is the app icon.
-let sources = [("violet", "Violet"), ("red", "Red"), ("green", "Green"), ("blue", "Blue")]
+let sources = [("violet", "Violet"), ("red", "Red"), ("green", "Green"), ("blue", "Blue"), ("amber", "Amber")]
 /// Where the tile sits in every source image (pixels, top-left origin) and its corner radius.
 let tile = CGRect(x: 202, y: 202, width: 620, height: 620)
 let tileRadius: CGFloat = 133

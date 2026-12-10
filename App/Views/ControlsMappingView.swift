@@ -294,6 +294,7 @@ private struct ControlsMappingScreen: View {
     @State private var confirmDelete = false
     @State private var confirmRestoreAll = false
     @State private var message: String?
+    @State private var newGameName = ""
 
 
     private var prefs: SettingsStore.StoredPreferences { appState.settings.preferences }
@@ -597,6 +598,7 @@ private struct ControlsMappingScreen: View {
     private var profilesTab: some View {
         glassForm {
             profilesSection
+            gameLinksSection
             if isAdvanced {
                 detailedListSection
                 physicalRemapSection
@@ -643,6 +645,76 @@ private struct ControlsMappingScreen: View {
         } footer: {
             Text("Le profil choisi s'applique tout de suite, même en pleine partie. Les touches sont liées aux fonctions PlayStation : elles restent valables quelle que soit la manette affichée.")
         }
+    }
+
+    private var gameLinksSection: some View {
+        Section {
+            Toggle(L("Charger automatiquement le profil du jeu lancé"), isOn: $appState.settings.preferences.autoSwitchControlProfileByGame)
+            if let game = appState.detectedGame {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(game.name)
+                        Text(appState.currentGame != nil ? L("Jeu en cours") : L("Jeu détecté sur une console du réseau"))
+                            .font(.caption).foregroundStyle(Color.secondary)
+                    }
+                    Spacer()
+                    Button(L("Associer au profil « %@ »", profileName(profile))) {
+                        appState.linkGame(game, to: profile.id)
+                    }
+                }
+            }
+            if let loaded = appState.autoLoadedProfileName {
+                Text(L("Profil « %@ » chargé automatiquement pour ce jeu.", loaded))
+                    .font(.caption).foregroundStyle(Color.secondary)
+            }
+            ForEach(prefs.gameControlProfileLinks) { link in
+                HStack {
+                    Text(link.gameName)
+                    Spacer()
+                    Picker("", selection: linkProfileBinding(link.id)) {
+                        ForEach(prefs.controlProfiles) { p in
+                            Text(profileName(p)).tag(p.id)
+                        }
+                        if !prefs.controlProfiles.contains(where: { $0.id == link.profileID }) {
+                            Text(L("Profil supprimé")).tag(link.profileID)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 220)
+                    Button {
+                        appState.settings.preferences.gameControlProfileLinks.removeAll { $0.id == link.id }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(L("Retirer l'association (le profil est conservé)"))
+                }
+            }
+            HStack {
+                TextField(L("Nom du jeu (tel qu'affiché par la console)"), text: $newGameName)
+                Button(L("Associer au profil actif")) {
+                    let name = newGameName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty else { return }
+                    appState.linkGame(RunningGame(name: name), to: profile.id)
+                    newGameName = ""
+                }
+                .disabled(newGameName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } header: {
+            Text("Profils par jeu")
+        } footer: {
+            Text("Le jeu est celui que la console indique sur le réseau local (pas en jeu à distance par Internet). Il doit être signalé deux fois de suite (≈ 5 s) avant le changement, une seule fois par jeu : un profil choisi à la main pendant la partie est respecté. Sans association, ou sur l'écran d'accueil, le profil actuel est gardé. Les profils ne sont jamais modifiés ni supprimés.")
+        }
+    }
+
+    private func linkProfileBinding(_ linkID: UUID) -> Binding<UUID> {
+        Binding(
+            get: { prefs.gameControlProfileLinks.first { $0.id == linkID }?.profileID ?? profile.id },
+            set: { newValue in
+                if let i = appState.settings.preferences.gameControlProfileLinks.firstIndex(where: { $0.id == linkID }) {
+                    appState.settings.preferences.gameControlProfileLinks[i].profileID = newValue
+                }
+            })
     }
 
     /// The light bar colour chosen in DualStream, or the system colour when the game picks it.

@@ -1,5 +1,15 @@
 import Foundation
 import AVFoundation
+import CoreAudio
+import AudioToolbox
+
+/// A microphone macOS offers (built-in, USB, headset, AirPods…).
+public struct AudioInputDevice: Identifiable, Hashable, Sendable {
+    public var id: String { uid }
+    public let uid: String
+    public let name: String
+    public let isBluetooth: Bool
+}
 
 /// Captures microphone audio on macOS, resamples to 48 kHz mono Int16,
 /// and invokes `onFrame` with 480 samples for native Opus encoding.
@@ -22,8 +32,124 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
     private var configObserver: NSObjectProtocol?
     private var pendingSamples: [Int16] = []
     private var isCapturing = false
+    private var preferredDeviceUID = ""
+    private var gain: Float = 1
+    private var muted = false
+    /// Highest sample level since the last `takePeakLevel()` (0...1).
+    private var peakLevel: Float = 0
+    /// UID of the device actually captured (nil = the macOS default input).
+    private var activeDeviceUID: String?
+    private var lastOnFrame: (@Sendable (UnsafeMutablePointer<Int16>) -> Void)?
 
     public init() {}
+
+    // MARK: Options (safe to change while capturing)
+
+    /// Microphone to capture ("" = the macOS default input). Takes effect at the next start.
+    public func setPreferredDevice(uid: String) {
+        lock.withLock { preferredDeviceUID = uid }
+    }
+
+    /// Linear gain applied before encoding (clipped to Int16).
+    public func setGain(_ value: Float) {
+        lock.withLock { gain = max(0, min(4, value)) }
+    }
+
+    /// Muted: nothing is handed to the encoder (the level meter keeps working so the user can check the mic).
+    public func setMuted(_ value: Bool) {
+        lock.withLock { muted = value }
+    }
+
+    /// Peak level since the previous call, 0...1, after the gain.
+    public func takePeakLevel() -> Float {
+        lock.withLock {
+            let p = peakLevel
+            peakLevel = 0
+            return p
+        }
+    }
+
+    /// True when the chosen microphone is missing and the default input is captured instead.
+    public var isUsingFallbackDevice: Bool {
+        lock.withLock { !preferredDeviceUID.isEmpty && activeDeviceUID != preferredDeviceUID }
+    }
+
+    // MARK: Devices
+
+    /// Input devices macOS currently offers.
+    public static func availableInputDevices() -> [AudioInputDevice] {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr,
+              size > 0 else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.compactMap { id in
+            guard inputChannelCount(id) > 0,
+                  let uid = stringProperty(id, kAudioDevicePropertyDeviceUID),
+                  let name = stringProperty(id, kAudioObjectPropertyName) else { return nil }
+            var transport: UInt32 = 0
+            var tSize = UInt32(MemoryLayout<UInt32>.size)
+            var tAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                                      mScope: kAudioObjectPropertyScopeGlobal,
+                                                      mElement: kAudioObjectPropertyElementMain)
+            _ = AudioObjectGetPropertyData(id, &tAddress, 0, nil, &tSize, &transport)
+            let bluetooth = transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+            return AudioInputDevice(uid: uid, name: name, isBluetooth: bluetooth)
+        }
+    }
+
+    static func deviceID(forUID uid: String) -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr else { return nil }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return nil }
+        return ids.first { inputChannelCount($0) > 0 && stringProperty($0, kAudioDevicePropertyDeviceUID) == uid }
+    }
+
+    private static func inputChannelCount(_ id: AudioDeviceID) -> Int {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
+                                                 mScope: kAudioDevicePropertyScopeInput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr, size > 0 else { return 0 }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, raw) == noErr else { return 0 }
+        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return list.reduce(0) { $0 + Int($1.mNumberChannels) }
+    }
+
+    private static func stringProperty(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: selector,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
+
+    /// Gain, clipping and peak measurement of one 48 kHz frame (pure, for tests).
+    static func applyGain(_ samples: inout [Int16], gain: Float) -> Float {
+        var peak: Int32 = 0
+        if gain == 1 {
+            for s in samples { peak = max(peak, abs(Int32(s))) }
+        } else {
+            for i in samples.indices {
+                let v = Int32((Float(samples[i]) * gain).rounded())
+                let clipped = Int16(clamping: v)
+                samples[i] = clipped
+                peak = max(peak, abs(Int32(clipped)))
+            }
+        }
+        return min(1, Float(peak) / 32_767)
+    }
 
     deinit {
         stop()
@@ -46,7 +172,16 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
         }
 
         guard granted else { return .permissionDenied }
+        lock.withLock { lastOnFrame = onFrame }
         return startCapture(onFrame: onFrame) ? .started : .hardwareUnavailable
+    }
+
+    /// Captures again with the current options (another microphone chosen). False if it could not start.
+    @discardableResult
+    public func restartIfCapturing() -> Bool {
+        let (running, onFrame) = lock.withLock { (isCapturing, lastOnFrame) }
+        guard running, let onFrame else { return false }
+        return startCapture(onFrame: onFrame)
     }
 
     private func startCapture(onFrame: @escaping @Sendable (UnsafeMutablePointer<Int16>) -> Void) -> Bool {
@@ -63,6 +198,15 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
 
         let audioEngine = AVAudioEngine()
         let inputNode = audioEngine.inputNode
+        // Chosen microphone: point the input unit at it before reading its format. Missing (unplugged,
+        // AirPods put away): the macOS default input is used and `isUsingFallbackDevice` says so.
+        let wantedUID = lock.withLock { preferredDeviceUID }
+        var capturedUID: String? = nil
+        if !wantedUID.isEmpty, let unit = inputNode.audioUnit, var device = Self.deviceID(forUID: wantedUID) {
+            let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                              &device, UInt32(MemoryLayout<AudioDeviceID>.size))
+            if status == noErr { capturedUID = wantedUID }
+        }
         let hwFormat = inputNode.inputFormat(forBus: 0)
         guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
             return false
@@ -84,6 +228,7 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
         self.configObserver = observer
         self.pendingSamples.removeAll()
         self.isCapturing = true
+        self.activeDeviceUID = capturedUID
         lock.unlock()
 
         // Pass `format: nil` so AVAudioInputNode uses its native bus format; passing a cached
@@ -121,6 +266,8 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
         configObserver = nil
         isCapturing = false
         pendingSamples.removeAll()
+        activeDeviceUID = nil
+        peakLevel = 0
         lock.unlock()
 
         if let obs {
@@ -187,15 +334,20 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
 
         var framesToEmit: [[Int16]] = []
         lock.lock()
+        let frameGain = gain
+        let isMuted = muted
         if isCapturing {
             pendingSamples.append(contentsOf: UnsafeBufferPointer(start: int16Ptr, count: totalSamples))
             while pendingSamples.count >= chunkSize {
-                let chunk = Array(pendingSamples.prefix(chunkSize))
+                var chunk = Array(pendingSamples.prefix(chunkSize))
                 pendingSamples.removeFirst(chunkSize)
+                peakLevel = max(peakLevel, Self.applyGain(&chunk, gain: frameGain))
                 framesToEmit.append(chunk)
             }
         }
         lock.unlock()
+        // Muted: the voice never leaves the Mac (the console is also told the mic is muted).
+        if isMuted { return }
 
         for var frame in framesToEmit {
             frame.withUnsafeMutableBufferPointer { buf in

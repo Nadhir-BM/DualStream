@@ -14,6 +14,10 @@
 		C90757560B97AFB474750C3D /* AudioOutputEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */; };
 		CAF0D93A2E9F24E7A39A5379 /* FrameEnhancer.swift in DualStream */ = {isa = PBXBuildFile; fileRef = E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */; };
 		B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */; };
+		42E51A632999DB0ADD5A591F /* ConnectionQualityTester.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 17BC8F6AEBF5D2D7D400FD57 /* ConnectionQualityTester.swift */; };
+		6D2E8F3B0C4A5B7F9E1D2C3B /* NetworkFingerprint.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */; };
+		BE0126DEACA41A433708033B /* GameProfileMatcher.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */; };
+		7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */; };
 		211A0B7E849171A7C63BC654 /* VideoRendererView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */; };
 		BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */; };
 		44CC335B5D278014BA8AA30A /* ConsoleHost.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */; };
@@ -57,6 +61,7 @@
 		0EB251CC05602B190B793532 /* AppIcon-Red.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 65435E9E5D87C51C35359EFC /* AppIcon-Red.png */; };
 		7B966A27E092E2AB5C554D9E /* AppIcon-Green.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */; };
 		89B517763362600CAE685B44 /* AppIcon-Blue.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */; };
+		09160D0CA4C7408A09717164 /* AppIcon-Amber.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = E0EBBDD1346D7D64205B0188 /* AppIcon-Amber.png */; };
 		84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in DualStream_res */ = {isa = PBXBuildFile; fileRef = AF7463A94F0C1411B2A00070 /* AppIcon.icns */; };
 		3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
 		F4DB4E41F231241090C4BD60 /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
@@ -92,6 +97,10 @@
 		D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AudioOutputEngine.swift"; path = "App/Media/AudioOutputEngine.swift"; sourceTree = "<group>"; };
 		E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FrameEnhancer.swift"; path = "App/Media/FrameEnhancer.swift"; sourceTree = "<group>"; };
 		06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MicrophoneCaptureEngine.swift"; path = "App/Media/MicrophoneCaptureEngine.swift"; sourceTree = "<group>"; };
+		17BC8F6AEBF5D2D7D400FD57 /* ConnectionQualityTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConnectionQualityTester.swift"; path = "App/Network/ConnectionQualityTester.swift"; sourceTree = "<group>"; };
+		5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkFingerprint.swift"; path = "App/Network/NetworkFingerprint.swift"; sourceTree = "<group>"; };
+		0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameProfileMatcher.swift"; path = "App/Input/GameProfileMatcher.swift"; sourceTree = "<group>"; };
+		F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccessibilityColorFilter.swift"; path = "App/Media/AccessibilityColorFilter.swift"; sourceTree = "<group>"; };
 		22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoRendererView.swift"; path = "App/Media/VideoRendererView.swift"; sourceTree = "<group>"; };
 		0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoToolboxDecoder.swift"; path = "App/Media/VideoToolboxDecoder.swift"; sourceTree = "<group>"; };
 		2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsoleHost.swift"; path = "App/Models/ConsoleHost.swift"; sourceTree = "<group>"; };
@@ -107,6 +116,7 @@
 		65435E9E5D87C51C35359EFC /* AppIcon-Red.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Red.png"; path = "App/Resources/AppIcon-Red.png"; sourceTree = "<group>"; };
 		DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Green.png"; path = "App/Resources/AppIcon-Green.png"; sourceTree = "<group>"; };
 		FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Blue.png"; path = "App/Resources/AppIcon-Blue.png"; sourceTree = "<group>"; };
+		E0EBBDD1346D7D64205B0188 /* AppIcon-Amber.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Amber.png"; path = "App/Resources/AppIcon-Amber.png"; sourceTree = "<group>"; };
 		AF7463A94F0C1411B2A00070 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "AppIcon.icns"; path = "App/Resources/AppIcon.icns"; sourceTree = "<group>"; };
 		7B79D5AC399575770C8B81A9 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsStore.swift"; path = "App/SettingsStore.swift"; sourceTree = "<group>"; };
 		6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MacPowerManager.swift"; path = "App/System/MacPowerManager.swift"; sourceTree = "<group>"; };
@@ -188,6 +198,10 @@
 				D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */,
 				E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */,
 				06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */,
+				17BC8F6AEBF5D2D7D400FD57 /* ConnectionQualityTester.swift */,
+				5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */,
+				0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */,
+				F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */,
 				22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */,
 				0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */,
 				2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */,
@@ -217,6 +231,7 @@
 				65435E9E5D87C51C35359EFC /* AppIcon-Red.png */,
 				DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */,
 				FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */,
+				E0EBBDD1346D7D64205B0188 /* AppIcon-Amber.png */,
 				36291340F8E26B93BEB58318 /* Info.plist */,
 				91DE6DDE08AF6E2E38C47F9A /* DualStream.entitlements */,
 			);
@@ -369,6 +384,7 @@
 				0EB251CC05602B190B793532 /* AppIcon-Red.png in Resources */,
 				7B966A27E092E2AB5C554D9E /* AppIcon-Green.png in Resources */,
 				89B517763362600CAE685B44 /* AppIcon-Blue.png in Resources */,
+				09160D0CA4C7408A09717164 /* AppIcon-Amber.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -410,6 +426,10 @@
 				C90757560B97AFB474750C3D /* AudioOutputEngine.swift in Sources */,
 				CAF0D93A2E9F24E7A39A5379 /* FrameEnhancer.swift in Sources */,
 				B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in Sources */,
+				42E51A632999DB0ADD5A591F /* ConnectionQualityTester.swift in Sources */,
+				6D2E8F3B0C4A5B7F9E1D2C3B /* NetworkFingerprint.swift in Sources */,
+				BE0126DEACA41A433708033B /* GameProfileMatcher.swift in Sources */,
+				7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in Sources */,
 				211A0B7E849171A7C63BC654 /* VideoRendererView.swift in Sources */,
 				BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in Sources */,
 				44CC335B5D278014BA8AA30A /* ConsoleHost.swift in Sources */,

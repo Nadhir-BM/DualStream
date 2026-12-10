@@ -56,6 +56,15 @@ struct DualStreamApp: App {
 
                 Divider()
 
+                Picker(L("Correction des couleurs"), selection: $appState.settings.preferences.colorVisionFilter) {
+                    ForEach(ColorVisionFilter.allCases) { filter in
+                        Text(filter.label).tag(filter)
+                    }
+                }
+                Toggle(L("Contraste élevé"), isOn: $appState.settings.preferences.highContrastDisplay)
+
+                Divider()
+
                 Button(L("Déconnecter la session")) {
                     appState.disconnect(enterStandby: false)
                 }

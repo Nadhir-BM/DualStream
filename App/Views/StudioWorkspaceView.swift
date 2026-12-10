@@ -99,6 +99,10 @@ public struct StudioWorkspaceView: View {
     @State private var updatePromptDismissed = false
     /// Account ID and user ID stay hidden until the avatar is clicked.
     @State private var showPSNAccountDetails = false
+    @State private var microphones: [AudioInputDevice] = []
+    @State private var audioOutput: AudioOutputDeviceInfo?
+    @State private var connectionTestConsoleID: String?
+    @State private var connectionTestIncludesInternet = false
 
     private var showsUpdatePrompt: Bool {
         guard !updatePromptDismissed, !appState.isStreaming, !appState.isConnecting else { return false }
@@ -905,10 +909,25 @@ public struct StudioWorkspaceView: View {
                 imageProcessingSection
                 streamRequestSection
             }
+            accessibilitySection
             resetSection(.video)
         }
         .formStyle(.grouped)
         .navigationTitle(L("Vidéo"))
+    }
+
+    private var accessibilitySection: some View {
+        Section {
+            Picker("Correction des couleurs", selection: $appState.settings.preferences.colorVisionFilter) {
+                ForEach(ColorVisionFilter.allCases) { filter in
+                    Text(filter.label).tag(filter)
+                }
+            }
+            Toggle("Contraste élevé", isOn: $appState.settings.preferences.highContrastDisplay)
+            caption(L("Appliqués uniquement à l'affichage, dans la passe GPU finale : le flux de la console n'est pas modifié et l'image d'origine revient dès que l'option est coupée. Aussi accessibles en jeu depuis le menu Streaming. Sans effet en HDR10, affiché directement par macOS."))
+        } header: {
+            Text("Accessibilité")
+        }
     }
 
     // MARK: - 2c. Performances
@@ -1045,7 +1064,50 @@ public struct StudioWorkspaceView: View {
                     Slider(value: $appState.settings.preferences.audioVolume, in: 0...1.5, step: 0.05)
                     caption(L("Au-delà de 100 %, le son est amplifié par le Mac."))
                 }
+                if let out = audioOutput {
+                    LabeledContent("Sortie macOS", value: out.isBluetooth
+                                   ? L("%@ (Bluetooth, ~%.0f ms)", out.name, out.reportedLatencyMs)
+                                   : out.name)
+                }
+                Toggle("Spatialisation pour casque (crossfeed)", isOn: $appState.settings.preferences.headphoneCrossfeed)
+                caption(L("Mélange un peu de chaque canal, filtré, dans l'autre oreille, comme avec des enceintes : le son ne semble plus « dans la tête ». Aucun retard ajouté, désactivable à tout moment. Le Remote Play n'envoie que de la stéréo : pour l'audio spatial avec suivi de la tête sur AirPods, activez « Spatialiser la stéréo » dans le Centre de contrôle de macOS (réglage du système, que DualStream ne peut pas activer lui-même)."))
+            }
+
+            Section {
                 Toggle("Activer le microphone au démarrage de la session", isOn: $appState.settings.preferences.enableMicrophone)
+                Picker("Microphone", selection: $appState.settings.preferences.microphoneDeviceUID) {
+                    Text("Entrée par défaut de macOS").tag("")
+                    ForEach(microphones) { mic in
+                        Text(mic.isBluetooth ? L("%@ (Bluetooth)", mic.name) : mic.name).tag(mic.uid)
+                    }
+                    let saved = prefs.microphoneDeviceUID
+                    if !saved.isEmpty, !microphones.contains(where: { $0.uid == saved }) {
+                        Text("Microphone déconnecté").tag(saved)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Volume d'entrée")
+                        Spacer()
+                        Text("\(Int((prefs.microphoneGain * 100).rounded()))%")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $appState.settings.preferences.microphoneGain, in: 0...3, step: 0.05)
+                }
+                if appState.isMicEnabled {
+                    LabeledContent("Niveau") {
+                        ProgressView(value: Double(min(1, appState.micInputLevel)))
+                            .frame(width: 160)
+                    }
+                    LabeledContent("État", value: appState.isMicMuted ? L("coupé : rien n'est envoyé à la console") : L("envoyé à la console"))
+                }
+                if appState.micUsesFallbackDevice {
+                    caption(L("Le microphone choisi est introuvable : l'entrée par défaut de macOS est utilisée."))
+                }
+                caption(L("La voix est encodée en Opus et envoyée à la console par le Remote Play, pour le chat vocal du jeu et des groupes. Le bouton micro de la barre de jeu l'active ou la coupe. Avec des AirPods, macOS passe le casque en mode téléphone (son de moindre qualité) tant que leur micro est utilisé."))
+            } header: {
+                Text("Microphone")
             }
 
             if isAdvanced {
@@ -1091,6 +1153,10 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("Audio"))
+        .onAppear {
+            microphones = MicrophoneCaptureEngine.availableInputDevices()
+            audioOutput = AudioOutputDeviceInfo.current()
+        }
     }
 
     // MARK: - 3b. Réseau
@@ -1118,6 +1184,8 @@ public struct StudioWorkspaceView: View {
                 Text("Connexion")
             }
 
+            connectionTestSection
+
             Section {
                 bitratePicker(L("Débit PS5"), isPS5: true, selection: $appState.settings.preferences.ps5BitrateKbps,
                               choices: SettingsStore.StoredPreferences.ps5BitrateChoices)
@@ -1144,6 +1212,101 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("Réseau"))
+    }
+
+    private var connectionTestCard: ConsoleCardModel? {
+        let cards = appState.consoleCards
+        if let id = connectionTestConsoleID, let card = cards.first(where: { $0.id == id }) { return card }
+        if let mac = appState.settings.preferences.lastConsoleMAC, let card = cards.first(where: { $0.macAddress == mac }) { return card }
+        return cards.first { $0.isAvailableOnLAN } ?? cards.first
+    }
+
+    private var connectionTestSection: some View {
+        let card = connectionTestCard
+        let report = appState.connectionTestReport
+        return Section {
+            if appState.consoleCards.count > 1 {
+                Picker("Console", selection: Binding(get: { card?.id ?? "" }, set: { connectionTestConsoleID = $0 })) {
+                    ForEach(appState.consoleCards) { c in
+                        Text(c.title).tag(c.id)
+                    }
+                }
+            }
+            Toggle("Mesurer aussi le débit Internet (≈ 8 s)", isOn: $connectionTestIncludesInternet)
+            caption(L("Utile pour jouer hors de chez vous. La mesure utilise l'outil networkQuality de macOS et charge la connexion pendant quelques secondes. Elle est toujours faite pour une console jointe par Internet."))
+            HStack {
+                Button(appState.isTestingConnection ? L("Test en cours…") : L("Tester la connexion")) {
+                    if let card { appState.runConnectionTest(card: card, includeInternet: connectionTestIncludesInternet) }
+                }
+                .disabled(card == nil || appState.isTestingConnection || appState.isStreaming || appState.isConnecting)
+                if let progress = appState.connectionTestProgress {
+                    ProgressView().controlSize(.small)
+                    Text(progress).foregroundStyle(.secondary)
+                }
+            }
+            if appState.isStreaming {
+                caption(L("Indisponible pendant une partie : le test perturberait le flux."))
+            }
+            if let report {
+                connectionTestResults(report)
+            }
+            Toggle("Tester avant chaque partie sur le réseau local", isOn: $appState.settings.preferences.testConnectionBeforePlay)
+            caption(L("Environ 2 secondes de plus au lancement. Si la connexion semble trop juste pour vos réglages, DualStream propose des réglages adaptés ; rien ne change sans votre accord."))
+        } header: {
+            Text("Test de connexion")
+        }
+    }
+
+    @ViewBuilder
+    private func connectionTestResults(_ r: ConnectionTestReport) -> some View {
+        if let link = r.link {
+            switch link.kind {
+            case .wifi:
+                LabeledContent("Lien Wi-Fi du Mac", value: [
+                    link.linkRateMbps.map { L("%.0f Mb/s négociés", $0) },
+                    link.rssiDBm.map { L("signal %ld dBm", $0) },
+                    link.band
+                ].compactMap { $0 }.joined(separator: " • "))
+            case .ethernet:
+                LabeledContent("Lien Ethernet du Mac", value: link.linkRateMbps.map { L("%.0f Mb/s négociés", $0) } ?? L("vitesse inconnue"))
+            case .other:
+                LabeledContent("Interface", value: link.interfaceName)
+            }
+        }
+        if let c = r.console {
+            if c.isReliable, let median = c.medianMs, let jitter = c.jitterMs {
+                LabeledContent(L("Vers %@", r.consoleName), value: L("latence %.1f ms (95 %% sous %.1f ms) • gigue %.1f ms • pertes %.0f %%",
+                                                                  median, c.p95Ms ?? median, jitter, c.lossRatio * 100))
+            } else {
+                LabeledContent(L("Vers %@", r.consoleName), value: L("%ld réponses sur %ld : trop peu pour conclure", c.received, c.sent))
+            }
+        } else if !r.overInternet {
+            LabeledContent(L("Vers %@", r.consoleName), value: L("adresse locale inconnue"))
+        }
+        if let i = r.internet {
+            LabeledContent("Internet (ce Mac)", value: L("↓ %.0f Mb/s • ↑ %.0f Mb/s • latence %@", i.downloadMbps, i.uploadMbps,
+                                                         i.baseRTTMs.map { String(format: "%.0f ms", $0) } ?? "—"))
+        } else if r.overInternet {
+            LabeledContent("Internet (ce Mac)", value: L("mesure impossible"))
+        }
+        if let rec = r.recommendation {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(rec.tier.label).font(.headline)
+                Text(rec.summary)
+                ForEach(rec.reasons, id: \.self) { reason in
+                    Text("• " + reason).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Button(L("Appliquer ces réglages")) {
+                    appState.settings.applyStreamRecommendation(rec, isPS5: r.isPS5, wiredNetwork: appState.isWiredNetwork && !r.overInternet)
+                }
+                Spacer()
+            }
+            caption(L("Annulable dans Général › Revenir à la configuration précédente. Le débit Internet ne mesure pas le lien entre le Mac et la console ; sur le réseau local, seul le lien du Mac et la latence vers la console sont mesurés."))
+        } else {
+            caption(L("Mesures insuffisantes : aucune recommandation. Vérifiez que la console est allumée ou en mode repos sur le même réseau."))
+        }
     }
 
     // MARK: - 3c. Manette
@@ -1515,6 +1678,14 @@ public struct StudioWorkspaceView: View {
                  : L("Apple Frame Generation nécessite macOS 26 sur un Mac Apple Silicon. Choisissez DualStream Motion Flow, qui fonctionne sur tous les Mac."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if prefs.frameGeneration == .motionPredict {
+                Picker("Niveau de prédiction (bêta)", selection: $appState.settings.preferences.framePredictionLevel) {
+                    ForEach(FramePredictionLevel.allCases) { level in
+                        Text(level.label).tag(level)
+                    }
+                }
+                caption(L("Part du mouvement prolongée dans les images prédites. Adaptative : suit la justesse mesurée des prédictions. 0 % : interpolation classique, qui attend l'image suivante (plus de latence). Quel que soit le niveau, la prédiction est réduite ou coupée quand elle se trompe."))
+            }
             if prefs.frameGeneration != .off && !generationActive {
                 Label(L("Aucune image à générer avec ces réglages : le flux reçu atteint déjà les FPS affichés. Passez à 30 FPS reçus (jeux à 30 FPS) ou utilisez un écran plus rapide."),
                       systemImage: "info.circle")

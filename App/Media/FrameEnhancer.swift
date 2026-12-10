@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Metal
 import MetalFX
 import QuartzCore
@@ -39,6 +40,8 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
     case off
     case appleLowLatency
     case motionFlow
+    /// Beta: predicts the next frame from the last two instead of waiting for it (see `FramePredictionLevel`).
+    case motionPredict
 
     public var id: String { rawValue }
 
@@ -47,6 +50,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         case .off: return L("Désactivée")
         case .appleLowLatency: return "Apple Frame Generation (Metal + Neural Engine)"
         case .motionFlow: return L("DualStream Motion Flow (flux optique Metal)")
+        case .motionPredict: return L("DualStream Motion Predict (prédictif) — bêta")
         }
     }
 
@@ -55,6 +59,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         case .off: return L("Aucune image ajoutée : latence la plus faible.")
         case .appleLowLatency: return L("Crée des images intermédiaires en temps réel (VideoToolbox basse latence). ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
         case .motionFlow: return L("Estime le mouvement sur le GPU (flux optique) et crée les images intermédiaires, en gardant l'interface du jeu nette. Fonctionne sur tous les Mac, sans macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
+        case .motionPredict: return L("Bêta. Prolonge le mouvement des deux dernières images pour créer la suivante, sans l'attendre : les images du jeu s'affichent aussi tôt que sans génération. La prédiction est mesurée à chaque image et réduite, voire coupée, quand elle se trompe. Peut déformer les bords des objets lors de mouvements brusques.")
         }
     }
 
@@ -62,7 +67,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
     public var maxMultiplier: Int {
         switch self {
         case .off: return 1
-        case .appleLowLatency, .motionFlow: return 4
+        case .appleLowLatency, .motionFlow, .motionPredict: return 4
         }
     }
 
@@ -73,8 +78,45 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         case .appleLowLatency:
             if #available(macOS 26.0, *) { return VTLowLatencyFrameInterpolationConfiguration.isSupported }
             return false
-        case .motionFlow:
+        case .motionFlow, .motionPredict:
             return MTLCreateSystemDefaultDevice() != nil
+        }
+    }
+}
+
+/// How far DualStream Motion Predict (beta) extends the motion of the last two frames. These levels are
+/// DualStream's own: the share of the measured motion applied to the predicted frame.
+public enum FramePredictionLevel: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Follows the measured accuracy of the predictions (and stops them when they are wrong).
+    case adaptive
+    /// 0 %: classic interpolation (waits for the next frame, like Motion Flow).
+    case interpolation
+    case p50, p70, p80, p90, p100
+
+    public var id: String { rawValue }
+
+    /// Share of the motion applied (nil = adaptive, 0 = interpolation instead of prediction).
+    public var fixedStrength: Double? {
+        switch self {
+        case .adaptive: return nil
+        case .interpolation: return 0
+        case .p50: return 0.5
+        case .p70: return 0.7
+        case .p80: return 0.8
+        case .p90: return 0.9
+        case .p100: return 1.0
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .adaptive: return L("Adaptative (recommandé)")
+        case .interpolation: return L("0 % : interpolation classique")
+        case .p50: return "50 %"
+        case .p70: return "70 %"
+        case .p80: return "80 %"
+        case .p90: return "90 %"
+        case .p100: return "100 %"
         }
     }
 }
@@ -253,6 +295,17 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     /// its aspect ratio, and never rendered larger than it is shown.
     public var outputWidth: Int = 0
     public var outputHeight: Int = 0
+    /// Colour-vision / contrast filters, applied in the final draw only (the stream is untouched).
+    public var accessibility = DisplayAccessibility()
+    /// Motion Predict (beta) level.
+    public var predictionLevel: FramePredictionLevel = .adaptive
+
+    /// Frames are predicted (shown after the game's frame, which never waits) rather than interpolated.
+    var predicts: Bool { frameGeneration == .motionPredict && predictionLevel != .interpolation }
+    /// Engine actually used: Motion Predict at 0 % is the Motion Flow interpolation.
+    var generationEngine: FrameGenerationMode {
+        frameGeneration == .motionPredict && predictionLevel == .interpolation ? .motionFlow : frameGeneration
+    }
 
     public init(upscaler: VideoUpscaler = .off, frameGeneration: FrameGenerationMode = .off, targetDisplayFPS: Int = 0, sharpness: Float = 0.8, strongPacing: Bool = true) {
         self.upscaler = upscaler
@@ -268,7 +321,9 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
         let target = targetDisplayFPS > 0 ? min(targetDisplayFPS, screenMaxFPS) : screenMaxFPS
         let wanted = Int((Double(target) / Double(streamFPS)).rounded(.down))
         // Generating more than one frame costs ~3-6 ms per frame: only worth it when frames are 33 ms apart.
-        let techCap = streamFPS >= 50 ? 2 : frameGeneration.maxMultiplier
+        // Low latency: ×2 at most. The decoded frame waits (N−1)/N of its interval behind the generated
+        // ones (×4 at 30 FPS: 25 ms, ×2: 17 ms). Predicted frames add no wait: low latency keeps their count.
+        let techCap = (streamFPS >= 50 || (lowLatency && !predicts)) ? 2 : frameGeneration.maxMultiplier
         return max(1, min(wanted, techCap))
     }
 
@@ -671,7 +726,8 @@ public final class MetalImagePipeline: @unchecked Sendable {
     /// resampled value otherwise. Its limiter keeps every pixel inside its neighbours' range (no halos) and its
     /// noise term holds back on isolated pixels (codec noise). Dithering hides banding on 8/10-bit outputs.
     public func encodeDraw(_ texture: MTLTexture, to target: MTLTexture, viewport: MTLViewport, sharpness: Float = 0,
-                           commandBuffer: MTLCommandBuffer, filter: DrawFilter? = nil) {
+                           commandBuffer: MTLCommandBuffer, filter: DrawFilter? = nil,
+                           accessibility: DisplayAccessibility = DisplayAccessibility()) {
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
         rp.colorAttachments[0].loadAction = .clear
@@ -692,6 +748,8 @@ public final class MetalImagePipeline: @unchecked Sendable {
         enc.setFragmentSamplerState(linearSampler, index: 0)
         enc.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
         enc.setFragmentBytes(&sharp, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
+        var access = accessibility.shaderParams
+        enc.setFragmentBytes(&access, length: MemoryLayout<DisplayAccessibility.ShaderParams>.stride, index: 2)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
     }
@@ -725,7 +783,8 @@ public final class MetalImagePipeline: @unchecked Sendable {
         let size = (Int(viewport.width.rounded()), Int(viewport.height.rounded()))
         guard let (display, keep) = encodeProcess(pixelBuffer, working: working, settings: s, viewportSize: size,
                                                   isSource: isSource, commandBuffer: cb) else { return nil }
-        encodeDraw(display, to: drawable, viewport: viewport, sharpness: s.sharpness, commandBuffer: cb)
+        encodeDraw(display, to: drawable, viewport: viewport, sharpness: s.sharpness, commandBuffer: cb,
+                   accessibility: s.accessibility)
         return keep
     }
 
@@ -1095,11 +1154,29 @@ public final class MetalImagePipeline: @unchecked Sendable {
         return r;
     }
 
+    // Accessibility (display only): colour-vision matrix in linear light, then soft mid-tone contrast that
+    // keeps black and white (no clipped detail) and a light saturation lift. Skipped entirely when off.
+    struct DSAccessParams { float4 r0; float4 r1; float4 r2; float4 opt; };
+    static float3 dsAccessibility(float3 c, constant DSAccessParams &ax) {
+        if (ax.opt.x > 0.5) {
+            float3 lin = pow(max(c, 0.0), 2.2);
+            float3 m = float3(dot(ax.r0.xyz, lin), dot(ax.r1.xyz, lin), dot(ax.r2.xyz, lin));
+            c = pow(saturate(m), 1.0 / 2.2);
+        }
+        if (ax.opt.y > 0.0) {
+            c = c + ax.opt.y * (c - 0.5) * 4.0 * c * (1.0 - c);
+            float y = dot(c, float3(0.2126, 0.7152, 0.0722));
+            c = saturate(float3(y) + (c - y) * ax.opt.z);
+        }
+        return c;
+    }
+
     fragment float4 dsFullscreenFragment(DSVOut in [[stage_in]],
                                          texture2d<float> tex [[texture(0)]],
                                          sampler s [[sampler(0)]],
                                          constant float4 &p [[buffer(0)]],
-                                         constant float4 &sh [[buffer(1)]]) {
+                                         constant float4 &sh [[buffer(1)]],
+                                         constant DSAccessParams &ax [[buffer(2)]]) {
         float3 c;
         uint mode = uint(p.x);
         if (mode == 0u) {
@@ -1126,6 +1203,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
                 c = dsRcas(b, d, c, f, h, sh.x);
             }
         }
+        c = dsAccessibility(c, ax);
         // Triangular dither of one output step: no banding in skies / gradients after quantisation.
         float2 q = in.pos.xy;
         float n1 = fract(sin(dot(q, float2(12.9898, 78.233))) * 43758.5453);
@@ -1224,6 +1302,8 @@ struct PacedFrame {
     let pixelBuffer: CVPixelBuffer
     let receivedAt: CFTimeInterval
     let isSource: Bool
+    /// When the frame entered the jitter buffer (after generation, if any).
+    var readyAt: CFTimeInterval = 0
 }
 
 /// Measurements of the Metal presentation path.
@@ -1256,6 +1336,32 @@ public struct PresenterDiagnostics: Sendable {
     public var passes = 0
     /// Technology that actually enlarged the last frame ("MetalFX", "FSR 1", "bicubique", "aucun").
     public var upscalerName = ""
+    /// Breakdown of the pipeline latency of decoded frames, smoothed (ms): decoded → in the jitter
+    /// buffer (frame generation waits here), in the jitter buffer → picked by the display link, picked → on screen.
+    public var intakeMs: Double = 0
+    public var queueMs: Double = 0
+    public var presentMs: Double = 0
+    /// Time to create the in-between frames of one decoded frame, smoothed (0 when not generating).
+    public var generationMs: Double = 0
+    /// How long before the display link's target the picture is rendered (learnt late latch), ms.
+    public var presentLeadMs: Double = 0
+    /// Pictures that reached the screen a refresh later than possible (they make the lead grow).
+    public var latePictures = 0
+    /// Refresh after the display link's target that pictures are asked for (late latch).
+    public var presentOffset = 0
+    /// Presentation driven by the former clock (CAMetalDisplayLink): AppKit gave no display link.
+    public var formerClock = false
+    /// Generations abandoned because the decoded frame could not wait any longer for them.
+    public var lateGenerations = 0
+    /// Frame generation paused by its governor (too slow for the latency budget, or its frames came too late).
+    public var generationPaused = false
+    /// Motion Predict (beta): share of the measured motion applied to predicted frames (0 = none shown).
+    public var predictionStrength: Double = 0
+    /// Motion Predict: error of the prediction / error of repeating the frame, averaged (lower is better;
+    /// ≥ 1 means the prediction is no better than repeating the last frame).
+    public var predictionErrorRatio: Double = 0
+    /// Motion Predict: frames for which prediction was withheld (scene change, wrong predictions).
+    public var predictionsWithheld = 0
 }
 
 // MARK: - Frame pacing
@@ -1382,6 +1488,30 @@ struct FramePacer<Payload> {
         }
     }
 
+    /// Adds predicted frames after the game frame placed at `slot`, `step` apart. They never move or delay
+    /// game frames: they are dropped when a newer game frame is already in, or when they would come too late.
+    /// Returns how many were kept.
+    @discardableResult
+    mutating func insertPredicted(_ payloads: [Payload], after slot: CFTimeInterval, step: CFTimeInterval, now: CFTimeInterval) -> Int {
+        guard let last = lastSlot, last <= slot + 1e-6 else {
+            droppedFrames += payloads.count
+            return 0
+        }
+        var kept = 0
+        for (i, p) in payloads.enumerated() {
+            let at = slot + delay + step * Double(i + 1)
+            // Its display-link callback has passed: it would land on top of the next game frame.
+            if at - leadTime < now - 0.002 {
+                droppedFrames += 1
+                continue
+            }
+            queue.append(Entry(payload: p, displayAt: at))
+            kept += 1
+        }
+        queue.sort { $0.displayAt < $1.displayAt }
+        return kept
+    }
+
     /// Frame to show at the presentation time `target` (nil = keep the current one).
     mutating func select(target: CFTimeInterval) -> Payload? {
         var chosen: Entry?
@@ -1404,11 +1534,331 @@ struct FramePacer<Payload> {
     }
 }
 
+// MARK: - Frame generation governor
+
+/// Decides how many frames to generate, with latency first.
+///
+/// An in-between frame can only be shown once the next decoded frame has arrived and been processed: with ×N,
+/// that frame waits (N−1)/N of a source interval plus the generation time G before it is shown. So:
+/// - in low-latency mode the multiplier is capped at ×2 (`frameMultiplier`: half an interval of waiting instead
+///   of up to ¾), and G may use at most half the source interval (beyond that the in-between frame costs more delay than
+///   the smoothness it brings);
+/// - in any mode, G above 90 % of the interval lowers the multiplier, then pauses generation;
+/// - when most generated frames reach the screen too late to be shown, generation only delays the game's
+///   own frames: it is paused too. Pauses grow (5 s, 10 s … 60 s) so it never flickers on and off.
+/// Motion Predict (beta): how much of the measured motion the predicted frames apply.
+///
+/// Each new game frame tells how good the last prediction would have been: the generator compares the game
+/// frame with the previous one moved along the previous motion vectors (prediction error) and with the
+/// previous one as is (error of simply repeating it). Their ratio is the accuracy signal: well under 1 on
+/// steady motion (pans, running), near or above 1 on erratic motion, where prediction would only add wrong
+/// pictures. A scene change (very different frames) withholds prediction for a couple of frames.
+struct PredictionController {
+    let level: FramePredictionLevel
+    /// Share of the motion applied to the next predicted frames.
+    private(set) var strength: Double
+    private(set) var emaRatio: Double = 0.6
+    private(set) var samples = 0
+    private(set) var withheld = 0
+    /// The measurement after a scene change used motion measured across it: meaningless, skipped.
+    private var ignoreNext = false
+    /// The pair just generated crosses a scene change: its predicted frames must not be shown. The
+    /// measurement arrives with the generation itself (same GPU job), before they are queued.
+    var lastPairWasCut = false
+
+    /// Below this, predicted frames are not shown (the generator still measures, to recover).
+    static let minimumStrength = 0.15
+    /// Mean luma difference between two frames above which they are taken as a scene change.
+    static let sceneCut = 0.10
+    /// Below this the picture is still: nothing to learn about the prediction.
+    static let stillScene = 0.002
+
+    init(level: FramePredictionLevel) {
+        self.level = level
+        // Start halfway (adaptive) until the first measurements come in.
+        self.strength = level.fixedStrength.map { min($0, 0.5) } ?? 0.5
+    }
+
+    var shouldShow: Bool { strength >= Self.minimumStrength }
+
+    /// Ceiling applied to every level: prediction is reduced, then stopped, when it is no better than
+    /// repeating the frame (ratio 0.8 → full, 1.1 → none).
+    static func safetyCap(_ ratio: Double) -> Double { min(1, max(0, (1.1 - ratio) / 0.3)) }
+    /// Adaptive level: full prediction on steady motion (ratio ≤ 0.5), none from 0.95.
+    static func adaptiveTarget(_ ratio: Double) -> Double { min(1, max(0, (0.95 - ratio) / 0.45)) }
+
+    mutating func record(predictionError: Double, repeatError: Double) {
+        if repeatError > Self.sceneCut {
+            lastPairWasCut = true
+            ignoreNext = true
+            withheld += 1
+            return
+        }
+        lastPairWasCut = false
+        if ignoreNext {
+            ignoreNext = false
+            return
+        }
+        if repeatError >= Self.stillScene {
+            let ratio = predictionError / repeatError
+            emaRatio = samples == 0 ? ratio : emaRatio * 0.7 + ratio * 0.3
+            samples += 1
+        }
+        let cap = Self.safetyCap(emaRatio)
+        let target = level.fixedStrength.map { min($0, cap) } ?? Self.adaptiveTarget(emaRatio)
+        // Down at once (never keep a wrong prediction on screen), up gently.
+        strength = target < strength ? target : min(target, strength + 0.1)
+        if !shouldShow { withheld += 1 }
+    }
+}
+
+struct FrameGenerationGovernor {
+    private(set) var emaTime: CFTimeInterval = 0
+    private(set) var samples = 0
+    private(set) var pausedUntil: CFTimeInterval = 0
+    private(set) var multiplierCap = Int.max
+    private(set) var pauses = 0
+    /// Generated frames handed to the jitter buffer / actually shown, since the last evaluation.
+    private(set) var produced = 0
+    private(set) var shown = 0
+    /// Generations abandoned because the decoded frame could not wait any longer.
+    private(set) var timedOut = 0
+    private(set) var pausedForUselessFrames = 0
+
+    static func budget(interval: CFTimeInterval, lowLatency: Bool) -> CFTimeInterval {
+        interval * (lowLatency ? 0.5 : 0.9)
+    }
+
+    var isPaused: Bool { pausedUntil > 0 }
+
+    mutating func multiplier(wanted: Int, interval: CFTimeInterval, lowLatency: Bool, now: CFTimeInterval) -> Int {
+        var m = min(wanted, multiplierCap)
+        guard m > 1 else { return 1 }
+        if now < pausedUntil { return 1 }
+        if pausedUntil > 0 {
+            // Pause over: measure again from scratch.
+            pausedUntil = 0
+            emaTime = 0; samples = 0; produced = 0; shown = 0
+        }
+        if samples >= 8 && emaTime > Self.budget(interval: interval, lowLatency: lowLatency) {
+            if m > 2 {
+                multiplierCap = m - 1
+                m -= 1
+            } else {
+                pause(now: now)
+                return 1
+            }
+            emaTime = 0
+            samples = 0
+        } else if produced >= 60 && Double(shown) < Double(produced) * 0.5 {
+            pausedForUselessFrames += 1
+            pause(now: now)
+            return 1
+        }
+        if produced >= 600 {
+            // Sliding: keep the recent behaviour only.
+            produced /= 2; shown /= 2
+        }
+        return m
+    }
+
+    private mutating func pause(now: CFTimeInterval) {
+        pauses += 1
+        pausedUntil = now + min(60, 5 * pow(2, Double(pauses - 1)))
+        emaTime = 0; samples = 0; produced = 0; shown = 0
+    }
+
+    mutating func recordTime(_ t: CFTimeInterval) {
+        // The first runs include model warm-up (much slower): don't judge speed on them.
+        samples += 1
+        if samples > 3 {
+            emaTime = emaTime == 0 ? t : emaTime * 0.8 + t * 0.2
+        }
+    }
+
+    mutating func recordProduced(_ n: Int) { produced += n }
+    mutating func recordShown() { shown += 1 }
+    /// The decoded frame could not wait longer than `waited`: generation takes at least that long.
+    mutating func recordTimeout(waited: CFTimeInterval) { timedOut += 1; recordTime(waited) }
+}
+
+// MARK: - Late-latch presentation
+
+/// Decides how late in each refresh interval the next picture is picked and rendered.
+///
+/// Measured on an M3 / macOS 27 (60 Hz): a CAMetalDisplayLink calls back three refreshes (≈ 50 ms) before
+/// the picture it prepares reaches the screen, whatever `preferredFrameLatency` says. A drawable presented
+/// ≈ 10 ms before a display-link target is on screen one refresh after that target (≈ 25 ms after the
+/// render): the same picture, 25 ms sooner. How close to the target one can render depends on the Mac,
+/// the window (composited or full screen) and the GPU load, so the lead is learnt: it shrinks while
+/// pictures reach the screen at the earliest refresh seen, and grows at once when one comes a refresh later.
+struct PresentationScheduler {
+    /// Time before the display link's target at which the picture is picked and rendered.
+    private(set) var lead: CFTimeInterval
+    /// Below this lead, pictures were seen to miss their refresh (re-probed slowly).
+    private(set) var floorLead: CFTimeInterval
+    /// Refresh after the link's target that pictures are asked for (`present(atTime:)`). The system holds a
+    /// picture until that time, so a picture can never be seen sooner than asked: an earlier refresh is only
+    /// discovered by asking for it, which `probe` does from time to time.
+    private(set) var targetOffset = 1
+    private(set) var period: CFTimeInterval
+    private(set) var latePictures = 0
+    /// True while a few pictures are asked one refresh sooner, to see whether they make it.
+    private(set) var probing = false
+    private var onTimeStreak = 0
+    private var cleanSinceFloor = 0
+    private var lateStreakAtMax = 0
+    private var warmup = 30
+    private var cleanSinceProbe = 0
+    private(set) var probeInterval = PresentationScheduler.firstProbeInterval
+    private var probeSeen = 0
+    private var probeHits = 0
+
+    static let minimumLead: CFTimeInterval = 0.0015
+    static let stepDown: CFTimeInterval = 0.0005
+    static let stepUp: CFTimeInterval = 0.002
+    static let firstProbeInterval = 120
+    static let maxProbeInterval = 3600
+    static let probeLength = 30
+
+    init(period: CFTimeInterval) {
+        self.period = max(period, 0.004)
+        self.lead = self.period * 0.9
+        self.floorLead = Self.minimumLead
+    }
+
+    /// Render right after the callback (the safe start, still sooner than the old display link).
+    var maxLead: CFTimeInterval { period * 0.9 }
+    /// Refreshes after the link's target at which the next picture is asked to reach the screen.
+    var expectedOffset: Int { probing ? targetOffset - 1 : targetOffset }
+    /// Set when pictures keep missing their refresh even rendered right after the callback: one refresh is
+    /// then left without a new picture, which drains a queue standing in front of the display (presenting
+    /// on every refresh can leave one there for good). Costs one repeated picture.
+    private(set) var drainRequested = false
+
+    /// True once per drain request (the caller skips that refresh).
+    mutating func takeDrainRequest() -> Bool {
+        defer { drainRequested = false }
+        return drainRequested
+    }
+
+    /// A new refresh period (another display, variable refresh rate): start again from the safe lead.
+    mutating func updatePeriod(_ p: CFTimeInterval) {
+        guard p > 0.003, p < 0.1 else { return }
+        if abs(p - period) / period > 0.1 {
+            self = PresentationScheduler(period: p)
+        } else {
+            period = period * 0.95 + p * 0.05
+            lead = min(lead, maxLead)
+        }
+    }
+
+    /// Feeds back where a picture rendered `leadUsed` before `linkTarget` and asked for `requestedOffset`
+    /// refreshes after it actually reached the screen. Returns true when it came later than asked.
+    @discardableResult
+    mutating func record(presentedTime: CFTimeInterval, linkTarget: CFTimeInterval, leadUsed: CFTimeInterval,
+                         gpuTime: CFTimeInterval, requestedOffset: Int) -> Bool {
+        let offset = Int(((presentedTime - linkTarget) / period).rounded())
+        guard offset >= 0, offset < 8 else { return false }
+        // The first pictures of a stream (window appearing, GPU waking up) say nothing about the steady state.
+        if warmup > 0 { warmup -= 1; return false }
+
+        if requestedOffset < targetOffset {
+            // Probe result: adopt the sooner refresh when nearly every probed picture made it.
+            probeSeen += 1
+            if offset <= requestedOffset { probeHits += 1 }
+            if probeSeen >= Self.probeLength {
+                if probeHits * 10 >= probeSeen * 9 {
+                    targetOffset = requestedOffset
+                    probeInterval = Self.firstProbeInterval
+                } else {
+                    probeInterval = min(Self.maxProbeInterval, probeInterval * 2)
+                }
+                probing = false
+                probeSeen = 0
+                probeHits = 0
+                cleanSinceProbe = 0
+            }
+            return false
+        }
+        // Feedback for a picture asked before the target moved: no longer meaningful.
+        if requestedOffset > targetOffset { return false }
+
+        if offset > targetOffset {
+            latePictures += 1
+            onTimeStreak = 0
+            cleanSinceFloor = 0
+            cleanSinceProbe = 0
+            floorLead = min(maxLead, max(floorLead, leadUsed + 0.0015))
+            lead = min(maxLead, max(lead, leadUsed) + Self.stepUp)
+            if leadUsed >= maxLead - 0.0005 {
+                // Even rendering right after the callback misses that refresh (the window changed path):
+                // ask for the later refresh instead of calling every picture late (probes ask again later).
+                lateStreakAtMax += 1
+                if lateStreakAtMax == 20 || lateStreakAtMax == 40 { drainRequested = true }
+                if lateStreakAtMax >= 60 { targetOffset += 1; lateStreakAtMax = 0; probeInterval = Self.firstProbeInterval }
+            }
+            return true
+        }
+        lateStreakAtMax = 0
+        onTimeStreak += 1
+        cleanSinceFloor += 1
+        cleanSinceProbe += 1
+        let gpuFloor = gpuTime + 0.001
+        if onTimeStreak >= 60 {
+            onTimeStreak = 0
+            lead = max(max(floorLead, gpuFloor, Self.minimumLead), lead - Self.stepDown)
+        }
+        if cleanSinceFloor >= 1800 {
+            // 30 s without a miss: try a little closer again (the GPU may be less busy now).
+            cleanSinceFloor = 0
+            floorLead = max(Self.minimumLead, floorLead - Self.stepDown)
+        }
+        if targetOffset > 0, !probing, cleanSinceProbe >= probeInterval {
+            // Ask a few pictures one refresh sooner. Costs nothing when it fails: the system shows them at
+            // the earliest refresh it can, which is the one asked for until now.
+            probing = true
+            probeSeen = 0
+            probeHits = 0
+        }
+        return false
+    }
+}
+
+/// CADisplayLink keeps a strong reference to its target: this one forwards weakly.
+private final class DisplayLinkProxy: NSObject, CAMetalDisplayLinkDelegate {
+    weak var owner: MetalVideoPresenter?
+    @objc func tick(_ link: CADisplayLink) { owner?.displayLinkTick(link) }
+    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+        owner?.metalDisplayLinkTick(update)
+    }
+}
+
+/// The clock that drives presentation: a late-latch CADisplayLink (default), or the CAMetalDisplayLink used
+/// before (fallback when AppKit gives no display link, and for A/B measurements).
+private enum PresentationLink {
+    case lateLatch(CADisplayLink)
+    case metal(CAMetalDisplayLink)
+
+    var object: AnyObject {
+        switch self { case .lateLatch(let l): return l; case .metal(let l): return l }
+    }
+    func add(to runLoop: RunLoop) {
+        switch self { case .lateLatch(let l): l.add(to: runLoop, forMode: .default); case .metal(let l): l.add(to: runLoop, forMode: .default) }
+    }
+    func invalidate() {
+        switch self { case .lateLatch(let l): l.invalidate(); case .metal(let l): l.invalidate() }
+    }
+    func setRate(_ range: CAFrameRateRange) {
+        switch self { case .lateLatch(let l): l.preferredFrameRateRange = range; case .metal(let l): l.preferredFrameRateRange = range }
+    }
+}
+
 // MARK: - Presenter
 
 /// Displays decoded frames through Metal with optional upscaling and frame generation,
-/// paced by a CAMetalDisplayLink and a jitter buffer.
-public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
+/// paced by a display link (late latch, see `PresentationScheduler`) and a jitter buffer.
+public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     public let pipeline: MetalImagePipeline
     private var _settings = FrameEnhancementSettings()
     public var settings: FrameEnhancementSettings {
@@ -1434,7 +1884,13 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         return p
     }()
     private weak var layer: CAMetalLayer?
-    private var displayLink: CAMetalDisplayLink?
+    private var displayLink: PresentationLink?
+    private var linkProxy: DisplayLinkProxy?
+    /// Benchmarks only: present with the former CAMetalDisplayLink clock instead of the late latch.
+    static var useLegacyDisplayLink = false
+    /// Benchmarks only: fixed late-latch lead instead of the learnt one.
+    static var forcedLead: CFTimeInterval?
+    private var scheduler = PresentationScheduler(period: 1.0 / 60.0)
     private var linkThread: Thread?
     private var linkRunLoop: CFRunLoop?
 
@@ -1450,12 +1906,14 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     private var emaGPUms: Double = 0
     private var emaProcessedGPUms: Double = 0
     private var emaLatencyMs: Double = 0
+    private var emaIntakeMs: Double = 0
+    private var emaQueueMs: Double = 0
+    private var emaPresentMs: Double = 0
+    /// Measurement hook (benchmarks): (frame received, frame on screen) for every decoded frame shown.
+    /// Set before frames are submitted; called on a Core Animation thread.
+    var onSourcePresented: ((CFTimeInterval, CFTimeInterval) -> Void)?
     private var needsRedraw = false
     private var lastTarget: CFTimeInterval = 0
-    /// Presentations that missed their target refresh (drives the 1 → 2 frame-latency fallback).
-    private var latePresentations = 0
-    private var checkedPresentations = 0
-    private var needsHigherFrameLatency = false
 
     private var previousSource: CVPixelBuffer?
     private var generator: FrameGenerator?
@@ -1465,12 +1923,12 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
     /// Bumped by reset(): jobs from an older stream must not show anything.
     private var epoch: UInt64 = 0
     /// Average time to generate the in-between frames for one source frame.
-    private var emaGenerationTime: CFTimeInterval = 0
-    private var generationSamples = 0
-    private var generationDisabledUntil: CFTimeInterval = 0
+    private var governor = FrameGenerationGovernor()
+    /// Motion Predict (beta): share of the motion applied, from the measured accuracy.
+    private var predictor = PredictionController(level: .adaptive)
+    /// Interpolation jobs still running: game frames keep that path until they are out (order).
+    private var interpolationJobs = 0
     /// Highest multiplier this Mac sustained for the current stream (lowered instead of switching off).
-    private var multiplierCap = Int.max
-    private var disableCount = 0
     private let generationQueue = DispatchQueue(label: "com.nadhir.dualstream.framegen", qos: .userInteractive)
     private var workingTexture: MTLTexture?
 
@@ -1566,7 +2024,9 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         updateDisplayLinkRate()
     }
 
-    public func attach(layer: CAMetalLayer) {
+    /// Starts presenting into `layer`. `view` (the layer's view) lets the display link follow the screen the
+    /// view is on; without it, the main screen's refresh is used.
+    public func attach(layer: CAMetalLayer, view: NSView? = nil) {
         os_unfair_lock_lock(lock)
         let alreadyAttached = (self.layer === layer && displayLink != nil)
         os_unfair_lock_unlock(lock)
@@ -1588,7 +2048,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         self.layer = layer
         os_unfair_lock_unlock(lock)
 
-        startDisplayLink(layer: layer)
+        startDisplayLink(layer: layer, view: view)
     }
 
     public func stopDisplayLink() {
@@ -1604,6 +2064,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         let thread = linkThread
         let rl = linkRunLoop
         displayLink = nil
+        linkProxy = nil
         linkThread = nil
         linkRunLoop = nil
         os_unfair_lock_unlock(lock)
@@ -1632,6 +2093,9 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         emaGPUms = 0
         emaProcessedGPUms = 0
         emaLatencyMs = 0
+        emaIntakeMs = 0
+        emaQueueMs = 0
+        emaPresentMs = 0
         _presentedFPS = 0
         _sourcePresentedFPS = 0
         _generatedFPS = 0
@@ -1641,11 +2105,8 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         diagnosticsState = PresenterDiagnostics()
         pipeline.resetTemporalHistory()
         previousSource = nil
-        emaGenerationTime = 0
-        generationSamples = 0
-        generationDisabledUntil = 0
-        multiplierCap = .max
-        disableCount = 0
+        governor = FrameGenerationGovernor()
+        predictor = PredictionController(level: _settings.predictionLevel)
         epoch &+= 1
         var old = generator
         generator = nil
@@ -1666,31 +2127,51 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     // MARK: Display link
 
-    private func startDisplayLink(layer: CAMetalLayer) {
-        let link = CAMetalDisplayLink(metalLayer: layer)
-        link.delegate = self
-        // One frame of latency instead of the default two: rendering a video frame (conversion,
-        // upscaling, draw) takes a few ms, so the extra refresh of queueing is pure lag.
-        // Falls back to 2 automatically if presentations start missing their refresh.
-        link.preferredFrameLatency = 1
+    private func startDisplayLink(layer: CAMetalLayer, view: NSView?) {
+        let proxy = DisplayLinkProxy()
+        proxy.owner = self
+        // AppKit hands out display links on the main thread only.
+        final class Box: @unchecked Sendable { var link: CADisplayLink? }
+        let box = Box()
+        if !Self.useLegacyDisplayLink {
+            let make: () -> Void = {
+                MainActor.assumeIsolated {
+                    let sel = #selector(DisplayLinkProxy.tick(_:))
+                    box.link = view?.displayLink(target: proxy, selector: sel)
+                        ?? (NSScreen.main ?? NSScreen.screens.first)?.displayLink(target: proxy, selector: sel)
+                }
+            }
+            if Thread.isMainThread { make() } else { DispatchQueue.main.sync(execute: make) }
+        }
+        let link: PresentationLink
+        if let l = box.link {
+            link = .lateLatch(l)
+        } else {
+            let m = CAMetalDisplayLink(metalLayer: layer)
+            m.delegate = proxy
+            m.preferredFrameLatency = 1
+            link = .metal(m)
+        }
+        let linkObject = link.object
         os_unfair_lock_lock(lock)
-        latePresentations = 0
-        checkedPresentations = 0
+        scheduler = PresentationScheduler(period: pacer.refreshPeriod)
+        lastTarget = 0
         displayLink = link
+        linkProxy = proxy
         os_unfair_lock_unlock(lock)
         updateDisplayLinkRate()
-        let thread = Thread { [weak self, weak link] in
-            guard let self, let link else { return }
+        let thread = Thread { [weak self, weak linkObject] in
+            guard let self, linkObject != nil else { return }
             let currentRL = CFRunLoopGetCurrent()
             os_unfair_lock_lock(self.lock)
-            let isCurrentLink = (self.displayLink === link && !Thread.current.isCancelled)
+            let isCurrentLink = (self.displayLink?.object === linkObject && !Thread.current.isCancelled)
             if isCurrentLink {
                 self.linkRunLoop = currentRL
             }
             os_unfair_lock_unlock(self.lock)
             guard isCurrentLink else { return }
 
-            link.add(to: .current, forMode: .default)
+            link.add(to: .current)
             while !Thread.current.isCancelled {
                 let ran = RunLoop.current.run(mode: .default, before: .distantFuture)
                 if !ran { break }
@@ -1712,66 +2193,113 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         os_unfair_lock_unlock(lock)
         guard let link else { return }
         let target = Float(s.targetDisplayFPS > 0 ? min(Float(s.targetDisplayFPS), maxFPS) : maxFPS)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, target), maximum: target, preferred: target)
+        link.setRate(CAFrameRateRange(minimum: min(30, target), maximum: target, preferred: target))
     }
 
-    public func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        let now = CACurrentMediaTime()
-        let target = update.targetPresentationTimestamp
+    /// Called after every vsync on the presentation thread. Sleeps until the learnt late-latch point, then
+    /// picks the newest due picture, renders it and presents it for the refresh it can still reach.
+    fileprivate func displayLinkTick(_ link: CADisplayLink) {
+        let linkTarget = link.targetTimestamp
         os_unfair_lock_lock(lock)
         if lastTarget > 0 {
-            let d = target - lastTarget
+            let d = linkTarget - lastTarget
             // Ignore skipped callbacks (2+ refreshes) when measuring the refresh period.
             if d > 0.003 && d < pacer.refreshPeriod * 1.5 {
                 pacer.refreshPeriod = pacer.refreshPeriod * 0.95 + d * 0.05
             }
         }
+        lastTarget = linkTarget
+        scheduler.updatePeriod(linkTarget - link.timestamp)
+        let leadUsed = Self.forcedLead ?? scheduler.lead
+        if scheduler.takeDrainRequest() {
+            // Leave this refresh without a new picture: drains a standing queue (see the scheduler).
+            os_unfair_lock_unlock(lock)
+            return
+        }
+        let offsetAsked = scheduler.expectedOffset
+        let glass = linkTarget + Double(offsetAsked) * scheduler.period
+        os_unfair_lock_unlock(lock)
+
+        // Late latch: everything that arrives before this point can still make this refresh.
+        let wake = linkTarget - leadUsed
+        let wait = wake - CACurrentMediaTime()
+        if wait > 0.0002 { Thread.sleep(forTimeInterval: wait) }
+
+        presentNext(glass: glass, timed: true, drawable: { [weak self] in self?.currentLayer?.nextDrawable() }) { [weak self] presentedTime in
+            guard let self else { return }
+            // Lock held by the caller.
+            self.scheduler.record(presentedTime: presentedTime, linkTarget: linkTarget, leadUsed: leadUsed, gpuTime: self.emaGPUms / 1000,
+                                  requestedOffset: offsetAsked)
+        }
+    }
+
+    /// Former clock (fallback): the CAMetalDisplayLink hands over the drawable and its target time.
+    fileprivate func metalDisplayLinkTick(_ update: CAMetalDisplayLink.Update) {
+        let target = update.targetPresentationTimestamp
+        os_unfair_lock_lock(lock)
+        if lastTarget > 0 {
+            let d = target - lastTarget
+            if d > 0.003 && d < pacer.refreshPeriod * 1.5 {
+                pacer.refreshPeriod = pacer.refreshPeriod * 0.95 + d * 0.05
+            }
+        }
         lastTarget = target
-        pacer.vsyncReference = target
-        let lead = max(0, target - now)
-        pacer.leadTime = lead > pacer.leadTime ? lead : pacer.leadTime * 0.995 + lead * 0.005
-        var chosen = pacer.select(target: target)
+        os_unfair_lock_unlock(lock)
+        presentNext(glass: target, timed: false, drawable: { update.drawable }, feedback: nil)
+    }
+
+    private var currentLayer: CAMetalLayer? {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
+        return layer
+    }
+
+    /// Picks the newest picture due at `glass` (the refresh the render can still reach), renders and presents it.
+    /// `feedback` gets the time it actually reached the screen (called with the lock held).
+    private func presentNext(glass: CFTimeInterval, timed: Bool, drawable getDrawable: () -> CAMetalDrawable?,
+                             feedback: ((CFTimeInterval) -> Void)?) {
+        let now = CACurrentMediaTime()
+        os_unfair_lock_lock(lock)
+        pacer.vsyncReference = glass
+        let lead = max(0, glass - now)
+        pacer.leadTime = lead > pacer.leadTime ? lead : pacer.leadTime * 0.98 + lead * 0.02
+        var chosen = pacer.select(target: glass)
         let fresh = chosen != nil
+        if let c = chosen, !c.isSource { governor.recordShown() }
         if chosen == nil && needsRedraw { chosen = lastShown }
         if let chosen { lastShown = chosen }
         needsRedraw = false
         let s = _settings
         let mode = _displayMode
-        let raiseLatency = needsHigherFrameLatency
-        needsHigherFrameLatency = false
-        let period = pacer.refreshPeriod
         os_unfair_lock_unlock(lock)
 
-        if raiseLatency { link.preferredFrameLatency = 2 }
-        guard let frame = chosen else { return }
-        let checkLateness = link.preferredFrameLatency < 2
+        guard let frame = chosen, let drawable = getDrawable() else { return }
         let measureLatency = fresh && frame.isSource
         let receivedAt = frame.receivedAt
-        if checkLateness || measureLatency {
-            update.drawable.addPresentedHandler { [weak self] drawable in
-                guard let self, drawable.presentedTime > 0 else { return }
-                os_unfair_lock_lock(self.lock)
-                if measureLatency {
-                    // Arrival of the complete frame → photons: decode + jitter buffer + GPU + display.
-                    let ms = (drawable.presentedTime - receivedAt) * 1000
-                    if ms > 0 && ms < 1000 {
-                        self.emaLatencyMs = self.emaLatencyMs == 0 ? ms : self.emaLatencyMs * 0.9 + ms * 0.1
-                    }
+        if measureLatency {
+            os_unfair_lock_lock(lock)
+            Self.smooth(&emaIntakeMs, (frame.readyAt - receivedAt) * 1000)
+            Self.smooth(&emaQueueMs, (now - frame.readyAt) * 1000)
+            os_unfair_lock_unlock(lock)
+        }
+        drawable.addPresentedHandler { [weak self] drawable in
+            guard let self, drawable.presentedTime > 0 else { return }
+            os_unfair_lock_lock(self.lock)
+            var hook: ((CFTimeInterval, CFTimeInterval) -> Void)?
+            if measureLatency {
+                // Arrival of the complete frame → photons: decode + jitter buffer + GPU + display.
+                let ms = (drawable.presentedTime - receivedAt) * 1000
+                if ms > 0 && ms < 1000 {
+                    self.emaLatencyMs = self.emaLatencyMs == 0 ? ms : self.emaLatencyMs * 0.9 + ms * 0.1
                 }
-                guard checkLateness else { os_unfair_lock_unlock(self.lock); return }
-                let late = drawable.presentedTime - target > period * 0.5
-                self.checkedPresentations += 1
-                if late { self.latePresentations += 1 }
-                let checked = self.checkedPresentations, lateCount = self.latePresentations
-                if checked >= 240 { self.checkedPresentations = 0; self.latePresentations = 0 }
-                if checked >= 240, Double(lateCount) / Double(checked) > 0.05 {
-                    self.needsHigherFrameLatency = true
-                }
-                os_unfair_lock_unlock(self.lock)
+                Self.smooth(&self.emaPresentMs, (drawable.presentedTime - now) * 1000)
+                hook = self.onSourcePresented
             }
+            feedback?(drawable.presentedTime)
+            os_unfair_lock_unlock(self.lock)
+            hook?(receivedAt, drawable.presentedTime)
         }
         renderLock.lock()
-        render(frame, drawable: update.drawable, settings: s, mode: mode)
+        render(frame, drawable: drawable, presentAt: timed ? glass : nil, settings: s, mode: mode)
         renderLock.unlock()
 
         os_unfair_lock_lock(lock)
@@ -1792,7 +2320,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         os_unfair_lock_unlock(lock)
     }
 
-    private func render(_ paced: PacedFrame, drawable: CAMetalDrawable, settings s: FrameEnhancementSettings, mode: VideoDisplayMode) {
+    private func render(_ paced: PacedFrame, drawable: CAMetalDrawable, presentAt: CFTimeInterval?, settings s: FrameEnhancementSettings, mode: VideoDisplayMode) {
         guard let cb = pipeline.queue.makeCommandBuffer() else { return }
         var keep: [AnyObject] = []
         let target = drawable.texture
@@ -1830,8 +2358,10 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         }
 
         let viewport = Self.viewport(source: sourceSize, target: targetSize, mode: mode)
-        pipeline.encodeDraw(display, to: target, viewport: viewport, sharpness: s.sharpness, commandBuffer: cb)
-        cb.present(drawable)
+        pipeline.encodeDraw(display, to: target, viewport: viewport, sharpness: s.sharpness, commandBuffer: cb,
+                            accessibility: s.accessibility)
+        // Timed present: never queues behind an earlier picture (a standing queue costs a refresh each).
+        if let presentAt { cb.present(drawable, atTime: presentAt) } else { cb.present(drawable) }
         let upscaled = display.width > sourceSize.0 || display.height > sourceSize.1
         let renderSize = (display.width, display.height)
         let passes = MetalImagePipeline.passCount(s, upscaling: upscaled)
@@ -1866,6 +2396,11 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         cb.commit()
     }
 
+    private static func smooth(_ ema: inout Double, _ ms: Double) {
+        guard ms >= 0 && ms < 1000 else { return }
+        ema = ema == 0 ? ms : ema * 0.9 + ms * 0.1
+    }
+
     /// Complete frame received → on screen, smoothed, in milliseconds (0 until measured).
     public var measuredLatencyMs: Double {
         os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
@@ -1887,6 +2422,19 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         d.metalFXAvailable = pipeline.supportsMetalFXSpatial
         d.processedGPUMs = emaProcessedGPUms
         d.refreshPeriodMs = pacer.refreshPeriod * 1000
+        d.intakeMs = emaIntakeMs
+        d.queueMs = emaQueueMs
+        d.presentMs = emaPresentMs
+        d.generationMs = governor.emaTime * 1000
+        d.presentLeadMs = scheduler.lead * 1000
+        d.latePictures = scheduler.latePictures
+        d.presentOffset = scheduler.targetOffset
+        if case .metal = displayLink { d.formerClock = true }
+        d.lateGenerations = governor.timedOut
+        d.generationPaused = governor.isPaused
+        d.predictionStrength = _settings.predicts ? predictor.strength : 0
+        d.predictionErrorRatio = predictor.emaRatio
+        d.predictionsWithheld = predictor.withheld
         return d
     }
 
@@ -1920,39 +2468,42 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
         previousSource = pixelBuffer
         let interval = pacer.nominalInterval
         let jobEpoch = epoch
-        var multiplier = min(s.frameMultiplier(streamFPS: _streamFPS, screenMaxFPS: _screenMaxFPS), multiplierCap)
-        // Jobs run one after the other, so each must fit in a source interval. Too slow on this Mac:
-        // generate fewer frames; at ×2 already, pause generation (longer each time, so it doesn't flicker on/off).
-        if multiplier > 1 && generationSamples >= 8 && emaGenerationTime > interval * 0.9 {
-            if multiplier > 2 {
-                multiplierCap = multiplier - 1
-                multiplier -= 1
-            } else {
-                disableCount += 1
-                generationDisabledUntil = now + min(60, 5 * pow(2, Double(disableCount - 1)))
-            }
-            emaGenerationTime = 0
-            generationSamples = 0
-        }
-        if now < generationDisabledUntil { multiplier = 1 }
+        if predictor.level != s.predictionLevel { predictor = PredictionController(level: s.predictionLevel) }
+        // A predicted frame only has to be ready before its own refresh, a fraction of the interval after the
+        // game frame (which never waits for it): that fraction is its budget, whatever the latency mode.
+        let wanted = s.frameMultiplier(streamFPS: _streamFPS, screenMaxFPS: _screenMaxFPS)
+        let predicts = s.predicts && interpolationJobs == 0
+        let multiplier = predicts
+            ? governor.multiplier(wanted: wanted, interval: interval / Double(max(wanted, 2)), lowLatency: false, now: now)
+            : governor.multiplier(wanted: wanted, interval: interval, lowLatency: s.lowLatency, now: now)
+        // Latest moment the decoded frame can leave for the jitter buffer and still be shown on time:
+        // generation is abandoned past it (waiting longer would only delay the game's own frame).
+        let sourceDeadline = currentSlot + pacer.delay - pacer.leadTime - 0.001
         let sameSize = previous.map {
             CVPixelBufferGetWidth($0) == CVPixelBufferGetWidth(pixelBuffer)
                 && CVPixelBufferGetHeight($0) == CVPixelBufferGetHeight(pixelBuffer)
         } == true
+        if predicts {
+            submitPredicted(pixelBuffer, previous: sameSize ? previous : nil, arrival: arrival, now: now,
+                            previousSlot: previousSlot, currentSlot: currentSlot, slots: slots,
+                            multiplier: multiplier, interval: interval, epoch: jobEpoch)
+            return
+        }
         // At most one job waiting behind the running one: beyond that we are not keeping up.
         let shouldGenerate = multiplier > 1 && sameSize && pendingJobs < 2
         // No frame to generate (e.g. 60 FPS on a 60 Hz screen, or generation paused): skip the extra
         // queue hop. Frames still queued keep the path until they are out, so the order never changes.
         let throughQueue = s.frameGeneration != .off && (multiplier > 1 || pendingJobs > 0)
         if !throughQueue {
-            pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true)], previous: previousSlot, current: currentSlot, now: now)
+            pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: now)], previous: previousSlot, current: currentSlot, now: now)
             os_unfair_lock_unlock(lock)
             return
         }
         pendingJobs += 1
+        interpolationJobs += 1
         os_unfair_lock_unlock(lock)
 
-        let mode = s.frameGeneration
+        let mode = s.generationEngine
         // Every frame goes through this serial queue while generation is on, so the order is kept.
         generationQueue.async { [weak self] in
             guard let self else { return }
@@ -1964,17 +2515,86 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
                 gen.generate(previous: previous, current: pixelBuffer, count: multiplier - 1) { result in
                     box.set(result)
                 }
-                if box.wait(timeout: 0.25), let result = box.frames, !result.isEmpty {
-                    interpolated = result
-                    self.recordGeneration(time: CACurrentMediaTime() - startedAt)
+                // Never less than a source interval: below that, a generator that fits the budget would be cut
+                // while the jitter buffer is still settling, and the buffer would never learn to make room for it.
+                let timeout = min(0.25, max(interval, sourceDeadline - startedAt))
+                if box.wait(timeout: timeout) {
+                    if let result = box.frames, !result.isEmpty {
+                        interpolated = result
+                        self.recordGeneration(time: CACurrentMediaTime() - startedAt)
+                    }
+                } else {
+                    os_unfair_lock_lock(self.lock)
+                    self.governor.recordTimeout(waited: timeout)
+                    os_unfair_lock_unlock(self.lock)
                 }
             }
-            var paced = interpolated.map { PacedFrame(pixelBuffer: $0, receivedAt: arrival, isSource: false) }
-            paced.append(PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true))
+            let readyAt = CACurrentMediaTime()
+            var paced = interpolated.map { PacedFrame(pixelBuffer: $0, receivedAt: arrival, isSource: false, readyAt: readyAt) }
+            paced.append(PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: readyAt))
             os_unfair_lock_lock(self.lock)
             self.pendingJobs -= 1
+            self.interpolationJobs -= 1
             if jobEpoch == self.epoch {
+                self.governor.recordProduced(interpolated.count)
                 self.pacer.enqueue(paced, previous: previousSlot, current: currentSlot, now: CACurrentMediaTime())
+            }
+            os_unfair_lock_unlock(self.lock)
+        }
+    }
+
+    /// Motion Predict (beta). Called with the lock held; releases it. The game frame goes straight to the
+    /// jitter buffer, exactly as without frame generation; the frames that follow it are predicted from it and
+    /// the one before, and join the buffer only if they are ready before their own refresh.
+    private func submitPredicted(_ pixelBuffer: CVPixelBuffer, previous: CVPixelBuffer?, arrival: CFTimeInterval, now: CFTimeInterval,
+                                 previousSlot: CFTimeInterval, currentSlot: CFTimeInterval, slots: Int,
+                                 multiplier: Int, interval: CFTimeInterval, epoch jobEpoch: UInt64) {
+        pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: now)],
+                      previous: previousSlot, current: currentSlot, now: now)
+        // One prediction at a time (a later frame makes a waiting one pointless); none across a gap in the
+        // stream (the motion between the two frames would be wrong).
+        guard multiplier > 1, let previous, pendingJobs == 0, slots == 1 else {
+            os_unfair_lock_unlock(lock)
+            return
+        }
+        pendingJobs += 1
+        let step = interval / Double(multiplier)
+        // After this, even the last predicted frame would miss its refresh.
+        let lastUseful = currentSlot + pacer.delay + step * Double(multiplier - 1) - pacer.leadTime
+        let strength = predictor.strength
+        let show = predictor.shouldShow
+        predictor.lastPairWasCut = false
+        os_unfair_lock_unlock(lock)
+
+        generationQueue.async { [weak self] in
+            guard let self else { return }
+            var predicted: [CVPixelBuffer] = []
+            if let gen = self.generator(for: .motionPredict, width: CVPixelBufferGetWidth(pixelBuffer),
+                                        height: CVPixelBufferGetHeight(pixelBuffer), count: multiplier - 1) as? MetalOpticalFlowFrameGenerator {
+                gen.predictionStrength = Float(strength)
+                gen.emitFrames = show
+                let startedAt = CACurrentMediaTime()
+                let box = GenerationResult()
+                gen.generate(previous: previous, current: pixelBuffer, count: multiplier - 1) { box.set($0) }
+                let timeout = min(0.25, max(0.002, lastUseful - startedAt))
+                if box.wait(timeout: timeout) {
+                    predicted = box.frames ?? []
+                    self.recordGeneration(time: CACurrentMediaTime() - startedAt)
+                } else {
+                    os_unfair_lock_lock(self.lock)
+                    self.governor.recordTimeout(waited: timeout)
+                    os_unfair_lock_unlock(self.lock)
+                }
+            }
+            let readyAt = CACurrentMediaTime()
+            os_unfair_lock_lock(self.lock)
+            self.pendingJobs -= 1
+            // A scene change between the two frames: their motion is meaningless, show nothing predicted.
+            if self.predictor.lastPairWasCut { predicted.removeAll() }
+            if jobEpoch == self.epoch, !predicted.isEmpty {
+                self.governor.recordProduced(predicted.count)
+                let paced = predicted.map { PacedFrame(pixelBuffer: $0, receivedAt: arrival, isSource: false, readyAt: readyAt) }
+                self.pacer.insertPredicted(paced, after: currentSlot, step: step, now: readyAt)
             }
             os_unfair_lock_unlock(self.lock)
         }
@@ -1982,11 +2602,7 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
 
     private func recordGeneration(time: CFTimeInterval) {
         os_unfair_lock_lock(lock)
-        // The first runs include model warm-up (much slower): don't judge speed on them.
-        generationSamples += 1
-        if generationSamples > 3 {
-            emaGenerationTime = emaGenerationTime == 0 ? time : emaGenerationTime * 0.8 + time * 0.2
-        }
+        governor.recordTime(time)
         os_unfair_lock_unlock(lock)
     }
 
@@ -2006,6 +2622,15 @@ public final class MetalVideoPresenter: NSObject, CAMetalDisplayLinkDelegate, @u
             }
         case .motionFlow:
             created = MetalOpticalFlowFrameGenerator(width: width, height: height, count: count)
+        case .motionPredict:
+            let g = MetalOpticalFlowFrameGenerator(width: width, height: height, count: count, predictive: true)
+            g?.onPredictionError = { [weak self] predicted, repeated in
+                guard let self else { return }
+                os_unfair_lock_lock(self.lock)
+                self.predictor.record(predictionError: predicted, repeatError: repeated)
+                os_unfair_lock_unlock(self.lock)
+            }
+            created = g
         case .off:
             break
         }
@@ -2089,7 +2714,23 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private let globalVector: MTLBuffer
     private let globalCoarseVector: MTLBuffer
 
-    init?(width: Int, height: Int, count: Int) {
+    /// Motion Predict (beta): frames are extrapolated past `current` instead of interpolated before it.
+    let predictive: Bool
+    private let predictPipeline: MTLComputePipelineState
+    private let errorPipeline: MTLComputePipelineState
+    private let errorPartials: MTLBuffer
+    private let errorGroups: MTLSize
+    /// The motion field in `pixelFlow` belongs to the pair just before `lastCurrent`.
+    private var hasFlow = false
+    /// Set on the generation queue before `generate`: share of the motion applied, and whether frames are
+    /// produced at all (the motion and the accuracy are measured either way).
+    var predictionStrength: Float = 1
+    var emitFrames = true
+    /// Called (GPU completion thread) with (prediction error, repeat error): mean luma differences between the
+    /// new frame and the previous one moved along the previous motion, or left as is.
+    var onPredictionError: ((Double, Double) -> Void)?
+
+    init?(width: Int, height: Int, count: Int, predictive: Bool = false) {
         guard width >= 64, height >= 64, count >= 1,
               let images = MetalImagePipeline(),
               let library = try? images.device.makeLibrary(source: Self.shaderSource, options: nil) else { return nil }
@@ -2100,6 +2741,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         guard let luma = make("dsFlowLumaFromRGB"), let down = make("dsFlowDown2"), let search = make("dsFlowSearch"),
               let median = make("dsFlowMedian"), let composite = make("dsFlowComposite"), let select = make("dsFlowSelect"),
               let gCost = make("dsFlowGlobalCost"), let gPick = make("dsFlowGlobalPick"),
+              let predict = make("dsPredictComposite"), let predError = make("dsPredictError"),
               let gCosts = device.makeBuffer(length: 4 * 64 * 64, options: .storageModePrivate),
               let gVec = device.makeBuffer(length: 8, options: .storageModeShared),
               let gCoarse = device.makeBuffer(length: 8, options: .storageModeShared),
@@ -2120,6 +2762,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         self.globalCosts = gCosts
         self.globalVector = gVec
         self.globalCoarseVector = gCoarse
+        self.predictive = predictive
+        self.predictPipeline = predict
+        self.errorPipeline = predError
         self.width = width
         self.height = height
         self.count = count
@@ -2133,6 +2778,10 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             w = max(8, (w + 1) / 2); h = max(8, (h + 1) / 2)
         }
         self.levels = lv
+        // Accuracy is measured on the quarter-resolution level, 16×16 pixels per threadgroup.
+        errorGroups = MTLSize(width: (lv[1].width + 15) / 16, height: (lv[1].height + 15) / 16, depth: 1)
+        guard let partials = device.makeBuffer(length: max(16, errorGroups.width * errorGroups.height * 16), options: .storageModeShared) else { return nil }
+        errorPartials = partials
 
         func tex(_ w: Int, _ h: Int, _ f: MTLPixelFormat) -> MTLTexture? {
             images.makeTexture(width: w, height: h, format: f, usage: [.shaderRead, .shaderWrite])
@@ -2179,6 +2828,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             swap(&prevRGB, &curRGB)
             swap(&prevLuma, &curLuma)
         } else {
+            hasFlow = false
             guard let k = images.encodeConversion(previous, into: prevRGB, commandBuffer: cb) else { completion(nil); return }
             keep += k
         }
@@ -2204,6 +2854,20 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 dispatch(enc, downPipeline, pyr[i].width, pyr[i].height)
             }
         }
+        // Motion Predict: how good the last prediction was, now that the frame it predicted is here (the
+        // previous motion field is still in `pixelFlow`; it is replaced just below).
+        let measure = predictive && reusePrevious && hasFlow
+        if measure {
+            var toLevel = Float(levels[1].width) / Float(levels[0].width)
+            enc.setComputePipelineState(errorPipeline)
+            enc.setTexture(prevLuma[1], index: 0)
+            enc.setTexture(curLuma[1], index: 1)
+            enc.setTexture(pixelFlow, index: 2)
+            enc.setBuffer(errorPartials, offset: 0, index: 0)
+            enc.setBytes(&toLevel, length: 4, index: 1)
+            enc.dispatchThreadgroups(errorGroups, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+        }
+
         // 2. Global camera motion: ±6 px on the 1/16 level (±96 px on screen), refined ±2 px on the 1/8 level.
         let globalLevel = levels.count - 2
         encodeGlobalSearch(enc, level: levels.count - 1, range: Self.globalCoarseRange, center: globalCoarseVector, centerScale: 0, output: globalCoarseVector)
@@ -2249,10 +2913,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         enc.setBytes(&bs, length: 4, index: 0)
         dispatch(enc, selectPipeline, pixelFlow.width, pixelFlow.height)
 
-        // 6. One composite per in-between frame.
+        hasFlow = true
+        // 6. One composite per in-between (or, predicting, per following) frame.
         var outputs: [CVPixelBuffer] = []
         let flowScale = Float(width) / Float(levels[0].width)
-        for i in 1...count {
+        for i in 1...count where !predictive || emitFrames {
             var pb: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
             guard let pb, let (outTex, outRef) = images.texture(from: pb, plane: 0, format: .bgra8Unorm) else {
@@ -2261,23 +2926,49 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 return
             }
             keep.append(outRef)
-            var params = SIMD4<Float>(Float(i) / Float(count + 1), flowScale, 0, 0)
-            enc.setComputePipelineState(compositePipeline)
-            enc.setTexture(prevRGB, index: 0)
-            enc.setTexture(curRGB, index: 1)
-            enc.setTexture(pixelFlow, index: 2)
-            enc.setTexture(outTex, index: 3)
-            enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
-            dispatch(enc, compositePipeline, width, height)
+            let phase = Float(i) / Float(count + 1)
+            if predictive {
+                // Phase past the current frame, scaled by the prediction strength.
+                var params = SIMD4<Float>(phase * predictionStrength, flowScale, 0, 0)
+                enc.setComputePipelineState(predictPipeline)
+                enc.setTexture(curRGB, index: 0)
+                enc.setTexture(pixelFlow, index: 1)
+                enc.setTexture(outTex, index: 2)
+                enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+                dispatch(enc, predictPipeline, width, height)
+            } else {
+                var params = SIMD4<Float>(phase, flowScale, 0, 0)
+                enc.setComputePipelineState(compositePipeline)
+                enc.setTexture(prevRGB, index: 0)
+                enc.setTexture(curRGB, index: 1)
+                enc.setTexture(pixelFlow, index: 2)
+                enc.setTexture(outTex, index: 3)
+                enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+                dispatch(enc, compositePipeline, width, height)
+            }
             outputs.append(pb)
         }
         enc.endEncoding()
-        cb.addCompletedHandler { buffer in
+        let partials = errorPartials
+        let groupCount = errorGroups.width * errorGroups.height
+        let report = measure ? onPredictionError : nil
+        cb.addCompletedHandler { [weak self] buffer in
             _ = keep
+            self?.lastGPUTime = buffer.gpuEndTime - buffer.gpuStartTime
+            if let report, buffer.status == .completed {
+                // Per threadgroup: (sum of prediction errors, sum of repeat errors, pixels counted, 0).
+                let p = partials.contents().bindMemory(to: SIMD4<Float>.self, capacity: groupCount)
+                var sum = SIMD3<Double>(0, 0, 0)
+                for g in 0..<groupCount { sum += SIMD3<Double>(Double(p[g].x), Double(p[g].y), Double(p[g].z)) }
+                if sum.z > 0 { report(sum.x / sum.z, sum.y / sum.z) }
+            }
             completion(buffer.status == .completed ? outputs : nil)
         }
         cb.commit()
     }
+
+    /// GPU time of the last generation (start to end of its command buffer on the GPU), for measurements.
+    private(set) var lastGPUTime: CFTimeInterval = 0
 
     private func encodeGlobalSearch(_ enc: MTLComputeCommandEncoder, level: Int, range: Int32, center: MTLBuffer, centerScale: Float, output: MTLBuffer) {
         var range = range
@@ -2564,6 +3255,76 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             if (c < bestCost) { bestCost = c; best = cand[i]; }
         }
         outFlow.write(float4(best, 0.0, 0.0), gid);
+    }
+
+    // Motion Predict: the frame `t` source intervals past the current one, the current frame's content moved
+    // further along its motion. The vectors are measured at the midpoint between the two frames, so each
+    // output pixel looks for the midpoint m it comes from (m + (0.5 + t)·v(m) = pos, two fixed-point steps).
+    kernel void dsPredictComposite(texture2d<float, access::sample> curRGB [[texture(0)]],
+                                   texture2d<float, access::sample> flow [[texture(1)]],
+                                   texture2d<float, access::write> outTex [[texture(2)]],
+                                   constant float4 &params [[buffer(0)]],
+                                   uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        constexpr sampler nn(coord::normalized, filter::nearest, address::clamp_to_edge);
+        float2 size = float2(outTex.get_width(), outTex.get_height());
+        float2 pos = float2(gid) + 0.5;
+        float t = params.x;
+        float k = 0.5 + t;
+        float2 v0 = flow.sample(nn, pos / size).xy * params.y;
+        float2 v1 = flow.sample(nn, (pos - k * v0) / size).xy * params.y;
+        float2 v = flow.sample(nn, (pos - k * v1) / size).xy * params.y;
+        float4 moved = curRGB.sample(ps, pos - t * v);
+        // No stable answer (an object edge uncovering what is behind it): use the local vector, which keeps
+        // the area in place rather than smearing it.
+        float conflict = smoothstep(1.0, 4.0, length(v - v1));
+        float4 local = curRGB.sample(ps, pos - t * v0);
+        outTex.write(float4(saturate(mix(moved, local, conflict).rgb), 1.0), gid);
+    }
+
+    // Motion Predict accuracy (quarter resolution): the new frame against the previous one moved along the
+    // previous motion (prediction) and left as is (repeat). Sums per threadgroup, over the pixels whose
+    // predicted source lies inside the picture.
+    kernel void dsPredictError(texture2d<float, access::sample> lumaPrev [[texture(0)]],
+                               texture2d<float, access::sample> lumaNew [[texture(1)]],
+                               texture2d<float, access::sample> flow [[texture(2)]],
+                               device float4 *partials [[buffer(0)]],
+                               constant float &toLevel [[buffer(1)]],
+                               uint2 gid [[thread_position_in_grid]],
+                               uint2 tg [[threadgroup_position_in_grid]],
+                               uint2 tgCount [[threadgroups_per_grid]],
+                               uint2 tpos [[thread_position_in_threadgroup]],
+                               uint2 tsize [[threads_per_threadgroup]],
+                               ushort lane [[thread_index_in_simdgroup]],
+                               ushort sg [[simdgroup_index_in_threadgroup]],
+                               ushort simdWidth [[threads_per_simdgroup]]) {
+        uint tid = tpos.y * tsize.x + tpos.x;
+        uint tcount = tsize.x * tsize.y;
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        constexpr sampler nn(coord::normalized, filter::nearest, address::clamp_to_edge);
+        float w = float(lumaNew.get_width()), h = float(lumaNew.get_height());
+        float3 e = float3(0.0);
+        if (float(gid.x) < w && float(gid.y) < h) {
+            float2 pos = float2(gid) + 0.5;
+            float2 v = flow.sample(nn, pos / float2(w, h)).xy * toLevel;
+            float2 src = pos - v;
+            if (src.x >= 0.0 && src.y >= 0.0 && src.x < w && src.y < h) {
+                float target = lumaNew.sample(ps, pos).r;
+                e = float3(abs(lumaPrev.sample(ps, src).r - target), abs(lumaPrev.sample(ps, pos).r - target), 1.0);
+            }
+        }
+        e = simd_sum(e);
+        threadgroup float3 part[32];
+        if (lane == 0 && sg < 32) part[sg] = e;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0) {
+            float3 total = float3(0.0);
+            uint sw = max(uint(simdWidth), 1u);
+            uint n = min(32u, (tcount + sw - 1) / sw);
+            for (uint i = 0; i < n; i++) total += part[i];
+            partials[tg.y * tgCount.x + tg.x] = float4(total, 0.0);
+        }
     }
 
     // Motion-compensated in-between frame at phase t.

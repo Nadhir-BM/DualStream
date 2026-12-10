@@ -259,7 +259,7 @@ final class VideoQualityBenchmarkTests: XCTestCase {
 
     /// Real-time HEVC encode at a fixed bitrate, then hardware decode to NV12 (as the app receives frames).
     static func encodeDecodeSequence(strip: (data: [UInt8], width: Int, height: Int), refW: Int, refH: Int, srcW: Int, srcH: Int,
-                                     frames: Int, step: Int, bitrate: Int) throws -> [CVPixelBuffer] {
+                                     frames: Int, step: Int, bitrate: Int, offsets: [Int]? = nil) throws -> [CVPixelBuffer] {
         var session: VTCompressionSession?
         var samples: [CMSampleBuffer] = []
         let lock = NSLock()
@@ -274,7 +274,7 @@ final class VideoQualityBenchmarkTests: XCTestCase {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: 600 as CFNumber)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         for i in 0..<frames {
-            guard let pb = bgraBuffer(from: strip, offsetX: i * step, refW: refW, refH: refH, outW: srcW, outH: srcH) else { continue }
+            guard let pb = bgraBuffer(from: strip, offsetX: offsets?[i] ?? i * step, refW: refW, refH: refH, outW: srcW, outH: srcH) else { continue }
             VTCompressionSessionEncodeFrame(session, imageBuffer: pb, presentationTimeStamp: CMTime(value: CMTimeValue(i), timescale: 60),
                                             duration: CMTime(value: 1, timescale: 60), frameProperties: nil, infoFlagsOut: nil) { st, _, sb in
                 if st == noErr, let sb { lock.lock(); samples.append(sb); lock.unlock() }
