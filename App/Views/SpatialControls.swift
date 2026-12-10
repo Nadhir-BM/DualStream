@@ -73,6 +73,8 @@ struct ControllerHalo: View, Animatable {
     var tint: ArtRGB
     /// How strong the glow is (Xbox green needs more than the PlayStation lights to read on the dark grey).
     var strength: Double = 1
+    /// Keep the colour to the edge (Xbox green) instead of fading out through magenta (PlayStation lights).
+    var pure = false
 
     var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
         get { AnimatablePair(tint.r, AnimatablePair(tint.g, tint.b)) }
@@ -80,8 +82,7 @@ struct ControllerHalo: View, Animatable {
     }
 
     var body: some View {
-        // PlayStation lights fade out through magenta; a stronger halo (Xbox green) stays its own colour.
-        let pink = strength > 1 ? tint : tint.mixed(with: Spatial.magenta, 0.45)
+        let pink = pure ? tint : tint.mixed(with: Spatial.magenta, 0.45)
         GeometryReader { geo in
             let w = geo.size.width, h = max(1, geo.size.height)
             // A circular gradient fading to clear at its edge, stretched to the controller's proportions.
@@ -130,6 +131,8 @@ struct Keycap: View {
         .background(shape.fill(listening ? tint.opacity(0.3) : lit ? tint.opacity(0.22) : .clear))
         .overlay(shape.strokeBorder(glow ? tint.opacity(0.8) : Color.primary.opacity(0.15), lineWidth: listening ? 1.5 : 1))
         .shadow(color: .black.opacity(empty ? 0 : 0.08), radius: 0.5, y: 1)
+        // Never squeezed by its row: a narrower keycap would let its text spill over the border.
+        .fixedSize()
         .scaleEffect(hover ? 1.03 : 1)
         .animation(.easeOut(duration: 0.15), value: hover)
         .animation(.easeOut(duration: 0.1), value: lit)
@@ -199,7 +202,7 @@ struct SpatialGlyph: View {
                     .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
             }
         }
-        .shadow(color: lit ? Color.accentColor.opacity(0.7) : .clear, radius: 6)
+        .shadow(color: lit ? model.controlsAccent.opacity(0.7) : .clear, radius: 6)
     }
 }
 
@@ -263,21 +266,84 @@ enum ControlsTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// The three tabs, as the standard segmented control used elsewhere in the app.
+/// Segmented control drawn like the system one, but in a colour of our choice (Xbox green on the
+/// Controls page; the native control always uses the system accent).
+struct AccentSegmented<Value: Hashable>: View {
+    let items: [(value: Value, title: String)]
+    @Binding var selection: Value
+    var accent: Color = .accentColor
+    var compact = false
+
+    @Namespace private var pill
+
+    var body: some View {
+        let radius: CGFloat = compact ? 5 : 6
+        HStack(spacing: 0) {
+            ForEach(items.indices, id: \.self) { i in
+                let item = items[i]
+                let on = item.value == selection
+                if i > 0 {
+                    // Separator only between two unselected segments, as in the system control.
+                    Rectangle().fill(Color.primary.opacity(on || items[i - 1].value == selection ? 0 : 0.18))
+                        .frame(width: 1, height: compact ? 11 : 14)
+                }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { selection = item.value }
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: compact ? 11 : 13, weight: on ? .medium : .regular))
+                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .lineLimit(1)
+                        .padding(.horizontal, compact ? 9 : 16)
+                        .frame(height: compact ? 18 : 24)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                    .fill(accent)
+                                    .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
+                                    .matchedGeometryEffect(id: "pill", in: pill)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: radius + 2, style: .continuous).fill(Color.primary.opacity(0.08)))
+        .animation(.easeInOut(duration: 0.3), value: accent)
+        .fixedSize()
+    }
+}
+
+/// The three tabs of the Controls page.
 struct SpatialTabBar: View {
     @Binding var tab: ControlsTab
     let tint: ArtRGB
+    var accent: Color = .accentColor
 
     var body: some View {
-        Picker("", selection: Binding(get: { tab }, set: { t in withAnimation(.easeInOut(duration: 0.25)) { tab = t } })) {
-            ForEach(ControlsTab.allCases) { t in
-                Label(t.title, systemImage: t.symbol).tag(t)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
+        AccentSegmented(items: ControlsTab.allCases.map { ($0, $0.title) },
+                        selection: Binding(get: { tab }, set: { t in withAnimation(.easeInOut(duration: 0.25)) { tab = t } }),
+                        accent: accent)
     }
+}
+
+/// Accent of the Controls page: Xbox green on Xbox, the system colour on PlayStation.
+private struct ControlsAccentKey: EnvironmentKey {
+    static let defaultValue: Color = .accentColor
+}
+
+extension EnvironmentValues {
+    var controlsAccent: Color {
+        get { self[ControlsAccentKey.self] }
+        set { self[ControlsAccentKey.self] = newValue }
+    }
+}
+
+extension ControllerModel {
+    /// Accent used on the Controls page for this controller.
+    var controlsAccent: Color { self == .xbox ? ArtRGB.xboxGreen.color : .accentColor }
 }
 
 // MARK: - Stage
@@ -307,6 +373,9 @@ struct SpatialBoard: View {
     @State private var linkSpotID: String?
     @State private var linkProgress: CGFloat = 0
     @State private var appeared = false
+
+    /// PlayStation halo intensity (1 = the first, fainter version).
+    static let haloStrength: Double = 1.7
 
     private static let singleRow: CGFloat = 44
     private static let groupRow: CGFloat = 70
@@ -374,7 +443,9 @@ struct SpatialBoard: View {
         let k = artW / ControllerGeometry.canvas.width
         func onArt(_ p: CGPoint) -> CGPoint { CGPoint(x: artOrigin.x + p.x * k, y: artOrigin.y + p.y * k + artDY) }
 
-        let selectedActions = Set(spots.first { $0.id == selectedSpotID }?.actions ?? [])
+        // Hovering another command takes the focus: the clicked one is outlined again once the pointer leaves.
+        let showsSelection = hoveredSpotID == nil || hoveredSpotID == selectedSpotID
+        let selectedActions = showsSelection ? Set(spots.first { $0.id == selectedSpotID }?.actions ?? []) : []
         let hoveredActions = Set(spots.first { $0.id == hoveredSpotID }?.actions ?? [])
 
         // Link endpoints: the button on the controller and the inner edge of its row.
@@ -391,7 +462,7 @@ struct SpatialBoard: View {
 
         return ZStack(alignment: .topLeading) {
             // Halo centred on the controller, following it as it floats.
-            ControllerHalo(tint: tint, strength: model == .xbox ? 1.5 : 1)
+            ControllerHalo(tint: tint, strength: model == .xbox ? 1.5 : Self.haloStrength, pure: model == .xbox)
                 .animation(.easeInOut(duration: 0.5), value: tint)
                 .frame(width: artW * 1.45, height: artH * 1.6)
                 .offset(x: artOrigin.x + artW / 2 - artW * 1.45 / 2, y: artOrigin.y + artH / 2 - artH * 1.6 / 2 + artDY)
@@ -560,7 +631,8 @@ struct SpatialBoard: View {
     }
 
     private func row(_ spot: BindingSpot) -> some View {
-        let active = spot.id == hoveredSpotID || spot.id == selectedSpotID
+        // One highlighted row at a time: the hovered one, else the selected one.
+        let active = spot.id == (hoveredSpotID ?? selectedSpotID)
         let lit = !pressed.isDisjoint(with: spot.actions)
         let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         return Group {
@@ -602,7 +674,7 @@ struct SpatialBoard: View {
     }
 
     /// Selected row and link end: the system accent, except on Xbox where everything stays plain green.
-    private var rowAccent: Color { model == .xbox ? tint.color : .accentColor }
+    private var rowAccent: Color { model.controlsAccent }
 
     private func rowTitle(_ spot: BindingSpot) -> some View {
         // Face buttons already show their symbol in the badge: name them in words.
@@ -620,7 +692,8 @@ struct SpatialBoard: View {
                     .lineLimit(1)
             }
         }
-        .layoutPriority(1)
+        // Ahead of the dotted line, behind the keycaps (which never shrink).
+        .layoutPriority(0.5)
     }
 
     @ViewBuilder

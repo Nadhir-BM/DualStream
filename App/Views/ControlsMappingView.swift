@@ -9,6 +9,7 @@ import DualStreamKit
 struct PSButtonBadge: View {
     let action: PSAction
     var highlighted: Bool = false
+    @Environment(\.controlsAccent) private var accent
 
     var body: some View {
         let tint: Color = action.tint.map { Color(red: $0.r, green: $0.g, blue: $0.b) } ?? .primary
@@ -18,11 +19,11 @@ struct PSButtonBadge: View {
             .frame(width: 38, height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(highlighted ? Color.accentColor : Color.primary.opacity(0.07))
+                    .fill(highlighted ? accent : Color.primary.opacity(0.07))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(highlighted ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 1)
+                    .strokeBorder(highlighted ? accent : Color.primary.opacity(0.15), lineWidth: 1)
             )
             .animation(.easeOut(duration: 0.08), value: highlighted)
     }
@@ -310,6 +311,8 @@ private struct ControlsMappingScreen: View {
     }
 
     private var model: ControllerModel { modelOverride ?? detectedModel ?? controllers.lastSeenModel ?? .dualSense }
+    /// Xbox green when the Xbox controller is shown, the system colour otherwise.
+    private var accent: Color { model.controlsAccent }
 
     var body: some View {
         ZStack {
@@ -331,6 +334,9 @@ private struct ControlsMappingScreen: View {
                 .animation(.easeInOut(duration: 0.3), value: tab)
             }
         }
+        // Every accent of the page (badges, sliders, switches…) turns green with the Xbox controller.
+        .environment(\.controlsAccent, accent)
+        .tint(accent)
         .navigationTitle(L("Touches"))
         // The page's grey runs up under the title bar: no dividing line between the title and the page.
         .toolbarBackground(.hidden, for: .windowToolbar)
@@ -382,7 +388,7 @@ private struct ControlsMappingScreen: View {
                     Text(controllerStatus).lineLimit(1)
                 } icon: {
                     Image(systemName: detectedModel == nil ? "gamecontroller" : "gamecontroller.fill")
-                        .foregroundStyle(detectedModel == nil ? Color.secondary : Color.accentColor)
+                        .foregroundStyle(detectedModel == nil ? Color.secondary : accent)
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -390,7 +396,7 @@ private struct ControlsMappingScreen: View {
                 Spacer(minLength: 330)
                 profileMenu
             }
-            SpatialTabBar(tab: $tab, tint: stageTint)
+            SpatialTabBar(tab: $tab, tint: stageTint, accent: accent)
         }
     }
 
@@ -499,16 +505,9 @@ private struct ControlsMappingScreen: View {
                 .controlSize(.small)
                 .fixedSize()
             }
-            Picker(L("Affichage"), selection: $modelOverride) {
-                Text("Auto").tag(ControllerModel?.none)
-                ForEach(ControllerModel.allCases) { m in
-                    Text(m == .xbox ? "Xbox" : m == .dualSense ? "PS5" : "PS4").tag(Optional(m))
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
+            AccentSegmented(items: [(ControllerModel?.none, "Auto")]
+                                + ControllerModel.allCases.map { m in (Optional(m), m == .xbox ? "Xbox" : m == .dualSense ? "PS5" : "PS4") },
+                            selection: $modelOverride, accent: accent, compact: true)
             .help(L("Manette dessinée : Auto suit la manette branchée"))
 
             Divider().frame(height: 16)
@@ -601,7 +600,7 @@ private struct ControlsMappingScreen: View {
                 let active = p.id == prefs.activeControlProfileID
                 HStack(spacing: 10) {
                     Image(systemName: active ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(active ? accent : Color.secondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(profileName(p)).fontWeight(active ? .semibold : .regular)
                         Text(p.kind == .user ? L("Profil personnel") : L("Profil intégré"))
@@ -650,7 +649,7 @@ private struct ControlsMappingScreen: View {
                     .padding(.horizontal, 6)
                     .frame(height: 18)
                     .foregroundStyle(prefs.customLightBarColor == nil ? Color.white : Color.primary)
-                    .background(Capsule().fill(prefs.customLightBarColor == nil ? Color.accentColor : Color.primary.opacity(0.08)))
+                    .background(Capsule().fill(prefs.customLightBarColor == nil ? accent : Color.primary.opacity(0.08)))
             }
             .buttonStyle(.plain)
             .help(L("La manette suit la couleur du jeu ; l'aperçu prend la couleur du système"))
@@ -664,7 +663,7 @@ private struct ControlsMappingScreen: View {
                         .frame(width: 14, height: 14)
                         .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
                         .padding(2)
-                        .overlay(Circle().strokeBorder(on ? Color.accentColor : .clear, lineWidth: 2))
+                        .overlay(Circle().strokeBorder(on ? accent : .clear, lineWidth: 2))
                 }
                 .buttonStyle(.plain)
                 .help(L(name))
@@ -716,7 +715,7 @@ private struct ControlsMappingScreen: View {
             HStack(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        .strokeBorder(accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                     VStack(spacing: 2) {
                         Image(systemName: "computermouse")
                         Text("Cliquez ici").font(.caption2)
