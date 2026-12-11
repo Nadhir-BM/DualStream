@@ -923,6 +923,12 @@ public final class AppState: ObservableObject {
         let canProbe = !overInternet && !card.hostAddress.isEmpty
         let everyGame = settings.preferences.testConnectionBeforePlay && canProbe
         let host = card.hostAddress, isPS5 = card.isPS5
+        // The stream window opens right away and closes itself when nothing is connecting: show the connection
+        // as started now, not after the network check below (which runs in the background and may finish
+        // after the window appeared).
+        isConnecting = true
+        activeConsoleName = card.title
+        statusMessage = L("Connexion à %@…", card.title)
         preplayTestRunning = true
         connectionTestTask = Task { @MainActor [weak self] in
             let fingerprint = await Task.detached(priority: .userInitiated) {
@@ -1014,6 +1020,10 @@ public final class AppState: ObservableObject {
     public var isTestingConnection: Bool { connectionTestProgress != nil }
 
     private func continuePlay(_ card: ConsoleCardModel) {
+        // `play` marked the connection as started. The paths below set it again in this same turn when they
+        // go on; one that stops (console not paired, no address…) leaves it off, so the stream window closes
+        // and the reason shows in the main window, as before the pre-play check existed.
+        isConnecting = false
 
         // Over the Internet PSN wakes the console itself when the session starts.
         guard card.state == .standby, !usesInternetRoute(card) else {
