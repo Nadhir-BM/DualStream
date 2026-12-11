@@ -18,9 +18,20 @@ final class DualSenseMuteButtonMonitor: @unchecked Sendable {
     private var pressed: [Int: Bool] = [:]
     /// Called on the main thread when the button goes down.
     private let onPress: @MainActor () -> Void
+    /// Devices watched: DualSense controllers (tests use another device, the setup is the same).
+    private let matching: [[String: Any]]
 
-    init(onPress: @escaping @MainActor () -> Void) {
+    init(matching: [[String: Any]]? = nil, onPress: @escaping @MainActor () -> Void) {
         self.onPress = onPress
+        self.matching = matching ?? Self.productIDs.map {
+            [kIOHIDVendorIDKey as String: Self.vendorID, kIOHIDProductIDKey as String: $0]
+        }
+    }
+
+    /// Devices currently matched (for tests).
+    var matchedDeviceCount: Int {
+        guard let manager else { return 0 }
+        return (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.count ?? 0
     }
 
     deinit { stop() }
@@ -28,10 +39,7 @@ final class DualSenseMuteButtonMonitor: @unchecked Sendable {
     func start() {
         guard manager == nil else { return }
         let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        let matches: [[String: Any]] = Self.productIDs.map {
-            [kIOHIDVendorIDKey as String: Self.vendorID, kIOHIDProductIDKey as String: $0]
-        }
-        IOHIDManagerSetDeviceMatchingMultiple(m, matches as CFArray)
+        IOHIDManagerSetDeviceMatchingMultiple(m, matching as CFArray)
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDManagerRegisterInputReportCallback(m, { context, _, sender, _, reportID, report, length in
             guard let context else { return }
@@ -39,8 +47,10 @@ final class DualSenseMuteButtonMonitor: @unchecked Sendable {
             monitor.handle(device: Int(bitPattern: sender), reportID: reportID, report: report, length: length)
         }, context)
         IOHIDManagerSetDispatchQueue(m, queue)
-        IOHIDManagerActivate(m)
+        // Open before activating: opening registers the report callback on each device already connected,
+        // which IOKit refuses (assertion, the app stops) on a device the manager has already activated.
         IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerActivate(m)
         manager = m
     }
 

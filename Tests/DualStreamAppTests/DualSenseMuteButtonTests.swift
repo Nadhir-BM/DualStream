@@ -1,4 +1,5 @@
 import XCTest
+import IOKit.hid
 @testable import DualStream
 
 final class DualSenseMuteButtonTests: XCTestCase {
@@ -25,5 +26,20 @@ final class DualSenseMuteButtonTests: XCTestCase {
     func testReportsWithoutTheButtonAreIgnored() {
         XCTAssertNil(state(0x01, length: 10, set: nil))   // reduced Bluetooth report
         XCTAssertNil(state(0x05, length: 64, set: 10))   // other report
+    }
+
+    /// Starting with a matching device already connected used to stop the app (IOKit assertion: the report
+    /// callback was registered after the device was activated). A built-in sensor stands in for the controller.
+    func testStartsAndStopsWithADeviceAlreadyConnected() throws {
+        let monitor = DualSenseMuteButtonMonitor(matching: [[kIOHIDProductKey as String: "accel"]]) {}
+        monitor.start()
+        guard monitor.matchedDeviceCount > 0 else {
+            monitor.stop()
+            throw XCTSkip("No built-in accelerometer HID device on this Mac")
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        monitor.stop()
+        monitor.start()   // next game
+        monitor.stop()
     }
 }
