@@ -305,12 +305,18 @@ public enum PerformancePriority: String, CaseIterable, Identifiable, Sendable {
 public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
     /// Games capped at 30 FPS on the console (GTA VI…), shown at 60 FPS with frame generation.
     case thirtyToSixty
+    /// Competitive shooters (Call of Duty…): least delay between the controller and the picture.
+    case callOfDuty
+    /// Slow-paced games (Les Sims…): best picture, delay matters little.
+    case sims
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
         case .thirtyToSixty: return L("GTA VI · 30 → 60 FPS")
+        case .callOfDuty: return L("Call of Duty · latence minimale")
+        case .sims: return L("Les Sims · qualité d'image")
         }
     }
 
@@ -318,6 +324,10 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .thirtyToSixty:
             return L("Pour les jeux limités à 30 FPS sur la console (GTA VI…). La console envoie 30 FPS, donc deux fois plus de données par image au même débit ; DualStream Motion Flow crée l'image intermédiaire pour afficher 60 FPS. Ces images sont estimées : le jeu calcule toujours 30 images par seconde, et l'interpolation ajoute environ une image de retard (≈ 33 ms) plus l'anti-saccades renforcé.")
+        case .callOfDuty:
+            return L("Pour les jeux de tir en ligne (Call of Duty…). 60 FPS, aucune image générée, plus petit tampon anti-saccades même en Wi-Fi, image en qualité Performance (2 passes GPU, sans filtre). Le moins de retard possible entre la manette et l'image ; en Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie.")
+        case .sims:
+            return L("Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. 60 FPS, anti-saccades renforcé pour une image régulière, qualité d'image Haute qualité (FSR 1, netteté, réduction d'artefacts) et résolution de sortie jamais abaissée en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4.")
         }
     }
 
@@ -333,8 +343,29 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
             p.frameGeneration = .motionFlow
             p.targetDisplayFPS = 60
             p.allowOutputStepDown = true
+        case .callOfDuty:
+            p.streamFrameRate = .fps60
+            p.lowLatencyMode = true
+            p.pacingFollowsNetwork = false   // minimum buffer on Wi-Fi too
+            p.strongFramePacing = false
+            p.frameGeneration = .off
+            p.targetDisplayFPS = 0
+            p.allowOutputStepDown = true
+            p.videoQualityProfile = .performance
+        case .sims:
+            p.streamFrameRate = .fps60
+            p.lowLatencyMode = false
+            p.pacingFollowsNetwork = false
+            p.strongFramePacing = true
+            p.frameGeneration = .off
+            p.targetDisplayFPS = 0
+            p.allowOutputStepDown = false
+            p.videoQualityProfile = .highQuality
         }
     }
+
+    /// The profile changes the image-quality profile (turning it off goes back to the automatic one).
+    var setsImageQuality: Bool { self != .thirtyToSixty }
 
     public static func active(in p: SettingsStore.StoredPreferences) -> GameProfile? {
         allCases.first { profile in
@@ -342,7 +373,8 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
             profile.apply(to: &q)
             return q.lowLatencyMode == p.lowLatencyMode && q.streamFrameRate == p.streamFrameRate
                 && q.frameGeneration == p.frameGeneration && q.targetDisplayFPS == p.targetDisplayFPS
-                && q.strongFramePacing == p.strongFramePacing
+                && q.strongFramePacing == p.strongFramePacing && q.pacingFollowsNetwork == p.pacingFollowsNetwork
+                && q.allowOutputStepDown == p.allowOutputStepDown && q.videoQualityProfile == p.videoQualityProfile
         }
     }
 }
@@ -1366,10 +1398,12 @@ public final class SettingsStore: ObservableObject {
 
     /// Back to the automatic performance settings, without frame generation.
     public func disableGameProfile() {
+        let resetsQuality = activeGameProfile?.setsImageQuality == true
         applyConfigurationChange { p in
             PerformancePriority.automatic.apply(to: &p)
             p.frameGeneration = .off
             p.targetDisplayFPS = 0
+            if resetsQuality { p.videoQualityProfile = .automatic }
         }
     }
 
