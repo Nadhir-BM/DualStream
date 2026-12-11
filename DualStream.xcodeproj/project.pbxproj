@@ -28,6 +28,7 @@
 		4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 7B79D5AC399575770C8B81A9 /* SettingsStore.swift */; };
 		82704B33CE3016061EC8C880 /* MacPowerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */; };
 		71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */; };
+		7601540267942B2EE56E19EC /* DiscordPresence.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 8DE63B8BD254897FB85512FA /* DiscordPresence.swift */; };
 		91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */; };
 		5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */; };
 		8B323245D2140CDD68C360EB /* SpatialControls.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4094A81A7F6E69D42C761F28 /* SpatialControls.swift */; };
@@ -123,6 +124,7 @@
 		7B79D5AC399575770C8B81A9 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsStore.swift"; path = "App/SettingsStore.swift"; sourceTree = "<group>"; };
 		6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MacPowerManager.swift"; path = "App/System/MacPowerManager.swift"; sourceTree = "<group>"; };
 		8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateManager.swift"; path = "App/System/UpdateManager.swift"; sourceTree = "<group>"; };
+		8DE63B8BD254897FB85512FA /* DiscordPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiscordPresence.swift"; path = "App/System/DiscordPresence.swift"; sourceTree = "<group>"; };
 		5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsolePairingModal.swift"; path = "App/Views/ConsolePairingModal.swift"; sourceTree = "<group>"; };
 		1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ControlsMappingView.swift"; path = "App/Views/ControlsMappingView.swift"; sourceTree = "<group>"; };
 		4094A81A7F6E69D42C761F28 /* SpatialControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SpatialControls.swift"; path = "App/Views/SpatialControls.swift"; sourceTree = "<group>"; };
@@ -214,6 +216,7 @@
 				7B79D5AC399575770C8B81A9 /* SettingsStore.swift */,
 				6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */,
 				8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */,
+				8DE63B8BD254897FB85512FA /* DiscordPresence.swift */,
 				A1B2C3D4E5F60718293A4B02 /* Localization.swift */,
 				5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */,
 				1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */,
@@ -443,6 +446,7 @@
 				4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in Sources */,
 				82704B33CE3016061EC8C880 /* MacPowerManager.swift in Sources */,
 				71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in Sources */,
+				7601540267942B2EE56E19EC /* DiscordPresence.swift in Sources */,
 				A1B2C3D4E5F60718293A4B01 /* Localization.swift in Sources */,
 				91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in Sources */,
 				5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in Sources */,

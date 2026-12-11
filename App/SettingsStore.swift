@@ -611,6 +611,8 @@ public final class SettingsStore: ObservableObject {
         public var testedNetworks: [String] = []
         /// Load the control profile linked to the game reported by the console.
         public var autoSwitchControlProfileByGame: Bool = true
+        /// Show DualStream and the game being played on the user's Discord profile (needs the Discord app).
+        public var discordPresenceEnabled: Bool = true
         /// Game → control profile links made by the user.
         public var gameControlProfileLinks: [GameControlProfileLink] = []
         public var enableDualSenseFeatures: Bool = true
@@ -835,6 +837,7 @@ public final class SettingsStore: ObservableObject {
             self.showHUDStats = (try? c.decodeIfPresent(Bool.self, forKey: .showHUDStats)) ?? true
             self.enableRemoteKeyboard = (try? c.decodeIfPresent(Bool.self, forKey: .enableRemoteKeyboard)) ?? true
             self.preventMacSleepDuringStream = (try? c.decodeIfPresent(Bool.self, forKey: .preventMacSleepDuringStream)) ?? true
+            self.discordPresenceEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .discordPresenceEnabled)) ?? true
             self.autoDowngradeBitrate = (try? c.decodeIfPresent(Bool.self, forKey: .autoDowngradeBitrate)) ?? false
             self.requestIDROnFECFailure = (try? c.decodeIfPresent(Bool.self, forKey: .requestIDROnFECFailure)) ?? true
             self.verboseLogging = (try? c.decodeIfPresent(Bool.self, forKey: .verboseLogging)) ?? false
@@ -1192,6 +1195,7 @@ public final class SettingsStore: ObservableObject {
                 target.startInFullscreen = source.startInFullscreen
                 target.openHomeOnConnect = source.openHomeOnConnect
                 target.preventMacSleepDuringStream = source.preventMacSleepDuringStream
+                target.discordPresenceEnabled = source.discordPresenceEnabled
                 target.showHUDStats = source.showHUDStats
                 target.keepHUDVisible = source.keepHUDVisible
                 target.selectedAppIcon = source.selectedAppIcon

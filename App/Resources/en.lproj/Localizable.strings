@@ -967,3 +967,9 @@
 "Micro activé" = "Mic on";
 "Micro indisponible : autorisation refusée" = "Mic unavailable: permission denied";
 "Micro indisponible" = "Mic unavailable";
+"Remote Play sur %@" = "Remote Play on %@";
+"En jeu sur %@" = "In game on %@";
+"Connexion à la %@…" = "Connecting to the %@…";
+"Dans les menus" = "In the menus";
+"Afficher mon activité sur Discord" = "Show my activity on Discord";
+"Vos amis Discord voient « Joue à DualStream », le jeu en cours et son image quand la console l'indique (réseau local). Il faut l'app Discord ouverte sur ce Mac. Rien n'est envoyé sans elle." = "Your Discord friends see “Playing DualStream”, the current game and its picture when the console reports it (local network). The Discord app must be open on this Mac. Nothing is sent without it.";

@@ -838,6 +838,16 @@ public struct StudioWorkspaceView: View {
                 }
             }
 
+            if appState.isDiscordPresenceAvailable {
+                Section {
+                    Toggle("Afficher mon activité sur Discord", isOn: $appState.settings.preferences.discordPresenceEnabled)
+                } header: {
+                    Text("Discord")
+                } footer: {
+                    Text("Vos amis Discord voient « Joue à DualStream », le jeu en cours et son image quand la console l'indique (réseau local). Il faut l'app Discord ouverte sur ce Mac. Rien n'est envoyé sans elle.")
+                }
+            }
+
             if isAdvanced {
 
             Section {

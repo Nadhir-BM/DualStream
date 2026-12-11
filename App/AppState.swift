@@ -116,6 +116,11 @@ public final class AppState: ObservableObject {
     private var connectionTestTask: Task<Void, Never>?
     /// Game reported by the console being played on (local network only; nil when unknown).
     @Published public var currentGame: RunningGame?
+    /// Discord Rich Presence ("Playing DualStream", game and artwork).
+    private let discordPresence = DiscordPresenceController()
+    /// Console of the session being started or played, for the Discord status.
+    @Published private var presenceConsoleIsPS5 = true
+    public var isDiscordPresenceAvailable: Bool { discordPresence.isAvailable }
     /// Name of the control profile loaded automatically for `currentGame` (nil = none loaded).
     @Published public var autoLoadedProfileName: String?
     /// Console being streamed on the local network (host ID, or address when it has none).
@@ -251,6 +256,18 @@ public final class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
+        let presenceLogger = telemetryLogger
+        discordPresence.setLogger { presenceLogger.info($0, subsystem: "Discord") }
+        Publishers.CombineLatest4($isStreaming, $isConnecting, $currentGame,
+                                  settings.$preferences.map(\.discordPresenceEnabled).removeDuplicates())
+            .combineLatest($presenceConsoleIsPS5)
+            .sink { [weak self] values, isPS5 in
+                let (streaming, connecting, game, enabled) = values
+                self?.discordPresence.update(.init(enabled: enabled, isStreaming: streaming, isConnecting: connecting,
+                                                   consoleIsPS5: isPS5, game: game))
+            }
+            .store(in: &cancellables)
+
         settings.$preferences
             .sink { [weak self] prefs in
                 guard let self else { return }
@@ -378,6 +395,7 @@ public final class AppState: ObservableObject {
     /// Graceful synchronous teardown invoked when the application is quitting or installing an update.
     public func shutdownForTermination() {
         settings.flushPendingPersistence()
+        discordPresence.shutdown()
         disconnect(enterStandby: false)
         beaconScanner?.stop()
         beaconScanner = nil
@@ -926,6 +944,7 @@ public final class AppState: ObservableObject {
         // The stream window opens right away and closes itself when nothing is connecting: show the connection
         // as started now, not after the network check below (which runs in the background and may finish
         // after the window appeared).
+        presenceConsoleIsPS5 = card.isPS5
         isConnecting = true
         activeConsoleName = card.title
         statusMessage = L("Connexion à %@…", card.title)
@@ -1311,6 +1330,7 @@ public final class AppState: ObservableObject {
     }
 
     private func startSession(card: ConsoleCardModel, paired: DSPairedConsole?, internetTarget: DSInternetTarget?) {
+        presenceConsoleIsPS5 = card.isPS5
         var profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork && internetTarget == nil)
         if settings.preferences.useAutomaticQuality && (isExpensiveNetwork || internetTarget != nil) {
             // Cap automatic bitrate on 4G/5G hotspots and Internet streams to prevent bufferbloat
