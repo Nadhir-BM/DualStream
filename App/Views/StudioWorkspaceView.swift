@@ -511,7 +511,7 @@ public struct StudioWorkspaceView: View {
 
     private func changeAccountID(_ card: ConsoleCardModel) {
         let stored = card.pairedConsole.flatMap { appState.settings.pairingAccountID(mac: $0.serverMAC) } ?? ""
-        openPairing(host: card.hostAddress, platform: card.platform, accountID: stored, changingAccount: true)
+        openPairing(host: appState.pairingAddress(for: card), platform: card.platform, accountID: stored, changingAccount: true)
     }
 
     private func consoleCardView(_ card: ConsoleCardModel) -> some View {
@@ -656,7 +656,7 @@ public struct StudioWorkspaceView: View {
                     .buttonStyle(.bordered)
                 } else {
                     Button {
-                        openPairing(host: card.hostAddress, platform: card.platform)
+                        openPairing(host: appState.pairingAddress(for: card), platform: card.platform)
                     } label: {
                         Label("Associer avec PIN", systemImage: "key.fill")
                             .frame(maxWidth: .infinity)
@@ -664,7 +664,9 @@ public struct StudioWorkspaceView: View {
                     .buttonStyle(.borderedProminent)
                 }
 
-                if let manualID = card.manualEntryID {
+                // On the local network, the saved address is the remote one set up with the box: deleting it
+                // would break remote play. It stays available in the context menu.
+                if let manualID = card.manualEntryID, !card.isAvailableOnLAN {
                     Button(role: .destructive) {
                         appState.removeManualEndpoint(id: manualID)
                     } label: {
@@ -765,10 +767,12 @@ public struct StudioWorkspaceView: View {
         } else if let card = appState.ps4NeedingRemoteSetup {
             HStack(spacing: 10) {
                 Image(systemName: "globe").foregroundStyle(.blue)
-                Text(L("Hors de chez vous, DualStream joint %@ via PSN si c'est la PS4 principale de votre compte. Sinon, ou si votre réseau bloque PSN, la box doit ouvrir l'accès : cliquez sur « Ouvrir l'accès » (sur Freebox, il faudra valider une fois sur l'écran de la Freebox Server).", card.name))
+                Text(appState.freeboxAudit != nil
+                     ? L("Freebox détectée : l'accès à distance de %@ n'est pas complet. DualStream peut tout configurer (ports, adresse fixe). La première fois, validez sur l'écran de la Freebox Server.", card.title)
+                     : L("Hors de chez vous, DualStream joint %@ via PSN si c'est la PS4 principale de votre compte. Sinon, ou si votre réseau bloque PSN, la box doit ouvrir l'accès.", card.title))
                     .font(.callout)
                 Spacer()
-                Button("Ouvrir l'accès") { appState.setUpPS4RemoteAccess(card) }
+                Button("Tout configurer automatiquement") { appState.setUpPS4RemoteAccess(card) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
             }
@@ -1196,6 +1200,8 @@ public struct StudioWorkspaceView: View {
 
             connectionTestSection
 
+            remoteAccessSection
+
             Section {
                 bitratePicker(L("Débit PS5"), isPS5: true, selection: $appState.settings.preferences.ps5BitrateKbps,
                               choices: SettingsStore.StoredPreferences.ps5BitrateChoices)
@@ -1222,6 +1228,49 @@ public struct StudioWorkspaceView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(L("Réseau"))
+    }
+
+    /// PS4 remote access: what the Freebox already has, and one button that sets up the rest.
+    @ViewBuilder
+    private var remoteAccessSection: some View {
+        if let card = appState.localPairedPS4 {
+            Section {
+                if let audit = appState.freeboxAudit {
+                    let known = audit.access == .granted
+                    LabeledContent("Box détectée", value: audit.boxName)
+                    remoteCheckRow(L("DualStream autorisé sur la Freebox"), ok: known)
+                    remoteCheckRow(L("Ports ouverts vers la PS4"), ok: known ? audit.missingPorts.isEmpty : nil,
+                                   detail: audit.missingPorts.isEmpty ? nil : L("Fermés : %@", audit.missingPorts.joined(separator: ", ")))
+                    remoteCheckRow(L("Adresse fixe pour la PS4"), ok: known ? audit.hasFixedAddress : nil)
+                    if case .failed(let reason) = audit.access { caption(reason) }
+                }
+                HStack {
+                    if appState.freeboxAudit?.isComplete != true {
+                        Button("Tout configurer automatiquement") { appState.setUpPS4RemoteAccess(card) }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Button("Vérifier") { Task { await appState.auditFreebox(card, repair: false) } }
+                    if appState.isSettingUpRemoteAccess || appState.isAuditingFreebox { ProgressView().controlSize(.small) }
+                }
+                .disabled(appState.isSettingUpRemoteAccess || appState.isAuditingFreebox)
+                if let message = appState.remoteSetupMessage { caption(message) }
+            } header: {
+                Text(L("Jouer à distance sur %@", card.title))
+            } footer: {
+                Text("Sur la PS4, une seule fois, à la main : Paramètres › Paramètres d'économie d'énergie › Définir les fonctions disponibles en mode repos › cochez « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ». Sans cela, aucune application ne peut la réveiller.")
+            }
+        }
+    }
+
+    private func remoteCheckRow(_ title: String, ok: Bool?, detail: String? = nil) -> some View {
+        LabeledContent {
+            HStack(spacing: 6) {
+                if let detail { Text(detail).foregroundStyle(.secondary) }
+                Image(systemName: ok == nil ? "questionmark.circle" : (ok! ? "checkmark.circle.fill" : "xmark.circle.fill"))
+                    .foregroundStyle(ok == nil ? Color.secondary : (ok! ? .green : .orange))
+                    .accessibilityLabel(ok == nil ? L("Inconnu") : (ok! ? L("Fait") : L("À faire")))
+            }
+        } label: { Text(title) }
     }
 
     private var connectionTestCard: ConsoleCardModel? {

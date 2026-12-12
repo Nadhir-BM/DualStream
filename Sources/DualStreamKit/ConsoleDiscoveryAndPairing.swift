@@ -69,6 +69,9 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
     private let scanExitSemaphore = DispatchSemaphore(value: 0)
     private var beaconsByID: [String: DSDiscoveredBeacon] = [:]
     private var manualEndpoints: [String] = []
+    private var sweeping = true
+    private var lastSweep = Date.distantPast
+    private var sweepCount = 0
 
     public var onBeaconsUpdated: (([DSDiscoveredBeacon]) -> Void)?
 
@@ -82,6 +85,18 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         lock.withLock {
             manualEndpoints = endpoints
         }
+        sendProbeBurst()
+    }
+
+    /// Also ask every host of the local network directly, at each search for 15 s then every 10 s: many Wi-Fi networks do not deliver the
+    /// broadcast search to the consoles. Turned off once every known console was found, and during a game.
+    public func setSweeping(_ on: Bool) {
+        lock.withLock { sweeping = on }
+    }
+
+    /// Sweeps now (the user is about to play).
+    public func sweepNow() {
+        lock.withLock { lastSweep = .distantPast; sweepCount = 0; sweeping = true }
         sendProbeBurst()
     }
 
@@ -200,6 +215,62 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
             return String(trimmed[..<colonIdx])
         }
         return trimmed
+    }
+
+    /// Asks one console for its state with a direct (unicast) request, without relying on broadcasts, which
+    /// some Wi-Fi networks drop. Also works on a public address with forwarded ports. Blocking: call it off
+    /// the main thread. Returns nil when the console does not answer.
+    public static func queryState(hostAddress: String, isPS5: Bool, timeout: TimeInterval = 1.5) -> DSConsolePowerState? {
+        let host = cleanHost(hostAddress)
+        guard !host.isEmpty else { return nil }
+        let port = DSRemotePortMap.port(isPS5 ? ps5Port : ps4Port, host: host)
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_DGRAM
+        hints.ai_protocol = IPPROTO_UDP
+        var resPtr: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &resPtr) == 0, let info = resPtr else { return nil }
+        defer { freeaddrinfo(resPtr) }
+        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+
+        let version = isPS5 ? ps5DiscoveryVersion : ps4DiscoveryVersion
+        let probe = Array("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:\(version)\n".utf8) + [0]
+        var buffer = [UInt8](repeating: 0, count: 2048)
+        let deadline = Date().addingTimeInterval(timeout)
+        while deadline.timeIntervalSinceNow > 0 {
+            _ = probe.withUnsafeBytes {
+                Darwin.sendto(fd, $0.baseAddress, probe.count, 0, info.pointee.ai_addr, info.pointee.ai_addrlen)
+            }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let wait = Int32(max(1, min(500, deadline.timeIntervalSinceNow * 1000)))
+            guard Darwin.poll(&pfd, 1, wait) > 0 else { continue }
+            let n = Darwin.recv(fd, &buffer, buffer.count, 0)
+            guard n > 0, let reply = DSWireHTTPMessage.parseResponse(from: Data(buffer.prefix(n))) else { continue }
+            switch reply.statusCode {
+            case 200: return .ready
+            case 620: return .standby
+            default: return .unknown
+            }
+        }
+        return nil
+    }
+
+    /// RFC 1918 / link-local IPv4 address.
+    static func isPrivateIPv4(_ ip: String) -> Bool {
+        let p = ip.split(separator: ".").compactMap { Int($0) }
+        guard p.count == 4 else { return false }
+        return p[0] == 10 || (p[0] == 192 && p[1] == 168) || (p[0] == 172 && (16...31).contains(p[1]))
+            || (p[0] == 169 && p[1] == 254)
+    }
+
+    /// The saved public address of a console is probed too. At home, a box that loops the request back makes the
+    /// same console answer twice: the local address must win, or the stream would go through the box's public side.
+    static func keepsKnownBeacon(_ known: DSDiscoveredBeacon?, over sourceIP: String, now: Date = Date()) -> Bool {
+        guard let known, known.hostAddress != sourceIP else { return false }
+        return isPrivateIPv4(known.hostAddress) && !isPrivateIPv4(sourceIP)
+            && now.timeIntervalSince(known.lastSeenAt) < 12
     }
 
     /// Sends UDP WAKEUP datagram to bring a paired PS4 or PS5 out of Rest Mode.
@@ -361,6 +432,19 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
             sendUDP(fd: fd, host: host, port: DSRemotePortMap.port(Self.ps5Port, host: host), bytes: ps5Probe)
             sendUDP(fd: fd, host: host, port: DSRemotePortMap.port(Self.ps4Port, host: host), bytes: ps4Probe)
         }
+
+        let sweep = lock.withLock { () -> Bool in
+            guard sweeping, Date().timeIntervalSince(lastSweep) >= (sweepCount < 6 ? 2 : 10) else { return false }
+            lastSweep = Date()
+            sweepCount += 1
+            return true
+        }
+        guard sweep else { return }
+        for host in Self.localNetworkHosts() {
+            let text = "\(host >> 24).\(host >> 16 & 255).\(host >> 8 & 255).\(host & 255)"
+            sendUDP(fd: fd, host: text, port: Self.ps5Port, bytes: ps5Probe)
+            sendUDP(fd: fd, host: text, port: Self.ps4Port, bytes: ps4Probe)
+        }
     }
 
     private func sendUDP(fd: Int32, host: String, port: UInt16, bytes: [UInt8]) {
@@ -428,7 +512,9 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         )
 
         let snapshot: [DSDiscoveredBeacon] = lock.withLock {
-            beaconsByID[beacon.id] = beacon
+            if !Self.keepsKnownBeacon(beaconsByID[beacon.id], over: sourceIP) {
+                beaconsByID[beacon.id] = beacon
+            }
             return Array(beaconsByID.values).sorted { $0.hostName < $1.hostName }
         }
 
@@ -471,6 +557,38 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
             }
         }
         return ""
+    }
+
+    /// Every host address of a subnet (host byte order), at most the 254 around `address` on large networks.
+    static func hosts(address: UInt32, mask: UInt32) -> [UInt32] {
+        let mask = max(mask, 0xFFFF_FF00)
+        guard mask < 0xFFFF_FFFE else { return [] }
+        let network = address & mask, last = network | ~mask
+        return ((network + 1)..<last).filter { $0 != address }
+    }
+
+    /// Other hosts of the private networks this Mac is on (VPN tunnels and the like excluded).
+    static func localNetworkHosts() -> [UInt32] {
+        var result: [UInt32] = []
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return [] }
+        defer { freeifaddrs(list) }
+        var cur = list
+        while let iface = cur {
+            defer { cur = iface.pointee.ifa_next }
+            let flags = Int32(iface.pointee.ifa_flags)
+            guard (flags & IFF_UP) != 0, (flags & IFF_BROADCAST) != 0, (flags & IFF_LOOPBACK) == 0,
+                  let addr = iface.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
+                  let mask = iface.pointee.ifa_netmask else { continue }
+            func value(_ p: UnsafeMutablePointer<sockaddr>) -> UInt32 {
+                p.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+            }
+            let ip = value(addr)
+            let text = "\(ip >> 24).\(ip >> 16 & 255).\(ip >> 8 & 255).\(ip & 255)"
+            guard isPrivateIPv4(text), !text.hasPrefix("169.254.") else { continue }
+            for host in hosts(address: ip, mask: value(mask)) where !result.contains(host) { result.append(host) }
+        }
+        return result
     }
 
     private static func localBroadcastAddresses() -> [String] {
@@ -726,10 +844,28 @@ public enum DSConsolePairingClient {
             _ = setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, socklen_t(MemoryLayout<Int32>.size))
         }
 
+        // Without an address, ask every host of the local network directly too: many Wi-Fi networks do not
+        // deliver broadcasts to the consoles.
+        let neighbours = broadcast ? DSConsoleBeaconScanner.localNetworkHosts() : []
         var rx = [UInt8](repeating: 0, count: 256)
-        for _ in 0..<3 {
+        // Consoles on a weak Wi-Fi miss requests: insist for about 10 s.
+        for _ in 0..<8 {
             _ = probeBytes.withUnsafeBytes { raw in
                 Darwin.sendto(fd, raw.baseAddress, probeBytes.count, 0, info.pointee.ai_addr, info.pointee.ai_addrlen)
+            }
+            for neighbour in neighbours {
+                var addr = sockaddr_in()
+                addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                addr.sin_family = sa_family_t(AF_INET)
+                addr.sin_port = port.bigEndian
+                addr.sin_addr = in_addr(s_addr: neighbour.bigEndian)
+                _ = probeBytes.withUnsafeBytes { raw in
+                    withUnsafePointer(to: &addr) {
+                        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                            Darwin.sendto(fd, raw.baseAddress, probeBytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        }
+                    }
+                }
             }
 
             let attemptDeadline = DispatchTime.now().uptimeNanoseconds &+ 1_200_000_000

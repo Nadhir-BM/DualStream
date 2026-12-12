@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import DualStreamKit
 
 /// Makes a PS4 reachable from the Internet without touching the router by hand.
 ///
@@ -29,10 +30,23 @@ enum RemoteAccessHelper {
         var result = Result()
         if let gateway = await discoverGateway() {
             result.routerName = gateway.name
-            for item in ps4Ports {
-                let ok = await addPortMapping(gateway: gateway, port: item.port, proto: item.proto,
-                                              internalClient: consoleAddress, description: "DualStream \(label)")
-                if ok { result.forwardedPorts.append("\(item.proto) \(item.port)") }
+            // Every port is needed (wake, control, stream). Boxes that keep the low ports for themselves, or
+            // already use them for another console, get a second try with the ports shifted.
+            for offset in [UInt16(0), DSRemotePortMap.defaultOffset] {
+                var opened: [(label: String, port: UInt16, proto: String)] = []
+                for item in ps4Ports {
+                    let wan = offset == 0 ? item.port : DSRemotePortMap.shifted(item.port, offset: offset)
+                    guard await addPortMapping(gateway: gateway, port: item.port, externalPort: wan, proto: item.proto,
+                                               internalClient: consoleAddress, description: "DualStream \(label)") else { break }
+                    opened.append((offset == 0 ? "\(item.proto) \(item.port)" : "\(item.proto) \(wan)→\(item.port)", wan, item.proto))
+                }
+                if opened.count == ps4Ports.count {
+                    result.forwardedPorts = opened.map(\.label)
+                    result.portsShifted = offset > 0
+                    result.portOffset = offset
+                    break
+                }
+                for item in opened { await deletePortMapping(gateway: gateway, externalPort: item.port, proto: item.proto) }
             }
             result.publicAddress = await externalAddress(gateway: gateway)
             if result.forwardedPorts.isEmpty { result.failure = L("la box a refusé l'ouverture des ports") }
@@ -152,15 +166,23 @@ enum RemoteAccessHelper {
             .replacingOccurrences(of: "'", with: "&apos;")
     }
 
-    static func addPortMapping(gateway: Gateway, port: UInt16, proto: String, internalClient: String, description: String) async -> Bool {
+    static func addPortMapping(gateway: Gateway, port: UInt16, externalPort: UInt16, proto: String, internalClient: String, description: String) async -> Bool {
         let safeProto = xmlEscape(proto)
         let safeClient = xmlEscape(internalClient)
         let safeDesc = xmlEscape(description)
-        let args = "<NewRemoteHost></NewRemoteHost><NewExternalPort>\(port)</NewExternalPort><NewProtocol>\(safeProto)</NewProtocol>"
+        let args = "<NewRemoteHost></NewRemoteHost><NewExternalPort>\(externalPort)</NewExternalPort><NewProtocol>\(safeProto)</NewProtocol>"
             + "<NewInternalPort>\(port)</NewInternalPort><NewInternalClient>\(safeClient)</NewInternalClient>"
             + "<NewEnabled>1</NewEnabled><NewPortMappingDescription>\(safeDesc)</NewPortMappingDescription>"
-            + "<NewLeaseDuration>0</NewLeaseDuration>"
-        return await soap(gateway, action: "AddPortMapping", args: args) != nil
+        // Permanent first; some boxes only accept a limited duration (one week, renewed at each launch).
+        for lease in [0, 604_800] {
+            if await soap(gateway, action: "AddPortMapping", args: args + "<NewLeaseDuration>\(lease)</NewLeaseDuration>") != nil { return true }
+        }
+        return false
+    }
+
+    private static func deletePortMapping(gateway: Gateway, externalPort: UInt16, proto: String) async {
+        _ = await soap(gateway, action: "DeletePortMapping",
+                       args: "<NewRemoteHost></NewRemoteHost><NewExternalPort>\(externalPort)</NewExternalPort><NewProtocol>\(xmlEscape(proto))</NewProtocol>")
     }
 
     static func externalAddress(gateway: Gateway) async -> String? {

@@ -39,6 +39,8 @@ public enum DSRemotePortMap {
                 return UInt16(candidate)
             }
         }
+        // Lowest slice of a shared address (1...16383): the console's own ports fit, unshifted.
+        if minExternalPort <= 987 && maxExternalPort >= 9297 { return 0 }
         return nil
     }
 
