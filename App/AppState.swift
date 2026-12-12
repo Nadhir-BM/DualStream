@@ -576,14 +576,14 @@ public final class AppState: ObservableObject {
         lastError = nil
         statusMessage = L("Réveil de %@…", card.title)
         internetWakeTask = Task { @MainActor [weak self] in
-            guard let outcome = await self?.wakeAndWait(card, paired: paired), let self, !Task.isCancelled else { return }
+            guard let (outcome, _, wasAwake) = await self?.wakeAndWait(card, paired: paired), let self, !Task.isCancelled else { return }
             if outcome == .silent, viaPublicAddress, self.usesInternetRoute(card) {
                 self.wakeConsoleOverInternet(card)
                 return
             }
             if self.wakingConsoleID == cardID { self.wakingConsoleID = nil }
             if outcome == .awake {
-                self.statusMessage = L("%@ est réveillée", card.title)
+                self.statusMessage = wasAwake ? L("%@ est déjà allumée", card.title) : L("%@ est réveillée", card.title)
             } else {
                 self.statusMessage = L("Réveil impossible")
                 self.lastError = Self.wakeFailureMessage(outcome, name: card.title, isPS5: card.isPS5)
@@ -595,57 +595,134 @@ public final class AppState: ObservableObject {
         case awake
         /// The console answers that it is in rest mode, but does not turn on: its wake option is off.
         case ignored
+        /// The console is on but does not accept Remote Play.
+        case refusing
         /// The console no longer answers at all: off, unplugged, or unreachable.
         case silent
         case failed(String)
     }
 
-    /// Sends the wake signal every 3 s and asks the console for its state until it is ready. Uses direct
-    /// requests: they work on networks that drop broadcasts, and on a public address with forwarded ports.
-    private func wakeAndWait(_ card: ConsoleCardModel, paired: DSPairedConsole) async -> WakeOutcome {
-        let isPS5 = card.isPS5, registKey = paired.registKey, mac = paired.serverMAC
-        telemetryLogger.info("Réveil de \(card.title) (\(isPS5 ? "PS5" : "PS4"))", subsystem: "Discovery")
+    /// Addresses this console can be reached at from here, best first: local, then the box's public address.
+    /// Some Wi-Fi networks keep the Mac and the console from seeing each other while the box reaches both.
+    private func reachableAddresses(of card: ConsoleCardModel, paired: DSPairedConsole) async -> (hosts: [String], atHome: Bool) {
+        let mac = paired.serverMAC
+        var hosts: [String] = [], atHome = false
+        if let local = consoleCards.first(where: {
+            $0.pairedConsole?.serverMAC == mac && $0.isAvailableOnLAN && Self.isPrivateIPv4($0.hostAddress)
+        }) {
+            hosts.append(local.hostAddress)
+            atHome = true
+        } else if let sighting = lastLocalSighting[mac] {
+            let network = await Task.detached(priority: .userInitiated) { NetworkFingerprint.current(toward: sighting.host) }.value
+            if sighting.isCurrent(network: network) {
+                hosts.append(sighting.host)
+                atHome = true
+            }
+        }
+        if card.hasReachableHost { hosts.append(card.hostAddress) }
+        if !card.isPS5 {
+            hosts += settings.preferences.manualEntries.filter { $0.registeredMAC == mac }.map(\.hostAddress)
+        }
+        var unique: [String] = []
+        for host in hosts where !unique.contains(host) { unique.append(host) }
+        return (unique, atHome)
+    }
+
+    struct HostAnswer: Equatable, Sendable {
+        var host: String
+        var state: DSConsolePowerState?
+    }
+
+    /// Asks every address at once. A PS4 is "ready" only where it accepts Remote Play connections, and "unknown"
+    /// when it is on but does not accept them.
+    nonisolated private static func probe(_ hosts: [String], isPS5: Bool) async -> [HostAnswer] {
+        await withTaskGroup(of: (Int, HostAnswer).self) { group in
+            for (index, host) in hosts.enumerated() {
+                group.addTask(priority: .userInitiated) {
+                    await withCheckedContinuation { continuation in
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            let accepts = !isPS5 && DSConsoleBeaconScanner.acceptsConnections(hostAddress: host)
+                            var state: DSConsolePowerState? = accepts ? .ready
+                                : DSConsoleBeaconScanner.queryState(hostAddress: host, isPS5: isPS5, timeout: 1)
+                            // On, but this address does not let Remote Play through (yet).
+                            if !isPS5, !accepts, state == .ready { state = .unknown }
+                            continuation.resume(returning: (index, HostAnswer(host: host, state: state)))
+                        }
+                    }
+                }
+            }
+            var answers: [(Int, HostAnswer)] = []
+            for await answer in group { answers.append(answer) }
+            return answers.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    /// Where to connect right away: the first address, local ones first, at which the console is on.
+    nonisolated static func awakeHost(in answers: [HostAnswer]) -> String? {
+        answers.first { $0.state == .ready }?.host
+    }
+
+    /// Looks at the console first: one that is already on never gets a wake signal. Otherwise sends the signal
+    /// every 3 s, to every address it has, until it is ready. Returns the address to connect to.
+    private func wakeAndWait(_ card: ConsoleCardModel, paired: DSPairedConsole) async
+        -> (outcome: WakeOutcome, host: String?, wasAwake: Bool) {
+        let isPS5 = card.isPS5, registKey = paired.registKey
         let start = Date()
         var lastSent = Date.distantPast
         var lastState: DSConsolePowerState?
-        var sawStandby = false, starting = false
-        while Date().timeIntervalSince(start) < Self.wakeTimeout(starting: starting) {
-            if Task.isCancelled { return .failed("") }
-            // The console may come back with another address after waking.
-            let host = consoleCards.first { $0.pairedConsole?.serverMAC == mac && $0.isAvailableOnLAN }?.hostAddress ?? card.hostAddress
-            let send = Date().timeIntervalSince(lastSent) >= 3
-            if send { lastSent = Date() }
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<DSConsolePowerState?, Error> in
-                Result {
-                    if send { try DSConsoleBeaconScanner.sendWakeupSignal(hostAddress: host, registKey: registKey, isPS5: isPS5) }
-                    return DSConsoleBeaconScanner.queryState(hostAddress: host, isPS5: isPS5, timeout: 1)
+        var sawAnswer = false, sawStandby = false, starting = false, signals = 0
+        while true {
+            if Task.isCancelled { return (.failed(""), nil, false) }
+            let (hosts, _) = await reachableAddresses(of: card, paired: paired)
+            let answers = await Self.probe(hosts, isPS5: isPS5)
+            if Task.isCancelled { return (.failed(""), nil, false) }
+            let elapsed = Int(Date().timeIntervalSince(start))
+            if let host = Self.awakeHost(in: answers) {
+                let route = Self.isPrivateIPv4(host) ? "réseau local" : "adresse publique"
+                telemetryLogger.info(signals == 0 ? "\(card.title) déjà allumée (\(route))" : "\(card.title) réveillée en \(elapsed) s (\(route))", subsystem: "Discovery")
+                return (.awake, host, signals == 0)
+            }
+            let state = answers.compactMap(\.state).first
+            if state != nil { sawAnswer = true }
+            if state == .standby { sawStandby = true }
+            // In rest mode, then silent: the console is starting up.
+            if sawStandby, state == nil, lastState == nil, !starting {
+                starting = true
+                telemetryLogger.info("\(card.title) a quitté le mode repos après \(elapsed) s : démarrage en cours", subsystem: "Discovery")
+                if wakingConsoleID == card.id { statusMessage = L("%@ démarre, encore un instant…", card.title) }
+            }
+            lastState = state
+            let blind = !sawAnswer && hosts.contains { !Self.isPrivateIPv4($0) }
+            guard Date().timeIntervalSince(start) < Self.wakeTimeout(starting: starting, blind: blind) else { break }
+
+            if state != .unknown, Date().timeIntervalSince(lastSent) >= 3 {
+                lastSent = Date()
+                if signals == 0 {
+                    telemetryLogger.info("Réveil de \(card.title) (\(isPS5 ? "PS5" : "PS4"), \(state == .standby ? "en mode repos" : "pas de réponse"))", subsystem: "Discovery")
+                    if wakingConsoleID == card.id { statusMessage = L("Réveil de %@…", card.title) }
                 }
-            }.value
-            switch result {
-            case .failure(let error): return .failed(error.localizedDescription)
-            case .success(.ready):
-                telemetryLogger.info("\(card.title) réveillée en \(Int(Date().timeIntervalSince(start))) s", subsystem: "Discovery")
-                return .awake
-            case .success(let state):
-                // In rest mode, then silent: the console is starting up.
-                if state == .standby { sawStandby = true }
-                let isStarting = sawStandby && state == nil && lastState == nil
-                lastState = state
-                if isStarting, !starting {
-                    starting = true
-                    telemetryLogger.info("\(card.title) a quitté le mode repos après \(Int(Date().timeIntervalSince(start))) s : démarrage en cours", subsystem: "Discovery")
-                    if wakingConsoleID == card.id { statusMessage = L("%@ démarre, encore un instant…", card.title) }
-                }
+                signals += 1
+                let sent = await Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
+                    Result { for host in hosts { try DSConsoleBeaconScanner.sendWakeupSignal(hostAddress: host, registKey: registKey, isPS5: isPS5) } }
+                }.value
+                if case .failure(let error) = sent { return (.failed(error.localizedDescription), nil, false) }
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        let outcome: WakeOutcome = lastState == .standby ? .ignored : .silent
-        telemetryLogger.warning("\(card.title) : \(outcome == .ignored ? "répond en mode repos mais ignore le signal de réveil" : "ne répond plus")", subsystem: "Discovery")
-        return outcome
+        let outcome: WakeOutcome = lastState == .standby ? .ignored : (lastState == .unknown ? .refusing : .silent)
+        let detail: String
+        switch outcome {
+        case .ignored: detail = "répond en mode repos mais ignore le signal de réveil"
+        case .refusing: detail = "allumée, mais n'accepte pas la lecture à distance"
+        default: detail = "ne répond plus"
+        }
+        telemetryLogger.warning("\(card.title) : \(detail)", subsystem: "Discovery")
+        return (outcome, nil, false)
     }
 
-    /// A PS4 stops answering while it starts, and can take more than a minute to be ready.
-    nonisolated static func wakeTimeout(starting: Bool) -> TimeInterval { starting ? 120 : 45 }
+    /// A PS4 stops answering while it starts, and can take more than a minute to be ready. `blind`: only its
+    /// public address is left, where rest mode and starting look the same.
+    nonisolated static func wakeTimeout(starting: Bool, blind: Bool = false) -> TimeInterval { starting ? 120 : (blind ? 90 : 45) }
 
     static func wakeFailureMessage(_ outcome: WakeOutcome, name: String, isPS5: Bool) -> String? {
         switch outcome {
@@ -655,6 +732,8 @@ public final class AppState: ObservableObject {
             return isPS5
                 ? L("%@ répond, mais refuse de s'allumer. Allumez-la à la main, puis : Paramètres › Système › Économie d'énergie › Fonctions disponibles en mode repos › activez « Rester connecté à Internet » et « Activer l'allumage de la PS5 depuis le réseau ». Si c'est déjà fait, associez-la de nouveau à DualStream.", name)
                 : L("%@ répond, mais refuse de s'allumer. Allumez-la à la main, puis : Paramètres › Paramètres d'économie d'énergie › Définir les fonctions disponibles en mode repos › cochez « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ». Si c'est déjà fait, associez-la de nouveau à DualStream.", name)
+        case .refusing:
+            return L("%@ est allumée, mais n'accepte pas la lecture à distance. Vérifiez qu'elle est activée dans les paramètres de la console, et qu'aucun autre appareil n'est connecté.", name)
         case .silent:
             return L("%@ ne répond pas. Vérifiez qu'elle est en mode repos (voyant orange), pas éteinte, avec « Rester connecté à Internet » activé.", name)
         }
@@ -1221,22 +1300,29 @@ public final class AppState: ObservableObject {
         beaconScanner?.setSweeping(missing && !isStreaming)
     }
 
-    /// A PS4 takes a while to enter rest mode and does not answer meanwhile. If it was just seen on this very
-    /// network, wait for it here and wake it: PSN would refuse it unless it is the account's main PS4.
-    private func playAtLastLocalAddress(_ card: ConsoleCardModel, paired: DSPairedConsole, sighting: LocalSighting) {
+    /// PS4: finds where it answers, at home or through the box, and connects there at once when it is on. It is
+    /// only woken otherwise. PSN comes last, away from home: it only knows the account's main PS4.
+    private func playPS4(_ card: ConsoleCardModel, paired: DSPairedConsole) {
         disconnect(enterStandby: false)
-        beginWaking(card)
+        beginSearching(card)
+        // Perhaps on this network without having been found yet.
+        if !card.isAvailableOnLAN { beaconScanner?.sweepNow() }
         wakeAndPlayTask = Task { @MainActor [weak self] in
-            let network = await Task.detached(priority: .userInitiated) { NetworkFingerprint.current(toward: sighting.host) }.value
-            guard let self, !Task.isCancelled, self.isConnecting else { return }
-            guard sighting.isCurrent(network: network) else {
-                self.lastLocalSighting[paired.serverMAC] = nil
-                self.continuePlay(card)
+            guard let self else { return }
+            let (hosts, atHome) = await self.reachableAddresses(of: card, paired: paired)
+            let answers = await Self.probe(hosts, isPS5: false)
+            guard !Task.isCancelled, self.isConnecting else { return }
+            let answered = answers.contains { $0.state != nil }
+            if Self.awakeHost(in: answers) == nil, !atHome, !answered, self.usesInternetRoute(card) {
+                let registKey = paired.registKey
+                await Task.detached(priority: .userInitiated) {
+                    for host in hosts { try? DSConsoleBeaconScanner.sendWakeupSignal(hostAddress: host, registKey: registKey, isPS5: false) }
+                }.value
+                guard !Task.isCancelled, self.isConnecting else { return }
+                self.connect(to: card)
                 return
             }
-            var local = card
-            local.hostAddress = sighting.host
-            await self.wakeThenConnect(local, paired: paired)
+            await self.wakeThenConnect(card, paired: paired)
         }
     }
 
@@ -1246,15 +1332,8 @@ public final class AppState: ObservableObject {
         // and the reason shows in the main window, as before the pre-play check existed.
         isConnecting = false
 
-        if !card.isPS5, !card.isAvailableOnLAN, let paired = card.pairedConsole,
-           let sighting = lastLocalSighting[paired.serverMAC] {
-            playAtLastLocalAddress(card, paired: paired, sighting: sighting)
-            return
-        }
-        // PS4 away from home with the box set up: go straight through its public address (wake included)
-        // when it answers there. PSN, tried otherwise, only knows the account's main PS4.
-        if !card.isPS5, let paired = card.pairedConsole, hasPublicHost(card) {
-            playThroughPublicAddress(card, paired: paired)
+        if !card.isPS5, let paired = card.pairedConsole {
+            playPS4(card, paired: paired)
             return
         }
         // Over the Internet PSN wakes the console itself when the session starts.
@@ -1264,74 +1343,46 @@ public final class AppState: ObservableObject {
         }
 
         disconnect(enterStandby: false)
-        beginWaking(card)
+        beginSearching(card)
         wakeAndPlayTask = Task { @MainActor [weak self] in
             await self?.wakeThenConnect(card, paired: paired)
         }
     }
 
-    private func beginWaking(_ card: ConsoleCardModel) {
+    /// Shows "Connexion à…"; it only becomes "Réveil de…" once a wake signal is really sent.
+    private func beginSearching(_ card: ConsoleCardModel) {
         wakingConsoleID = card.id
         activeConsoleName = card.title
         lastError = nil
         isConnecting = true
-        statusMessage = L("Réveil de %@…", card.title)
+        statusMessage = L("Connexion à %@…", card.title)
     }
 
     private func wakeThenConnect(_ card: ConsoleCardModel, paired: DSPairedConsole) async {
-        let outcome = await wakeAndWait(card, paired: paired)
+        let (outcome, host, wasAwake) = await wakeAndWait(card, paired: paired)
         guard !Task.isCancelled, wakingConsoleID == card.id else { return } // cancelled by the user
-        if outcome == .awake {
-            statusMessage = L("%@ est prête, connexion…", card.title)
-            // Give the console a moment to open its Remote Play service after waking.
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled, isConnecting else { return }
+        if outcome == .awake, let host {
+            if !wasAwake {
+                statusMessage = L("%@ est prête, connexion…", card.title)
+                // Give the console a moment to open its Remote Play service after waking.
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled, isConnecting else { return }
+            }
             wakingConsoleID = nil
-            let fresh = consoleCards.first { $0.pairedConsole?.serverMAC == paired.serverMAC && $0.isAvailableOnLAN } ?? card
-            connectDirectly(to: fresh, paired: paired)
+            var target = consoleCards.first { $0.pairedConsole?.serverMAC == paired.serverMAC } ?? card
+            target.hostAddress = host
+            connectDirectly(to: target, paired: paired)
             return
         }
+        let psnReason = psnFailureDetail
+        psnFailureDetail = nil
         wakingConsoleID = nil
         isConnecting = false
-        lastError = Self.wakeFailureMessage(outcome, name: card.title, isPS5: card.isPS5)
-        statusMessage = L("Réveil impossible")
-    }
-
-    private func playThroughPublicAddress(_ card: ConsoleCardModel, paired: DSPairedConsole) {
-        disconnect(enterStandby: false)
-        activeConsoleName = card.title
-        lastError = nil
-        isConnecting = true
-        statusMessage = L("Connexion à %@…", card.title)
-        // Perhaps at home after all: look for it here while asking its public address.
-        beaconScanner?.sweepNow()
-        let host = card.hostAddress, registKey = paired.registKey
-        wakeAndPlayTask = Task { @MainActor [weak self] in
-            let state = await Task.detached(priority: .userInitiated) { () -> DSConsolePowerState? in
-                let state = DSConsoleBeaconScanner.queryState(hostAddress: host, isPS5: false, timeout: 3)
-                // No answer: the reply may be filtered while the signal still gets through.
-                if state == nil { try? DSConsoleBeaconScanner.sendWakeupSignal(hostAddress: host, registKey: registKey, isPS5: false) }
-                return state
-            }.value
-            guard let self, !Task.isCancelled, self.isConnecting else { return }
-            // Found on this network meanwhile (app just opened at home): play locally.
-            if let local = self.consoleCards.first(where: {
-                $0.pairedConsole?.serverMAC == paired.serverMAC && $0.isAvailableOnLAN && Self.isPrivateIPv4($0.hostAddress)
-            }) {
-                self.continuePlay(local)
-                return
-            }
-            self.telemetryLogger.info("PS4 par son adresse publique : \(state.map { "\($0)" } ?? "pas de réponse")", subsystem: "Discovery")
-            switch state {
-            case .standby:
-                self.beginWaking(card)
-                await self.wakeThenConnect(card, paired: paired)
-            case .ready:
-                self.connectDirectly(to: card, paired: paired)
-            default:
-                self.connect(to: card)
-            }
+        lastError = Self.wakeFailureMessage(outcome, name: card.title, isPS5: card.isPS5).map { message in
+            guard let psnReason, !psnReason.isEmpty else { return message }
+            return message + "\n" + L("Via PSN : %@", psnReason)
         }
+        statusMessage = L("Réveil impossible")
     }
 
     // MARK: - Pairing & Manual Endpoints
@@ -2064,9 +2115,12 @@ public final class AppState: ObservableObject {
                 telemetryLogger.warning("PS4 via PSN impossible (\(psnReason)) : essai par l'adresse publique", subsystem: "Session")
                 disconnect(enterStandby: false)
                 psnFailureDetail = psnReason
-                directPublicAttemptCardID = card.id
+                beginSearching(card)
                 statusMessage = L("PSN n'a pas pu joindre la PS4, essai par son adresse publique…")
-                startSession(card: card, paired: paired, internetTarget: nil)
+                // It may still be starting after the wake signal: wait for it instead of failing at once.
+                wakeAndPlayTask = Task { @MainActor [weak self] in
+                    await self?.wakeThenConnect(card, paired: paired)
+                }
                 return
             }
             directFallbackCardID = nil

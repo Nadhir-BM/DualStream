@@ -32,6 +32,8 @@ final class NetworkFingerprintTests: XCTestCase {
         let route = run("/sbin/route", ["-n", "get", "default"])
         guard let gwLine = route.split(separator: "\n").first(where: { $0.contains("gateway:") }) else { throw XCTSkip("no IPv4 default route") }
         let gateway = gwLine.split(separator: " ").last.map(String.init) ?? ""
+        // Phone hotspots on IPv6-only mobile networks (464XLAT): macOS keeps no IPv4 identity for them.
+        try XCTSkipIf(gateway.hasPrefix("192.0.0."), "IPv6-only network")
         guard let signature = NetworkFingerprint.networkSignature(interface: nil) else { return XCTFail("no network signature") }
         XCTAssertTrue(signature.contains("IPv4.Router=\(gateway)"), signature)
 

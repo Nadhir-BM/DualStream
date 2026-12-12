@@ -59,6 +59,49 @@ final class RemoteAccessTests: XCTestCase {
         XCTAssertEqual(DSConsoleBeaconScanner.hosts(address: me, mask: 0xFFFF_FFFF), [])
     }
 
+    func testConsoleAlreadyOnIsNotWoken() {
+        typealias Answer = AppState.HostAnswer
+        let home = "192.168.1.2", box = "203.0.113.5"
+        XCTAssertEqual(AppState.awakeHost(in: [Answer(host: home, state: .ready), Answer(host: box, state: .ready)]), home, "local first")
+        XCTAssertEqual(AppState.awakeHost(in: [Answer(host: home, state: nil), Answer(host: box, state: .ready)]), box,
+                       "the Wi-Fi hides the console but the box reaches it")
+        XCTAssertNil(AppState.awakeHost(in: [Answer(host: home, state: .standby), Answer(host: box, state: nil)]))
+    }
+
+    func testConnectionProbe() throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = UInt16(9295).bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        XCTAssertFalse(DSConsoleBeaconScanner.acceptsConnections(hostAddress: "127.0.0.1"), "closed: rest mode")
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        try XCTSkipIf(bound != 0 || listen(fd, 1) != 0, "port 9295 in use")
+        XCTAssertTrue(DSConsoleBeaconScanner.acceptsConnections(hostAddress: "127.0.0.1"), "open: on")
+    }
+
+    func testControlChannelRetriesARefusedConnection() throws {
+        let port: UInt16 = 49_871
+        XCTAssertThrowsError(try DSControlChannel.openSocket(host: "127.0.0.1", port: port, retryUntil: Date()) { false }, "still refused")
+        let server = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(server) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            _ = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            listen(server, 1)
+        }
+        let fd = try DSControlChannel.openSocket(host: "127.0.0.1", port: port, retryUntil: Date().addingTimeInterval(5)) { false }
+        close(fd)
+    }
+
     func testWaitsForAConsoleThatIsStarting() {
         XCTAssertGreaterThan(AppState.wakeTimeout(starting: true), 75, "a PS4 was measured ready after about 60 s")
         XCTAssertLessThan(AppState.wakeTimeout(starting: false), 60)

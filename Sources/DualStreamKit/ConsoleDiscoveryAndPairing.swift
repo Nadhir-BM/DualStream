@@ -257,6 +257,33 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         return nil
     }
 
+    /// True when the console accepts Remote Play connections (TCP 9295, or its forwarded port): it is then on.
+    /// In rest mode this port is closed. A PS4 does not answer state requests coming from outside its network,
+    /// so this is the only way to know through a public address. Blocking: call it off the main thread.
+    public static func acceptsConnections(hostAddress: String, timeout: TimeInterval = 1.5) -> Bool {
+        let host = cleanHost(hostAddress)
+        guard !host.isEmpty else { return false }
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_STREAM
+        hints.ai_protocol = IPPROTO_TCP
+        var resPtr: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(DSRemotePortMap.port(9295, host: host)), &hints, &resPtr) == 0, let info = resPtr else { return false }
+        defer { freeaddrinfo(resPtr) }
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        if Darwin.connect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0 { return true }
+        guard errno == EINPROGRESS else { return false }
+        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard Darwin.poll(&pfd, 1, Int32(timeout * 1000)) > 0 else { return false }
+        var err: Int32 = 0
+        var len = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 else { return false }
+        return err == 0
+    }
+
     /// RFC 1918 / link-local IPv4 address.
     static func isPrivateIPv4(_ ip: String) -> Bool {
         let p = ip.split(separator: ".").compactMap { Int($0) }

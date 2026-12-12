@@ -199,94 +199,79 @@ internal final class DSControlChannel: @unchecked Sendable {
         }
 
         let targetPort = DSRemotePortMap.port(Self.port, host: hostAddress)
-        var hints = addrinfo()
-        hints.ai_family = AF_UNSPEC
-        hints.ai_socktype = SOCK_STREAM
-        hints.ai_protocol = IPPROTO_TCP
-        var resPtr: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(hostAddress, String(targetPort), &hints, &resPtr) == 0,
-              let info = resPtr else {
-            stop()
-            throw DualStreamError.networkFailure("Hôte de contrôle introuvable : \(hostAddress)")
-        }
-        defer { freeaddrinfo(resPtr) }
-
-        let fd = Darwin.socket(info.pointee.ai_family, SOCK_STREAM, IPPROTO_TCP)
-        guard fd >= 0 else {
-            stop()
-            throw DualStreamError.networkFailure("Impossible d'ouvrir le socket TCP \(targetPort)")
-        }
-        ds_tune_control_tcp_socket(fd)
-
-        _ = fcntl(fd, F_SETFL, O_NONBLOCK)
-        let rc = Darwin.connect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen)
-        if rc < 0 && errno != EINPROGRESS {
-            Darwin.close(fd)
-            stop()
-            throw DualStreamError.networkFailure("Connexion de contrôle refusée sur \(hostAddress):\(targetPort)")
-        }
-
-        var wpfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-        guard Darwin.poll(&wpfd, 1, 5000) > 0, (wpfd.revents & Int16(POLLOUT)) != 0 else {
-            Darwin.close(fd)
-            stop()
-            throw DualStreamError.timeout("Délai dépassé sur le canal de contrôle \(targetPort)")
-        }
-
-        var soErr: Int32 = 0
-        var soLen = socklen_t(MemoryLayout<Int32>.size)
-        _ = getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen)
-        guard soErr == 0 else {
-            Darwin.close(fd)
-            stop()
-            throw DualStreamError.networkFailure("Erreur socket contrôle (\(soErr))")
-        }
-
-        let curFlags = fcntl(fd, F_GETFL, 0)
-        _ = fcntl(fd, F_SETFL, curFlags & ~O_NONBLOCK)
-        var sndTimeout = timeval(tv_sec: 2, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTimeout, socklen_t(MemoryLayout<timeval>.size))
-
-        let stoppedNow = lock.withLock { () -> Bool in
-            if stopping { return true }
-            socketFD = fd
-            return false
-        }
-        if stoppedNow {
-            Darwin.close(fd)
-            throw DualStreamError.canceled
-        }
-
+        // Built once: its encrypted fields use the first counters of the session, so a new try sends the same bytes.
         let httpReq = try sendLock.withLock {
             try buildControlRequestLocked(hostHeader: Self.formatHTTPAuthority(host: hostAddress, port: targetPort))
         }
-        try sendLock.withLock {
-            try sendAllLocked(Data(httpReq.utf8))
-        }
 
         var initialBuffer = Data()
-        var chunk = [UInt8](repeating: 0, count: 1024)
         var headerEndOffset: Int?
-        let deadline = DispatchTime.now().uptimeNanoseconds &+ 5_000_000_000
         let delimiter = Data("\r\n\r\n".utf8)
-
+        // Right after the previous connection (nonce request), a PS4 can refuse the next one or drop it at
+        // once: try again for a few seconds, as long as it did not answer anything.
+        let retryDeadline = Date().addingTimeInterval(6)
         while true {
-            let now = DispatchTime.now().uptimeNanoseconds
-            guard now < deadline else { break }
-            var rpfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let prc = Darwin.poll(&rpfd, 1, 1000)
-            if prc < 0 {
-                if errno == EINTR { continue }
-                break
+            let fd: Int32
+            do {
+                fd = try Self.openSocket(host: hostAddress, port: targetPort, retryUntil: retryDeadline) { [weak self] in
+                    guard let self else { return true }
+                    return self.lock.withLock { self.stopping }
+                }
+            } catch {
+                stop()
+                throw error
             }
-            if prc == 0 { continue }
-            let n = chunk.withUnsafeMutableBytes { Darwin.recv(fd, $0.baseAddress, $0.count, 0) }
-            guard n > 0 else { break }
-            initialBuffer.append(contentsOf: chunk.prefix(n))
-            if let range = initialBuffer.range(of: delimiter) {
-                headerEndOffset = range.upperBound
-                break
+            let stoppedNow = lock.withLock { () -> Bool in
+                if stopping { return true }
+                socketFD = fd
+                return false
             }
+            if stoppedNow {
+                Darwin.close(fd)
+                throw DualStreamError.canceled
+            }
+
+            var dropped = false
+            do {
+                try sendLock.withLock { try sendAllLocked(Data(httpReq.utf8)) }
+            } catch {
+                dropped = true
+            }
+
+            var chunk = [UInt8](repeating: 0, count: 1024)
+            let deadline = DispatchTime.now().uptimeNanoseconds &+ 5_000_000_000
+            while !dropped {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now < deadline else { break }
+                var rpfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                let prc = Darwin.poll(&rpfd, 1, 1000)
+                if prc < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                if prc == 0 { continue }
+                let n = chunk.withUnsafeMutableBytes { Darwin.recv(fd, $0.baseAddress, $0.count, 0) }
+                guard n > 0 else {
+                    dropped = initialBuffer.isEmpty
+                    break
+                }
+                initialBuffer.append(contentsOf: chunk.prefix(n))
+                if let range = initialBuffer.range(of: delimiter) {
+                    headerEndOffset = range.upperBound
+                    break
+                }
+            }
+
+            guard dropped, Date() < retryDeadline else { break }
+            let cancelled = lock.withLock { () -> Bool in
+                if stopping { return true }
+                socketFD = -1
+                return false
+            }
+            guard !cancelled else { throw DualStreamError.canceled }
+            Darwin.close(fd)
+            logger?.log(.info, category: "Control", "Canal de contrôle fermé aussitôt par la console, nouvelle tentative…")
+            Thread.sleep(forTimeInterval: 0.3)
         }
 
         guard let bodyStart = headerEndOffset,
@@ -318,6 +303,58 @@ internal final class DSControlChannel: @unchecked Sendable {
             thread.start()
         } else {
             throw DualStreamError.canceled
+        }
+    }
+
+    /// Connected, blocking TCP socket. A refused connection is tried again until `retryUntil`; no answer at all
+    /// fails after 5 s.
+    static func openSocket(host: String, port: UInt16, retryUntil: Date, isCancelled: () -> Bool) throws -> Int32 {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        hints.ai_protocol = IPPROTO_TCP
+        var resPtr: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, String(port), &hints, &resPtr) == 0, let info = resPtr else {
+            throw DualStreamError.networkFailure("Hôte de contrôle introuvable : \(host)")
+        }
+        defer { freeaddrinfo(resPtr) }
+
+        while true {
+            guard !isCancelled() else { throw DualStreamError.canceled }
+            let fd = Darwin.socket(info.pointee.ai_family, SOCK_STREAM, IPPROTO_TCP)
+            guard fd >= 0 else {
+                throw DualStreamError.networkFailure("Impossible d'ouvrir le socket TCP \(port)")
+            }
+            ds_tune_control_tcp_socket(fd)
+            _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+
+            var failure: Int32 = 0
+            if Darwin.connect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen) < 0 {
+                failure = errno
+                if failure == EINPROGRESS {
+                    var wpfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    guard Darwin.poll(&wpfd, 1, 5000) > 0 else {
+                        Darwin.close(fd)
+                        throw DualStreamError.timeout("Délai dépassé sur le canal de contrôle \(port)")
+                    }
+                    var len = socklen_t(MemoryLayout<Int32>.size)
+                    failure = 0
+                    _ = getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &len)
+                    // Closed by the other side before the error could be read.
+                    if failure == 0, (wpfd.revents & Int16(POLLOUT)) == 0 { failure = ECONNRESET }
+                }
+            }
+            if failure == 0 {
+                _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK)
+                var sndTimeout = timeval(tv_sec: 2, tv_usec: 0)
+                _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sndTimeout, socklen_t(MemoryLayout<timeval>.size))
+                return fd
+            }
+            Darwin.close(fd)
+            guard Date() < retryUntil else {
+                throw DualStreamError.networkFailure("Connexion de contrôle refusée sur \(host):\(port) (\(String(cString: strerror(failure))))")
+            }
+            Thread.sleep(forTimeInterval: 0.3)
         }
     }
 
@@ -1611,7 +1648,12 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         var announced = false
         while true {
             do {
-                return try attempt()
+                do {
+                    return try attempt()
+                } catch DualStreamError.timeout(let detail) where announced {
+                    // While it closes the previous session, the console may also leave a request unanswered.
+                    throw ConsoleBusyError(message: detail)
+                }
             } catch let busy as ConsoleBusyError {
                 guard Date() < deadline, !checkStopped() else {
                     throw DualStreamError.handshakeFailed(busy.message)
@@ -1679,6 +1721,11 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                     throw ConsoleBusyError(message: err.localizedDescription)
                 }
                 throw err
+            }
+
+            // Connection closed without a word: the console is still closing the previous session.
+            guard !respData.isEmpty else {
+                throw ConsoleBusyError(message: "Réponse d'initialisation console invalide")
             }
 
             let headSlice: Data
