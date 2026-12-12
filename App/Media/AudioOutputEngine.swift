@@ -75,12 +75,39 @@ public final class AudioOutputEngine: @unchecked Sendable {
     private static let maxRateDeviation = 0.006
     private static let maxDelaySeconds = 0.30
 
-    public init() {
+    // MARK: Output device tracking
+    /// macOS's default output device (replaceable in tests).
+    private let outputDevice: @Sendable () -> AudioDeviceID?
+    /// Restarts of the audio graph run one at a time, here.
+    private let graphQueue = DispatchQueue(label: "com.nadhir.dualstream.audio-graph", qos: .userInteractive)
+    private let restartToken = OSAllocatedUnfairLock(initialState: 0)
+    private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
+    private static let defaultOutputAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+
+    public convenience init() {
+        self.init(outputDevice: { AudioOutputDeviceInfo.defaultDeviceID() })
+    }
+
+    init(outputDevice: @escaping @Sendable () -> AudioDeviceID?) {
+        self.outputDevice = outputDevice
         lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
         lock.initialize(to: os_unfair_lock())
+        // `AVAudioEngineConfigurationChange` does not tell about every change of the default output: follow it.
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.defaultOutputChanged() }
+        var address = Self.defaultOutputAddress
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, graphQueue, listener) == noErr {
+            defaultDeviceListener = listener
+        }
     }
 
     deinit {
+        if let defaultDeviceListener {
+            var address = Self.defaultOutputAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, graphQueue, defaultDeviceListener)
+        }
         stop()
         lock.deinitialize(count: 1)
         lock.deallocate()
@@ -146,18 +173,23 @@ public final class AudioOutputEngine: @unchecked Sendable {
             state = JitterEstimatorState()
         }
 
-        startAudioGraph(channels: ch, sampleRate: sr)
+        if !startAudioGraph(channels: ch, sampleRate: sr) { scheduleRestart(attempt: 1) }
     }
 
-    private func startAudioGraph(channels ch: Int, sampleRate sr: Double) {
+    private func startAudioGraph(channels ch: Int, sampleRate sr: Double) -> Bool {
         guard let format = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: sr,
             channels: AVAudioChannelCount(ch),
             interleaved: false
-        ) else { return }
+        ) else { return false }
 
         let audioEngine = AVAudioEngine()
+        // Play on the device that is the default one right now.
+        if var device = outputDevice(), let unit = audioEngine.outputNode.audioUnit, Self.device(of: audioEngine) != device {
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                 &device, UInt32(MemoryLayout<AudioDeviceID>.size))
+        }
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
             guard let self else { return noErr }
             self.render(into: UnsafeMutableAudioBufferListPointer(audioBufferList), frames: Int(frameCount))
@@ -172,7 +204,7 @@ public final class AudioOutputEngine: @unchecked Sendable {
             object: audioEngine,
             queue: nil
         ) { [weak self] _ in
-            self?.handleAudioDeviceChange()
+            self?.scheduleRestart()
         }
 
         do {
@@ -197,30 +229,77 @@ public final class AudioOutputEngine: @unchecked Sendable {
             if let staleObserver { NotificationCenter.default.removeObserver(staleObserver) }
             if let staleEngine, staleEngine !== audioEngine { staleEngine.stop() }
             if staleEngine === audioEngine { audioEngine.stop() }
+            return true
         } catch {
             NotificationCenter.default.removeObserver(observer)
+            return false
         }
     }
 
-    private func handleAudioDeviceChange() {
-        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            guard let self else { return }
-            os_unfair_lock_lock(self.lock)
-            let active = self.isActive
-            let ch = self.channels
-            let sr = self.sampleRate
-            let oldEng = self.engine
-            let oldObs = self.configObserver
-            self.engine = nil
-            self.sourceNode = nil
-            self.configObserver = nil
-            os_unfair_lock_unlock(self.lock)
+    private static func device(of engine: AVAudioEngine) -> AudioDeviceID? {
+        guard let unit = engine.outputNode.audioUnit else { return nil }
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, &size) == noErr,
+              device != 0 else { return nil }
+        return device
+    }
 
-            if let oldObs { NotificationCenter.default.removeObserver(oldObs) }
-            oldEng?.stop()
-            guard active else { return }
-            self.startAudioGraph(channels: ch, sampleRate: sr)
+    /// Device the game sound is being played on (nil: not playing).
+    var activeDevice: AudioDeviceID? {
+        os_unfair_lock_lock(lock)
+        let current = engine
+        os_unfair_lock_unlock(lock)
+        guard let current, current.isRunning else { return nil }
+        return Self.device(of: current)
+    }
+
+    /// macOS's default output changed (menu bar, System Settings, headphones plugged in or disconnected…).
+    func defaultOutputChanged() {
+        NotificationCenter.default.post(name: .defaultAudioOutputChanged, object: nil)
+        os_unfair_lock_lock(lock)
+        let active = isActive
+        os_unfair_lock_unlock(lock)
+        guard active, let wanted = outputDevice(), activeDevice != wanted else { return }
+        scheduleRestart()
+    }
+
+    /// One change sends several notifications: only the last one restarts the sound. A device that has just
+    /// been connected may not be ready yet: try again for about 10 s.
+    private func scheduleRestart(attempt: Int = 0) {
+        let token = restartToken.withLock { $0 += 1; return $0 }
+        let delay = attempt == 0 ? 0.1 : min(2, 0.25 * Double(attempt))
+        graphQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.restartToken.withLock({ $0 == token }) else { return }
+            if !self.restartAudioGraph(), attempt < 10 { self.scheduleRestart(attempt: attempt + 1) }
         }
+    }
+
+    /// False when the sound should be playing but could not be started.
+    private func restartAudioGraph() -> Bool {
+        os_unfair_lock_lock(lock)
+        let active = isActive
+        let ch = channels
+        let sr = sampleRate
+        let oldEng = engine
+        let oldObs = configObserver
+        engine = nil
+        sourceNode = nil
+        configObserver = nil
+        os_unfair_lock_unlock(lock)
+
+        if let oldObs { NotificationCenter.default.removeObserver(oldObs) }
+        oldEng?.stop()
+        guard active else { return true }
+
+        // Drop what queued up meanwhile: the new device starts in sync with the picture.
+        os_unfair_lock_lock(lock)
+        readFrame = writeFrame
+        readFrac = 0
+        fillFrames = 0
+        playing = false
+        os_unfair_lock_unlock(lock)
+        return startAudioGraph(channels: ch, sampleRate: sr)
     }
 
     public func enqueuePCM(samples: UnsafePointer<Int16>, sampleCount: Int) {
@@ -592,6 +671,11 @@ public struct HeadphoneCrossfeed: Sendable {
     }
 }
 
+extension Notification.Name {
+    /// macOS's default audio output changed. Posted on a background queue.
+    static let defaultAudioOutputChanged = Notification.Name("com.nadhir.dualstream.defaultAudioOutputChanged")
+}
+
 /// Current macOS output device, for the Audio settings page.
 public struct AudioOutputDeviceInfo: Equatable, Sendable {
     public var name: String
@@ -600,7 +684,7 @@ public struct AudioOutputDeviceInfo: Equatable, Sendable {
     /// Output latency macOS reports for it (device + safety offset), in milliseconds.
     public var reportedLatencyMs: Double
 
-    public static func current() -> AudioOutputDeviceInfo? {
+    static func defaultDeviceID() -> AudioDeviceID? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
@@ -608,6 +692,11 @@ public struct AudioOutputDeviceInfo: Equatable, Sendable {
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
               device != 0 else { return nil }
+        return device
+    }
+
+    public static func current() -> AudioOutputDeviceInfo? {
+        guard let device = defaultDeviceID() else { return nil }
 
         var nameAddress = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName,
                                                      mScope: kAudioObjectPropertyScopeGlobal,

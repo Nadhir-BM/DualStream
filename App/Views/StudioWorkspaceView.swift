@@ -1171,6 +1171,10 @@ public struct StudioWorkspaceView: View {
             microphones = MicrophoneCaptureEngine.availableInputDevices()
             audioOutput = AudioOutputDeviceInfo.current()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .defaultAudioOutputChanged).receive(on: DispatchQueue.main)) { _ in
+            audioOutput = AudioOutputDeviceInfo.current()
+            microphones = MicrophoneCaptureEngine.availableInputDevices()
+        }
     }
 
     // MARK: - 3b. Réseau
