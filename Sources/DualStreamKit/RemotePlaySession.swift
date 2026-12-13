@@ -1599,7 +1599,12 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             throw DualStreamError.invalidState("Canal de contrôle absent")
         }
         logger.log(.info, category: "Internet", "Ouverture du canal vidéo…")
-        let fd = try connection.punchDataHole()
+        let fd: Int32
+        do {
+            fd = try connection.punchDataHole()
+        } catch DualStreamError.timeout {
+            throw DualStreamError.timeout("La console n'a pas ouvert le canal vidéo. Elle ferme peut-être encore une partie précédente : attendez une minute, puis réessayez.")
+        }
         var handedOff = false
         defer {
             if !handedOff && fd >= 0 {

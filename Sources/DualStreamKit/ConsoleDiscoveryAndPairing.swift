@@ -88,8 +88,8 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         sendProbeBurst()
     }
 
-    /// Also ask every host of the local network directly, at each search for 15 s then every 10 s: many Wi-Fi networks do not deliver the
-    /// broadcast search to the consoles. Turned off once every known console was found, and during a game.
+    /// Also ask every host of the local network directly: many Wi-Fi networks do not deliver the broadcast search
+    /// to the consoles. Turned off once every known console was found, and during a game.
     public func setSweeping(_ on: Bool) {
         lock.withLock { sweeping = on }
     }
@@ -98,6 +98,21 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
     public func sweepNow() {
         lock.withLock { lastSweep = .distantPast; sweepCount = 0; sweeping = true }
         sendProbeBurst()
+    }
+
+    /// The Mac joined a network: look for the consoles there as at launch (unless that is already going on).
+    public func restartSweep() {
+        lock.withLock {
+            guard sweepCount >= 6 else { return }
+            lastSweep = .distantPast
+            sweepCount = 0
+        }
+    }
+
+    /// At each search for 15 s, every 10 s for a minute, then once a minute: a console that is not here (another
+    /// home, a hotel network) must not keep the Mac sending hundreds of packets for hours.
+    static func sweepInterval(after count: Int) -> TimeInterval {
+        count < 6 ? 2 : (count < 12 ? 10 : 60)
     }
 
     public func start() {
@@ -461,7 +476,7 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         }
 
         let sweep = lock.withLock { () -> Bool in
-            guard sweeping, Date().timeIntervalSince(lastSweep) >= (sweepCount < 6 ? 2 : 10) else { return false }
+            guard sweeping, Date().timeIntervalSince(lastSweep) >= Self.sweepInterval(after: sweepCount) else { return false }
             lastSweep = Date()
             sweepCount += 1
             return true

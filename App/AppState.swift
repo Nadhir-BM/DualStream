@@ -233,7 +233,7 @@ public final class AppState: ObservableObject {
             // Runs on the main queue: close the session before the Mac goes to sleep, not after it
             // wakes up (a queued Task could run too late and leave a dead session on screen).
             guard let self, self.isStreaming || self.isConnecting else { return }
-            self.disconnect(enterStandby: false)
+            self.disconnect(enterStandby: false, waitUntilClosed: true)
         }
         powerManager.onSystemDidWake = { [weak self] in
             Task { @MainActor [weak self] in
@@ -296,6 +296,7 @@ public final class AppState: ObservableObject {
                     }
                 }
                 if self.isExpensiveNetwork != expensive { self.isExpensiveNetwork = expensive }
+                if online { self.beaconScanner?.restartSweep() }
                 // New network (other place, hotspot…): refresh the PSN console list.
                 if online, signature != self.lastNetworkSignature {
                     let first = self.lastNetworkSignature == nil
@@ -396,7 +397,7 @@ public final class AppState: ObservableObject {
     public func shutdownForTermination() {
         settings.flushPendingPersistence()
         discordPresence.shutdown()
-        disconnect(enterStandby: false)
+        disconnect(enterStandby: false, waitUntilClosed: true)
         beaconScanner?.stop()
         beaconScanner = nil
         pathMonitor.cancel()
@@ -703,7 +704,16 @@ public final class AppState: ObservableObject {
                 }
                 signals += 1
                 let sent = await Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
-                    Result { for host in hosts { try DSConsoleBeaconScanner.sendWakeupSignal(hostAddress: host, registKey: registKey, isPS5: isPS5) } }
+                    // One address that cannot be used (a name that no longer resolves…) must not stop the others.
+                    var failure: Error?, reached = false
+                    for host in hosts {
+                        do {
+                            try DSConsoleBeaconScanner.sendWakeupSignal(hostAddress: host, registKey: registKey, isPS5: isPS5)
+                            reached = true
+                        } catch { failure = error }
+                    }
+                    if !reached, let failure { return .failure(failure) }
+                    return .success(())
                 }.value
                 if case .failure(let error) = sent { return (.failed(error.localizedDescription), nil, false) }
             }
@@ -1765,7 +1775,9 @@ public final class AppState: ObservableObject {
         session.start()
     }
 
-    public func disconnect(enterStandby: Bool = false) {
+    /// `waitUntilClosed`: the app is quitting or the Mac is going to sleep. The console (and PSN) must be told
+    /// before that: otherwise they keep the session open and refuse the next ones for a while.
+    public func disconnect(enterStandby: Bool = false, waitUntilClosed: Bool = false) {
         wakeAndPlayTask?.cancel()
         wakeAndPlayTask = nil
         internetWakeTask?.cancel()
@@ -1784,7 +1796,7 @@ public final class AppState: ObservableObject {
         dualSenseMuteButton.stop()
         if let session = activeSession {
             activeSession = nil
-            session.stop(enterConsoleStandby: enterStandby)
+            session.stop(enterConsoleStandby: enterStandby, synchronous: waitUntilClosed)
         }
 
         micEngine.stop()

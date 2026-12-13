@@ -196,12 +196,13 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
 
     /// Asks PSN to wake the console's remote play service and waits for it to join the session.
     func startSession() throws {
-        if isPS5 {
-            try sendPS5RemotePlayCommand()
-        } else {
-            try wakeMainPS4()
+        func askConsole() throws {
+            if isPS5 { try sendPS5RemotePlayCommand() } else { try wakeMainPS4() }
         }
+        try askConsole()
 
+        // A console in rest mode can need about 30 s to start and join: ask once more before giving up.
+        var asked = 1
         var consoleJoined = false, gotCustomData = false
         while !(consoleJoined && gotCustomData) {
             let notif: DSPSNNotification
@@ -211,11 +212,16 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
                     timeout: Self.sessionTimeout,
                     what: "la réponse de la console"
                 )
+            } catch DualStreamError.timeout where asked < 2 {
+                asked += 1
+                logger?.log(.info, category: "Internet", "Pas encore de réponse de la console via PSN, nouvelle demande…")
+                try askConsole()
+                continue
             } catch DualStreamError.timeout {
                 let label = isPS5 ? "PS5" : "PS4"
                 throw DualStreamError.timeout(isPS5
-                    ? "La \(label) n'a pas répondu via PSN (30 s). Vérifiez qu'elle est allumée ou en mode repos avec « Rester connecté à Internet », et que la lecture à distance est activée."
-                    : "La \(label) n'a pas répondu via PSN (30 s). Elle doit être la PS4 principale de ce compte PSN, allumée ou en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ».")
+                    ? "La \(label) n'a pas répondu via PSN (60 s). Vérifiez qu'elle est allumée ou en mode repos avec « Rester connecté à Internet », et que la lecture à distance est activée."
+                    : "La \(label) n'a pas répondu via PSN (60 s). Elle doit être la PS4 principale de ce compte PSN, allumée ou en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ».")
             }
             switch notif.kind {
             case .memberCreated:

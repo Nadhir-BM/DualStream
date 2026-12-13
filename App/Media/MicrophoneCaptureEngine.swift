@@ -40,6 +40,12 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
     /// UID of the device actually captured (nil = the macOS default input).
     private var activeDeviceUID: String?
     private var lastOnFrame: (@Sendable (UnsafeMutablePointer<Int16>) -> Void)?
+    /// The user wants the microphone on (stays true while a device that just changed is being reopened).
+    private var isWanted = false
+    /// Bumped by every start, restart and stop: an older attempt must not turn the microphone back on.
+    private var generation = 0
+    private let startLock = NSLock()
+    private let restartQueue = DispatchQueue(label: "com.nadhir.dualstream.microphone-restart", qos: .userInitiated)
 
     public init() {}
 
@@ -172,20 +178,32 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
         }
 
         guard granted else { return .permissionDenied }
-        lock.withLock { lastOnFrame = onFrame }
-        return startCapture(onFrame: onFrame) ? .started : .hardwareUnavailable
+        let current = lock.withLock { () -> Int in
+            lastOnFrame = onFrame
+            isWanted = true
+            generation += 1
+            return generation
+        }
+        if startCapture(onFrame: onFrame, generation: current) { return .started }
+        lock.withLock { if generation == current { isWanted = false } }
+        return .hardwareUnavailable
     }
 
     /// Captures again with the current options (another microphone chosen). False if it could not start.
     @discardableResult
     public func restartIfCapturing() -> Bool {
-        let (running, onFrame) = lock.withLock { (isCapturing, lastOnFrame) }
-        guard running, let onFrame else { return false }
-        return startCapture(onFrame: onFrame)
+        let (wanted, onFrame, current) = lock.withLock { () -> (Bool, (@Sendable (UnsafeMutablePointer<Int16>) -> Void)?, Int) in
+            if isWanted { generation += 1 }
+            return (isWanted, lastOnFrame, generation)
+        }
+        guard wanted, let onFrame else { return false }
+        return startCapture(onFrame: onFrame, generation: current)
     }
 
-    private func startCapture(onFrame: @escaping @Sendable (UnsafeMutablePointer<Int16>) -> Void) -> Bool {
-        stop()
+    private func startCapture(onFrame: @escaping @Sendable (UnsafeMutablePointer<Int16>) -> Void, generation current: Int) -> Bool {
+        startLock.lock()
+        defer { startLock.unlock() }
+        teardown()
 
         guard let targetFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
@@ -217,10 +235,15 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
             object: audioEngine,
             queue: nil
         ) { [weak self] _ in
-            self?.handleConfigurationChange(onFrame: onFrame)
+            self?.scheduleRestart()
         }
 
         lock.lock()
+        guard generation == current else { // stopped or restarted meanwhile
+            lock.unlock()
+            NotificationCenter.default.removeObserver(observer)
+            return false
+        }
         self.engine = audioEngine
         self.converter = nil
         self.converterInputSampleRate = 0
@@ -239,23 +262,44 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
 
         do {
             try audioEngine.start()
+            // Stopped while it was starting: nothing may be captured.
+            if lock.withLock({ generation != current }) { teardown(); return false }
             return true
         } catch {
-            stop()
+            teardown()
             return false
         }
     }
 
-    private func handleConfigurationChange(onFrame: @escaping @Sendable (UnsafeMutablePointer<Int16>) -> Void) {
-        let shouldRestart = lock.withLock { isCapturing }
-        guard shouldRestart else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self, self.lock.withLock({ self.isCapturing }) else { return }
-            _ = self.startCapture(onFrame: onFrame)
+    /// The input device changed (headset connected, unplugged…). It may not be ready at once: try for about 10 s.
+    func scheduleRestart(attempt: Int = 0) {
+        let current = lock.withLock { () -> Int? in
+            guard isWanted else { return nil }
+            generation += 1
+            return generation
+        }
+        guard let current else { return }
+        let delay = attempt == 0 ? 0.1 : min(2, 0.25 * Double(attempt))
+        restartQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            let onFrame = self.lock.withLock { self.generation == current && self.isWanted ? self.lastOnFrame : nil }
+            guard let onFrame else { return }
+            if !self.startCapture(onFrame: onFrame, generation: current), attempt < 10,
+               self.lock.withLock({ self.generation == current }) {
+                self.scheduleRestart(attempt: attempt + 1)
+            }
         }
     }
 
     public func stop() {
+        lock.withLock {
+            isWanted = false
+            generation += 1
+        }
+        teardown()
+    }
+
+    private func teardown() {
         lock.lock()
         let eng = engine
         let obs = configObserver

@@ -1,3 +1,4 @@
+import os
 import XCTest
 import Metal
 import simd
@@ -307,13 +308,13 @@ final class NewFeaturesTests: XCTestCase {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
         let reply = Array("HTTP/1.1 620 Server Standby\nhost-id:0123456789AB\nhost-type:PS5\nhost-name:Test\n".utf8)
-        let done = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
-        done.initialize(to: false)
-        defer { done.deallocate() }
+        let done = OSAllocatedUnfairLock(initialState: false)
+        let finished = DispatchSemaphore(value: 0)
         let responder = Thread {
+            defer { finished.signal() }
             var buf = [UInt8](repeating: 0, count: 2048)
             var count = 0
-            while !done.pointee {
+            while !done.withLock({ $0 }) {
                 var from = sockaddr_in()
                 var len = socklen_t(MemoryLayout<sockaddr_in>.size)
                 let n = withUnsafeMutablePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &len) } }
@@ -327,7 +328,8 @@ final class NewFeaturesTests: XCTestCase {
         }
         responder.start()
         let result = try XCTUnwrap(ConnectionQualityTester.probeConsole(host: "127.0.0.1", isPS5: true, count: 20, interval: 0.02, timeout: 0.15))
-        done.pointee = true
+        done.withLock { $0 = true }
+        XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(result.sent, 20)
         XCTAssertEqual(result.received, 16)
         XCTAssertEqual(result.lossRatio, 0.2, accuracy: 1e-9)

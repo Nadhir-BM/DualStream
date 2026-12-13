@@ -623,8 +623,8 @@ public final class UpdateManager: NSObject, ObservableObject {
                     let detach = Process()
                     detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
                     detach.arguments = ["detach", mountPoint.path, "-force", "-quiet"]
-                    try? detach.run()
-                    detach.waitUntilExit()
+                    // Waiting for a tool that could not be started raises an exception.
+                    if (try? detach.run()) != nil { detach.waitUntilExit() }
                 }
 
                 if let mountedApp = findAppBundle(in: mountPoint) {

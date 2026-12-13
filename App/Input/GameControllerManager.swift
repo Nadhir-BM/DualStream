@@ -405,6 +405,11 @@ public final class GameControllerManager: ObservableObject {
             if dualShock.touchpadButton.isPressed {
                 buttons.insert(.touchpad)
             }
+            if dualShock.touchpadPrimary.xAxis.value != 0 || dualShock.touchpadPrimary.yAxis.value != 0 {
+                let px = UInt16(max(0, min(1920, (dualShock.touchpadPrimary.xAxis.value + 1.0) * 0.5 * 1920.0)))
+                let py = UInt16(max(0, min(1079, (1.0 - (dualShock.touchpadPrimary.yAxis.value + 1.0) * 0.5) * 1079.0)))
+                _ = state.beginTouch(x: px, y: py)
+            }
         }
 
         state.buttons = buttons
