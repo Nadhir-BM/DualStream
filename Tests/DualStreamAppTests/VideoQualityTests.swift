@@ -182,9 +182,9 @@ final class FusedPassTests: XCTestCase {
         blit.copy(from: tex, to: out)
         blit.endEncoding()
         cb.commit(); cb.waitUntilCompleted()
-        var v = [Float16](repeating: 0, count: tex.width * tex.height * 4)
+        var v = [UInt16](repeating: 0, count: tex.width * tex.height * 4)
         v.withUnsafeMutableBytes { out.getBytes($0.baseAddress!, bytesPerRow: tex.width * 8, from: MTLRegionMake2D(0, 0, tex.width, tex.height), mipmapLevel: 0) }
-        return v.map { Float($0) }
+        return HalfFloat.decode(v)
     }
 
     /// Conversion + filters in one tiled kernel == conversion, then the separate filter pass (tile edges included).

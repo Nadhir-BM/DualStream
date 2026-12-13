@@ -400,7 +400,7 @@ struct SpatialBoard: View {
         .onAppear {
             withAnimation(.easeOut(duration: 0.55).delay(0.05)) { appeared = true }
         }
-        .onChange(of: hoveredSpotID ?? selectedSpotID) { _, id in retrace(id) }
+        .onValueChange(of: hoveredSpotID ?? selectedSpotID) { id in retrace(id) }
         .onAppear {
             if linkDrawn { linkSpotID = selectedSpotID; linkProgress = 1; appeared = true }
             else if let id = selectedSpotID { retrace(id) }
@@ -599,7 +599,7 @@ struct SpatialBoard: View {
                 return Path(ellipseIn: CGRect(x: anchor.x - r, y: anchor.y - r, width: r * 2, height: r * 2))
             }
             // The keys plus the gap between them, so the whole cross responds.
-            return keys.union(keys.strokedPath(StrokeStyle(lineWidth: 16, lineJoin: .round)))
+            return keys.merged(with: keys.strokedPath(StrokeStyle(lineWidth: 16, lineJoin: .round)))
         case "lstick": return g.path(of: .l3)
         case "rstick": return g.path(of: .r3)
         default:
@@ -607,7 +607,7 @@ struct SpatialBoard: View {
             // The button's own outline, widened a little so small buttons stay easy to hit.
             let b = zone.boundingRect
             let margin: CGFloat = min(b.width, b.height) < 44 ? 18 : 8
-            return zone.union(zone.strokedPath(StrokeStyle(lineWidth: margin, lineJoin: .round)))
+            return zone.merged(with: zone.strokedPath(StrokeStyle(lineWidth: margin, lineJoin: .round)))
         }
     }
 

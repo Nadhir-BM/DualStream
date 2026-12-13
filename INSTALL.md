@@ -6,7 +6,7 @@ It takes about 5 minutes, and you only do it once.
 
 ## What you need
 
-- A **Mac with Apple silicon** (M1, M2, M3 or M4) running **macOS 14 Sonoma** or later.
+- A **Mac with Apple silicon** (M1 or later) or an **Intel Mac** (2017 or later), running **macOS 13 Ventura** or later.
 - A **PS5 or PS4** on the same network as the Mac, or reachable over the Internet.
 - A **PlayStation Network account** (the one used on the console).
 - A controller, or just your keyboard and mouse.

@@ -1826,31 +1826,56 @@ struct PresentationScheduler {
 }
 
 /// CADisplayLink keeps a strong reference to its target: this one forwards weakly.
-private final class DisplayLinkProxy: NSObject, CAMetalDisplayLinkDelegate {
+private final class DisplayLinkProxy: NSObject {
     weak var owner: MetalVideoPresenter?
-    @objc func tick(_ link: CADisplayLink) { owner?.displayLinkTick(link) }
+    @available(macOS 14.0, *)
+    @objc func tick(_ link: CADisplayLink) { owner?.vsyncTick(timestamp: link.timestamp, target: link.targetTimestamp) }
+}
+
+@available(macOS 14.0, *)
+extension DisplayLinkProxy: CAMetalDisplayLinkDelegate {
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
         owner?.metalDisplayLinkTick(update)
     }
 }
 
-/// The clock that drives presentation: a late-latch CADisplayLink (default), or the CAMetalDisplayLink used
-/// before (fallback when AppKit gives no display link, and for A/B measurements).
-private enum PresentationLink {
-    case lateLatch(CADisplayLink)
-    case metal(CAMetalDisplayLink)
+/// The clock that drives presentation: a late-latch CADisplayLink (default), the CAMetalDisplayLink used
+/// before (fallback when AppKit gives no display link, and for A/B measurements), or CoreVideo's on macOS 13.
+private struct PresentationLink {
+    let object: AnyObject
+    var isFormerClock = false
+    let add: (RunLoop) -> Void
+    let invalidate: () -> Void
+    /// (wanted rate, screen rate)
+    let setRate: (Float, Float) -> Void
 
-    var object: AnyObject {
-        switch self { case .lateLatch(let l): return l; case .metal(let l): return l }
+    @available(macOS 14.0, *)
+    init(_ l: CADisplayLink) {
+        object = l
+        add = { l.add(to: $0, forMode: .default) }
+        invalidate = { l.invalidate() }
+        setRate = { target, _ in l.preferredFrameRateRange = Self.range(target) }
     }
-    func add(to runLoop: RunLoop) {
-        switch self { case .lateLatch(let l): l.add(to: runLoop, forMode: .default); case .metal(let l): l.add(to: runLoop, forMode: .default) }
+
+    @available(macOS 14.0, *)
+    init(_ l: CAMetalDisplayLink) {
+        object = l
+        isFormerClock = true
+        add = { l.add(to: $0, forMode: .default) }
+        invalidate = { l.invalidate() }
+        setRate = { target, _ in l.preferredFrameRateRange = Self.range(target) }
     }
-    func invalidate() {
-        switch self { case .lateLatch(let l): l.invalidate(); case .metal(let l): l.invalidate() }
+
+    /// Runs on CoreVideo's own thread.
+    init(_ l: VSyncClock) {
+        object = l
+        add = { _ in l.start() }
+        invalidate = { l.stop() }
+        setRate = { target, screen in l.setRate(Double(target), screenFPS: Double(screen)) }
     }
-    func setRate(_ range: CAFrameRateRange) {
-        switch self { case .lateLatch(let l): l.preferredFrameRateRange = range; case .metal(let l): l.preferredFrameRateRange = range }
+
+    private static func range(_ target: Float) -> CAFrameRateRange {
+        CAFrameRateRange(minimum: min(30, target), maximum: target, preferred: target)
     }
 }
 
@@ -1888,6 +1913,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     private var linkProxy: DisplayLinkProxy?
     /// Benchmarks only: present with the former CAMetalDisplayLink clock instead of the late latch.
     static var useLegacyDisplayLink = false
+    /// Tests only: the macOS 13 clock (`VSyncClock`) on a newer macOS.
+    static var useCoreVideoClock = false
     /// Benchmarks only: fixed late-latch lead instead of the learnt one.
     static var forcedLead: CFTimeInterval?
     private var scheduler = PresentationScheduler(period: 1.0 / 60.0)
@@ -2127,31 +2154,44 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
 
     // MARK: Display link
 
-    private func startDisplayLink(layer: CAMetalLayer, view: NSView?) {
-        let proxy = DisplayLinkProxy()
-        proxy.owner = self
-        // AppKit hands out display links on the main thread only.
-        final class Box: @unchecked Sendable { var link: CADisplayLink? }
-        let box = Box()
-        if !Self.useLegacyDisplayLink {
-            let make: () -> Void = {
-                MainActor.assumeIsolated {
+    private func makeLink(proxy: DisplayLinkProxy, layer: CAMetalLayer, view: NSView?) -> PresentationLink? {
+        // AppKit hands out display links, and screens, on the main thread only.
+        func onMain<T>(_ body: @MainActor () -> T) -> T {
+            if Thread.isMainThread { return MainActor.assumeIsolated(body) }
+            return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
+        }
+        if #available(macOS 14.0, *), !Self.useCoreVideoClock {
+            if !Self.useLegacyDisplayLink {
+                let link: CADisplayLink? = onMain {
                     let sel = #selector(DisplayLinkProxy.tick(_:))
-                    box.link = view?.displayLink(target: proxy, selector: sel)
+                    return view?.displayLink(target: proxy, selector: sel)
                         ?? (NSScreen.main ?? NSScreen.screens.first)?.displayLink(target: proxy, selector: sel)
                 }
+                if let link { return PresentationLink(link) }
             }
-            if Thread.isMainThread { make() } else { DispatchQueue.main.sync(execute: make) }
-        }
-        let link: PresentationLink
-        if let l = box.link {
-            link = .lateLatch(l)
-        } else {
             let m = CAMetalDisplayLink(metalLayer: layer)
             m.delegate = proxy
             m.preferredFrameLatency = 1
-            link = .metal(m)
+            return PresentationLink(m)
         }
+        let display = onMain { (view?.window?.screen ?? NSScreen.main)?.displayID } ?? CGMainDisplayID()
+        return VSyncClock(display: display) { [weak proxy] timestamp, target in
+            proxy?.owner?.vsyncTick(timestamp: timestamp, target: target)
+        }.map { PresentationLink($0) }
+    }
+
+    /// The window moved to another screen. CADisplayLink follows by itself.
+    func followScreen(_ screen: NSScreen?) {
+        os_unfair_lock_lock(lock)
+        let clock = displayLink?.object as? VSyncClock
+        os_unfair_lock_unlock(lock)
+        if let clock, let id = screen?.displayID { clock.setDisplay(id) }
+    }
+
+    private func startDisplayLink(layer: CAMetalLayer, view: NSView?) {
+        let proxy = DisplayLinkProxy()
+        proxy.owner = self
+        guard let link = makeLink(proxy: proxy, layer: layer, view: view) else { return }
         let linkObject = link.object
         os_unfair_lock_lock(lock)
         scheduler = PresentationScheduler(period: pacer.refreshPeriod)
@@ -2171,7 +2211,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             os_unfair_lock_unlock(self.lock)
             guard isCurrentLink else { return }
 
-            link.add(to: .current)
+            link.add(.current)
             while !Thread.current.isCancelled {
                 let ran = RunLoop.current.run(mode: .default, before: .distantFuture)
                 if !ran { break }
@@ -2193,13 +2233,12 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         os_unfair_lock_unlock(lock)
         guard let link else { return }
         let target = Float(s.targetDisplayFPS > 0 ? min(Float(s.targetDisplayFPS), maxFPS) : maxFPS)
-        link.setRate(CAFrameRateRange(minimum: min(30, target), maximum: target, preferred: target))
+        link.setRate(target, maxFPS)
     }
 
     /// Called after every vsync on the presentation thread. Sleeps until the learnt late-latch point, then
     /// picks the newest due picture, renders it and presents it for the refresh it can still reach.
-    fileprivate func displayLinkTick(_ link: CADisplayLink) {
-        let linkTarget = link.targetTimestamp
+    fileprivate func vsyncTick(timestamp: CFTimeInterval, target linkTarget: CFTimeInterval) {
         os_unfair_lock_lock(lock)
         if lastTarget > 0 {
             let d = linkTarget - lastTarget
@@ -2209,7 +2248,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             }
         }
         lastTarget = linkTarget
-        scheduler.updatePeriod(linkTarget - link.timestamp)
+        scheduler.updatePeriod(linkTarget - timestamp)
         let leadUsed = Self.forcedLead ?? scheduler.lead
         if scheduler.takeDrainRequest() {
             // Leave this refresh without a new picture: drains a standing queue (see the scheduler).
@@ -2234,6 +2273,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     }
 
     /// Former clock (fallback): the CAMetalDisplayLink hands over the drawable and its target time.
+    @available(macOS 14.0, *)
     fileprivate func metalDisplayLinkTick(_ update: CAMetalDisplayLink.Update) {
         let target = update.targetPresentationTimestamp
         os_unfair_lock_lock(lock)
@@ -2429,7 +2469,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         d.presentLeadMs = scheduler.lead * 1000
         d.latePictures = scheduler.latePictures
         d.presentOffset = scheduler.targetOffset
-        if case .metal = displayLink { d.formerClock = true }
+        if displayLink?.isFormerClock == true { d.formerClock = true }
         d.lateGenerations = governor.timedOut
         d.generationPaused = governor.isPaused
         d.predictionStrength = _settings.predicts ? predictor.strength : 0
@@ -2706,6 +2746,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private var outputPool: CVPixelBufferPool?
 
     private struct SearchParams { var blocks: SIMD2<Int32>; var blockSize: Int32; var radius: Int32; var lambda: Float; var hasPrior: Int32; var subpixel: Int32; var globalScale: Float }
+    /// Tests only: use the search of GPUs without 32-lane SIMD groups.
+    static var forcePortableSearch = false
     private static let globalCoarseRange: Int32 = 6
     private static let globalFineRange: Int32 = 2
     private let globalCostPipeline: MTLComputePipelineState
@@ -2733,8 +2775,18 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     init?(width: Int, height: Int, count: Int, predictive: Bool = false) {
         guard width >= 64, height >= 64, count >= 1,
               let images = MetalImagePipeline(),
-              let library = try? images.device.makeLibrary(source: Self.shaderSource, options: nil) else { return nil }
+              var library = try? images.device.makeLibrary(source: Self.shaderSource, options: nil) else { return nil }
         let device = images.device
+        // The block search runs on 32-lane SIMD groups, the size Apple GPUs have. Intel and AMD GPUs have other
+        // sizes: the same search then shares its results through threadgroup memory.
+        let width32 = library.makeFunction(name: "dsFlowSearch")
+            .flatMap { try? device.makeComputePipelineState(function: $0) }?.threadExecutionWidth == 32
+        if !width32 || Self.forcePortableSearch {
+            let options = MTLCompileOptions()
+            options.preprocessorMacros = ["DS_PORTABLE_SEARCH": NSNumber(value: 1)]
+            guard let portable = try? device.makeLibrary(source: Self.shaderSource, options: options) else { return nil }
+            library = portable
+        }
         func make(_ name: String) -> MTLComputePipelineState? {
             library.makeFunction(name: name).flatMap { try? device.makeComputePipelineState(function: $0) }
         }
@@ -3115,12 +3167,32 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
 
     // One SIMD group (32 lanes) per block: lanes evaluate candidates in parallel, then a SIMD reduction
     // keeps the cheapest. Three stages: predictors, integer refinement, half-pixel refinement.
+    // DS_PORTABLE_SEARCH: 32 threads of any SIMD size, sharing costs through threadgroup memory. Same result.
+    #ifdef DS_PORTABLE_SEARCH
+    #define DS_LANE thread_index_in_threadgroup
+    #define DS_PICK(cost, v) dsFlowPick(cost, v, lane, sharedCost, sharedV, bestCost, best)
+    static void dsFlowPick(float cost, float2 v, ushort lane, threadgroup float *sharedCost, threadgroup float2 *sharedV,
+                           thread float &bestCost, thread float2 &best) {
+        sharedCost[lane] = cost;
+        sharedV[lane] = v;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        int winner = 0;
+        for (int i = 1; i < 32; i++) { if (sharedCost[i] < sharedCost[winner]) winner = i; }
+        float m = sharedCost[winner];
+        float2 w = sharedV[winner];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (m < bestCost) { bestCost = m; best = w; }
+    }
+    #else
+    #define DS_LANE thread_index_in_simdgroup
+    #define DS_PICK(cost, v) dsFlowPick(cost, v, lane, bestCost, best)
     static void dsFlowPick(float cost, float2 v, ushort lane, thread float &bestCost, thread float2 &best) {
         float m = simd_min(cost);
         ushort winner = simd_min(cost == m ? lane : ushort(0xFFFF));
         float2 w = simd_shuffle(v, winner);
         if (m < bestCost) { bestCost = m; best = w; }
     }
+    #endif
 
     kernel void dsFlowSearch(texture2d<float, access::sample> prevL [[texture(0)]],
                              texture2d<float, access::sample> curL [[texture(1)]],
@@ -3129,7 +3201,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                              constant DSFlowParams &p [[buffer(0)]],
                              device const float2 *global [[buffer(1)]],
                              uint2 block [[threadgroup_position_in_grid]],
-                             ushort lane [[thread_index_in_simdgroup]]) {
+                             ushort lane [[DS_LANE]]) {
+    #ifdef DS_PORTABLE_SEARCH
+        threadgroup float sharedCost[32];
+        threadgroup float2 sharedV[32];
+    #endif
         if (int(block.x) >= p.blocks.x || int(block.y) >= p.blocks.y) return;
         constexpr sampler ls(coord::normalized, filter::linear, address::clamp_to_edge);
         constexpr sampler ns(coord::normalized, filter::nearest, address::clamp_to_edge);
@@ -3155,7 +3231,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         float c = active ? dsFlowCost(prevL, curL, origin, p.blockSize, cand) + p.lambda * length(cand - anchor) : INF;
         float bestCost = INF;
         float2 best = float2(0.0);
-        dsFlowPick(c, cand, lane, bestCost, best);
+        DS_PICK(c, cand);
 
         // Stage 2: integer refinement around the winner (up to 81 offsets, 32 per pass).
         float2 center = best;
@@ -3173,7 +3249,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                     cc = dsFlowCost(prevL, curL, origin, p.blockSize, v) + p.lambda * length(v - anchor);
                 }
             }
-            dsFlowPick(cc, v, lane, bestCost, best);
+            DS_PICK(cc, v);
         }
 
         // Stage 3: half-pixel refinement on the finest level.
@@ -3185,7 +3261,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 v = center + 0.5 * float2(float(lane % 3) - 1.0, float(lane / 3) - 1.0);
                 cc = dsFlowCost(prevL, curL, origin, p.blockSize, v) + p.lambda * length(v - anchor);
             }
-            dsFlowPick(cc, v, lane, bestCost, best);
+            DS_PICK(cc, v);
         }
         if (lane == 0) outFlow.write(float4(best, bestCost, 0.0), block);
     }

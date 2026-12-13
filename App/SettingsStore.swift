@@ -111,6 +111,11 @@ public struct MacVideoCapabilities: Sendable, Equatable {
     public var memoryGB: Int = 0
     public var isProClass: Bool
     public var metalFXSpatial: Bool
+    /// Graphics card name on Intel Macs (empty on Apple silicon).
+    public var intelGPUName: String = ""
+    /// Intel Mac with its own graphics card (AMD), not only the processor's graphics.
+    public var hasDedicatedGPU = false
+    public var isIntel: Bool { !intelGPUName.isEmpty }
 
     public init(chipName: String, productName: String = "", modelIdentifier: String = "", gpuFamily: Int, gpuCores: Int = 0,
                 memoryGB: Int = 0, isProClass: Bool, metalFXSpatial: Bool) {
@@ -169,21 +174,38 @@ public struct MacVideoCapabilities: Sendable, Equatable {
         let cores = (ioProperty(className: "AGXAccelerator", key: "gpu-core-count") as? NSNumber)?.intValue ?? 0
         var family = 0
         var metalFX = false
+        var intelGPU = "", dedicated = false
         if let device = MTLCreateSystemDefaultDevice() {
             if device.supportsFamily(.apple9) { family = 9 }
             else if device.supportsFamily(.apple8) { family = 8 }
             else if device.supportsFamily(.apple7) { family = 7 }
             metalFX = MTLFXSpatialScalerDescriptor.supportsDevice(device)
+            if family == 0, !device.name.hasPrefix("Apple") {
+                intelGPU = device.name
+                dedicated = !device.isLowPower
+            }
         }
-        let pro = name.contains("Pro") || name.contains("Max") || name.contains("Ultra")
-        return MacVideoCapabilities(chipName: name.isEmpty ? "Mac" : name, productName: product, modelIdentifier: model,
+        // Only Apple silicon gives its product name; Intel Macs have their model ("MacBookPro16,1").
+        if product.isEmpty { product = productName(forModel: model) }
+        let pro = name.hasPrefix("Apple") && (name.contains("Pro") || name.contains("Max") || name.contains("Ultra"))
+        var caps = MacVideoCapabilities(chipName: name.isEmpty ? "Mac" : name, productName: product, modelIdentifier: model,
                                     gpuFamily: family, gpuCores: cores, memoryGB: Int(memsize / 1_073_741_824),
                                     isProClass: pro, metalFXSpatial: metalFX)
+        caps.intelGPUName = intelGPU
+        caps.hasDedicatedGPU = dedicated
+        return caps
+    }
+
+    static func productName(forModel model: String) -> String {
+        let names = [("MacBookAir", "MacBook Air"), ("MacBookPro", "MacBook Pro"), ("MacBook", "MacBook"),
+                     ("iMacPro", "iMac Pro"), ("iMac", "iMac"), ("Macmini", "Mac mini"), ("MacPro", "Mac Pro")]
+        return names.first { model.hasPrefix($0.0) }?.1 ?? ""
     }
 
     public var summary: String {
         var parts = [productName.isEmpty ? chipName : "\(productName) • \(chipName)"]
         if gpuCores > 0 { parts.append(L("GPU %ld cœurs", gpuCores)) }
+        if isIntel { parts.append(intelGPUName) }
         if memoryGB > 0 { parts.append(L("%ld Go", memoryGB)) }
         parts.append(metalFXSpatial ? L("MetalFX spatial disponible") : L("MetalFX indisponible (FSR 1 utilisé)"))
         return parts.joined(separator: " • ")
@@ -496,7 +518,17 @@ public enum VideoQualityAdvisor {
         var targetHeight: Int
         var profile: VideoQualityProfile
         var why: String
-        if caps.isMacBookAir {
+        if caps.isIntel {
+            // Not measured: light settings to start with. (The Performance profile shows one step lower: 1080p.)
+            targetHeight = 1440
+            if caps.hasDedicatedGPU {
+                profile = .balanced
+                why = L("Mac Intel avec carte graphique dédiée : 1440p, profil Équilibré.")
+            } else {
+                profile = .performance
+                why = L("Mac Intel : réglages légers pour une image fluide.")
+            }
+        } else if caps.isMacBookAir {
             if gen > 0 && gen <= 2 {
                 targetHeight = 1080; profile = .balanced
                 why = L("MacBook Air M1/M2 : 1080p, GPU sans ventilateur.")

@@ -6,7 +6,7 @@ Comptez 5 minutes. Vous n'aurez à le faire qu'une seule fois.
 
 ## Ce qu'il vous faut
 
-- Un **Mac avec puce Apple** (M1, M2, M3 ou M4) sous **macOS 14 Sonoma** ou plus récent.
+- Un **Mac avec puce Apple** (M1 ou plus récent) ou un **Mac Intel** (2017 ou plus récent), sous **macOS 13 Ventura** ou plus récent.
 - Une **PS5 ou PS4** sur le même réseau que le Mac, ou accessible par Internet.
 - Un **compte PlayStation Network** (celui de la console).
 - Une manette, ou simplement le clavier et la souris.

@@ -69,9 +69,9 @@ final class NewFeaturesTests: XCTestCase {
         sd.storageMode = .shared
         sd.usage = [.shaderRead]
         let src = try XCTUnwrap(pipeline.device.makeTexture(descriptor: sd))
-        var halves = [Float16]()
-        for _ in 0..<h { for c in colours { halves += [Float16(c.x), Float16(c.y), Float16(c.z), 1] } }
-        halves.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 8) }
+        let stored = HalfFloat.encode((0..<h).flatMap { _ in colours.flatMap { [$0.x, $0.y, $0.z, 1] } })
+        let exact = HalfFloat.decode(stored)
+        stored.withUnsafeBytes { src.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 8) }
         let od = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgr10a2Unorm, width: w, height: h, mipmapped: false)
         od.storageMode = .shared
         od.usage = [.renderTarget, .shaderRead]
@@ -89,7 +89,7 @@ final class NewFeaturesTests: XCTestCase {
             for (i, c) in colours.enumerated() {
                 let v = px[w + i]
                 let got = SIMD3<Float>(Float((v >> 20) & 0x3FF), Float((v >> 10) & 0x3FF), Float(v & 0x3FF)) / 1023 // BGR10A2: R in high bits
-                let want = mode.apply(toGammaRGB: SIMD3(Float(Float16(c.x)), Float(Float16(c.y)), Float(Float16(c.z))))
+                let want = mode.apply(toGammaRGB: SIMD3(exact[i * 4], exact[i * 4 + 1], exact[i * 4 + 2]))
                 XCTAssertLessThan(simd_reduce_max(simd_abs(got - want)), 6e-3, "\(mode) colour \(c): \(got) vs \(want)")
             }
         }

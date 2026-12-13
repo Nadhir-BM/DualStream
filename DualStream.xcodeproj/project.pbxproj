@@ -19,6 +19,8 @@
 		BE0126DEACA41A433708033B /* GameProfileMatcher.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */; };
 		2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in DualStream */ = {isa = PBXBuildFile; fileRef = DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */; };
 		7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */; };
+		A11CE0000000000000000001 /* VSyncClock.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000002 /* VSyncClock.swift */; };
+		A11CE0000000000000000003 /* BackwardCompatibility.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000004 /* BackwardCompatibility.swift */; };
 		211A0B7E849171A7C63BC654 /* VideoRendererView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */; };
 		BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */; };
 		44CC335B5D278014BA8AA30A /* ConsoleHost.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */; };
@@ -104,6 +106,8 @@
 		0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameProfileMatcher.swift"; path = "App/Input/GameProfileMatcher.swift"; sourceTree = "<group>"; };
 		DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseMuteButton.swift"; path = "App/Input/DualSenseMuteButton.swift"; sourceTree = "<group>"; };
 		F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccessibilityColorFilter.swift"; path = "App/Media/AccessibilityColorFilter.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000002 /* VSyncClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VSyncClock.swift"; path = "App/Media/VSyncClock.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000004 /* BackwardCompatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackwardCompatibility.swift"; path = "App/Views/BackwardCompatibility.swift"; sourceTree = "<group>"; };
 		22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoRendererView.swift"; path = "App/Media/VideoRendererView.swift"; sourceTree = "<group>"; };
 		0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoToolboxDecoder.swift"; path = "App/Media/VideoToolboxDecoder.swift"; sourceTree = "<group>"; };
 		2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsoleHost.swift"; path = "App/Models/ConsoleHost.swift"; sourceTree = "<group>"; };
@@ -207,6 +211,8 @@
 				0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */,
 				DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */,
 				F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */,
+				A11CE0000000000000000002 /* VSyncClock.swift */,
+				A11CE0000000000000000004 /* BackwardCompatibility.swift */,
 				22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */,
 				0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */,
 				2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */,
@@ -437,6 +443,8 @@
 				BE0126DEACA41A433708033B /* GameProfileMatcher.swift in Sources */,
 				2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in Sources */,
 				7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in Sources */,
+				A11CE0000000000000000001 /* VSyncClock.swift in Sources */,
+				A11CE0000000000000000003 /* BackwardCompatibility.swift in Sources */,
 				211A0B7E849171A7C63BC654 /* VideoRendererView.swift in Sources */,
 				BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in Sources */,
 				44CC335B5D278014BA8AA30A /* ConsoleHost.swift in Sources */,
@@ -498,23 +506,24 @@
 		969595A508627F35A110362C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ARCHS = arm64;
+				ARCHS = "arm64 x86_64";
 				CLANG_ENABLE_MODULES = YES;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
 			};
 			name = Debug;
 		};
 		4C95F91A6D5CD87BB5DB8FDD /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ARCHS = arm64;
+				ARCHS = "arm64 x86_64";
 				CLANG_ENABLE_MODULES = YES;
-				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 				GCC_OPTIMIZATION_LEVEL = 3;

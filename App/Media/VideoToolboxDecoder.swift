@@ -134,7 +134,12 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         }
 
         DispatchQueue.main.async { [weak self] in
-            self?.displayLayer?.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            guard let layer = self?.displayLayer else { return }
+            if #available(macOS 14.0, *) {
+                layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            } else {
+                layer.flushAndRemoveImage()
+            }
         }
     }
 
@@ -757,12 +762,20 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
 
     private func enqueueSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
         guard let layer = displayLayer else { return }
-        let renderer = layer.sampleBufferRenderer
-        if renderer.status == .failed {
-            renderer.flush()
-            requestIDRThrottled(minInterval: 0.5)
+        if #available(macOS 14.0, *) {
+            let renderer = layer.sampleBufferRenderer
+            if renderer.status == .failed {
+                renderer.flush()
+                requestIDRThrottled(minInterval: 0.5)
+            }
+            renderer.enqueue(sampleBuffer)
+        } else {
+            if layer.status == .failed {
+                layer.flush()
+                requestIDRThrottled(minInterval: 0.5)
+            }
+            layer.enqueue(sampleBuffer)
         }
-        renderer.enqueue(sampleBuffer)
     }
 
     private static func dataMatches(_ existing: Data?, ptr: UnsafePointer<UInt8>, count: Int) -> Bool {

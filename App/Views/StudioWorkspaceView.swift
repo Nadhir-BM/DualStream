@@ -536,7 +536,7 @@ public struct StudioWorkspaceView: View {
                                 .focused($renameFieldFocused)
                                 .onSubmit { commitRename(card) }
                                 .onExitCommand { renamingCardID = nil }
-                                .onChange(of: renameFieldFocused) { _, focused in
+                                .onValueChange(of: renameFieldFocused) { focused in
                                     if !focused, renamingCardID == card.id { commitRename(card) }
                                 }
                         } else {
@@ -1543,7 +1543,7 @@ public struct StudioWorkspaceView: View {
             Picker("Mise à l'échelle (upscaling spatial)", selection: qualityBinding({ $0.upscaler }, { $0.upscaler = $1 })) {
                 ForEach(VideoUpscaler.allCases) { up in
                     Text(up.label).tag(up)
-                        .selectionDisabled(up == .metalFXSpatial && !caps.metalFXSpatial)
+                        .selectionDisabledIfSupported(up == .metalFXSpatial && !caps.metalFXSpatial)
                 }
             }
             caption(q.upscaler.summary)
@@ -1733,7 +1733,7 @@ public struct StudioWorkspaceView: View {
             Picker("Génération d'images", selection: $appState.settings.preferences.frameGeneration) {
                 ForEach(FrameGenerationMode.allCases) { mode in
                     Text(mode.label).tag(mode)
-                        .selectionDisabled(!mode.isAvailableOnThisMac)
+                        .selectionDisabledIfSupported(!mode.isAvailableOnThisMac)
                 }
             }
             Text(generationAvailable
@@ -2655,7 +2655,7 @@ private struct ReleaseNotesTranslator: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task(id: "\(target)|\(missing.count)") { await prepare() }
-            .onChange(of: requested) { _, _ in if !automaticOnly { start() } }
+            .onValueChange(of: requested) { _ in if !automaticOnly { start() } }
             .translationTask(configuration) { session in
                 let wanted = missing
                 guard !wanted.isEmpty else { await MainActor.run { state = .idle }; return }

@@ -6,18 +6,18 @@
 
 ### Le Remote Play PlayStation, repensé nativement pour le Mac.
 
-Jouez à votre PS5 et PS4 sur n'importe quel Mac Apple Silicon : décodage matériel,<br>correction d'erreurs en temps réel et prise en charge complète de la DualSense.
+Jouez à votre PS5 et PS4 sur n'importe quel Mac Apple Silicon ou Intel : décodage matériel,<br>correction d'erreurs en temps réel et prise en charge complète de la DualSense.
 
 [![Dernière version](https://img.shields.io/github/v/release/Nadhir-BM/DualStream?label=version&color=6E56CF&style=flat-square)](https://github.com/Nadhir-BM/DualStream/releases/latest)
 [![Téléchargements](https://img.shields.io/github/downloads/Nadhir-BM/DualStream/total?label=t%C3%A9l%C3%A9chargements&color=2EA043&style=flat-square)](https://github.com/Nadhir-BM/DualStream/releases)
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111?style=flat-square&logo=apple&logoColor=white)
-![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-natif-1F6FEB?style=flat-square)
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-111111?style=flat-square&logo=apple&logoColor=white)
+![Apple Silicon et Intel](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-natif-1F6FEB?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)
 [![Licence : AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-informational?style=flat-square)](LICENSE)
 
 <a href="https://github.com/Nadhir-BM/DualStream/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger_pour_Mac-6E56CF?style=for-the-badge&logo=apple&logoColor=white" alt="Télécharger pour Mac" height="40"></a>
 
-<sub>Gratuit · Open source · App native Apple Silicon · Aucune dépendance</sub>
+<sub>Gratuit · Open source · App native Apple Silicon et Intel · Aucune dépendance</sub>
 
 [Fonctionnalités](#fonctionnalités) · [Captures](#captures-décran) · [Installation](#installation) · [Premiers pas](#premiers-pas) · [FAQ](#faq) · [English](README.md)
 
@@ -123,8 +123,8 @@ Qualité d'image, profils et panneau de diagnostic en jeu en détail : **[VIDEO_
 
 | | |
 |---|---|
-| **Mac** | Apple Silicon (M1 ou plus récent) |
-| **macOS** | 14 Sonoma ou plus récent · l'interpolation d'Apple nécessite macOS 26 |
+| **Mac** | Apple Silicon (M1 ou plus récent), ou Intel (2017 ou plus récent ; pas encore testé sur un vrai Mac Intel) |
+| **macOS** | 13 Ventura ou plus récent · l'interpolation d'Apple nécessite macOS 26 |
 | **Console** | PS5 ou PS4 avec le Remote Play activé |
 | **Réseau** | Même réseau local, ou compte PlayStation pour jouer via Internet · Ethernet recommandé |
 
@@ -206,7 +206,7 @@ La réception se fait sans allocation : les paquets sont déchiffrés sur place,
 <summary><b>Compiler depuis les sources</b></summary>
 <br>
 
-Nécessite macOS 14+, Xcode 15+ et un Mac Apple Silicon.
+Nécessite macOS 14+ et Xcode 15+ pour compiler. L'app fonctionne à partir de macOS 13, sur Apple Silicon et Intel.
 
 ```bash
 # Lancer les tests

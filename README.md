@@ -6,18 +6,18 @@
 
 ### PlayStation Remote Play, rebuilt natively for the Mac.
 
-Stream your PS5 and PS4 to any Apple Silicon Mac with hardware decoding,<br>real-time error correction and full DualSense support.
+Stream your PS5 and PS4 to any Apple Silicon or Intel Mac with hardware decoding,<br>real-time error correction and full DualSense support.
 
 [![Latest release](https://img.shields.io/github/v/release/Nadhir-BM/DualStream?label=release&color=6E56CF&style=flat-square)](https://github.com/Nadhir-BM/DualStream/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Nadhir-BM/DualStream/total?color=2EA043&style=flat-square)](https://github.com/Nadhir-BM/DualStream/releases)
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111?style=flat-square&logo=apple&logoColor=white)
-![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-native-1F6FEB?style=flat-square)
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-111111?style=flat-square&logo=apple&logoColor=white)
+![Apple Silicon and Intel](https://img.shields.io/badge/Apple_Silicon_%2B_Intel-native-1F6FEB?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-informational?style=flat-square)](LICENSE)
 
 <a href="https://github.com/Nadhir-BM/DualStream/releases/latest"><img src="https://img.shields.io/badge/Download_for_Mac-6E56CF?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac" height="40"></a>
 
-<sub>Free · Open source · Native Apple Silicon app · No dependencies</sub>
+<sub>Free · Open source · Native Apple Silicon and Intel app · No dependencies</sub>
 
 [Features](#features) · [Screenshots](#screenshots) · [Installation](#installation) · [Getting started](#getting-started) · [FAQ](#faq) · [Français](README.fr.md)
 
@@ -123,8 +123,8 @@ More on picture quality, profiles and the in-game diagnostics panel: **[VIDEO_QU
 
 | | |
 |---|---|
-| **Mac** | Apple Silicon (M1 or later) |
-| **macOS** | 14 Sonoma or later · Apple frame interpolation needs macOS 26 |
+| **Mac** | Apple Silicon (M1 or later), or Intel (2017 or later; not yet tested on a real Intel Mac) |
+| **macOS** | 13 Ventura or later · Apple frame interpolation needs macOS 26 |
 | **Console** | PS5 or PS4 with Remote Play enabled |
 | **Network** | Same local network, or a PlayStation account for Internet play · Ethernet recommended |
 
@@ -206,7 +206,7 @@ The receive path is allocation-free: packets are decrypted in place, frames are 
 <summary><b>Build from source</b></summary>
 <br>
 
-Requires macOS 14+, Xcode 15+ and an Apple Silicon Mac.
+Requires macOS 14+ and Xcode 15+ to build. The app itself runs on macOS 13+, Apple Silicon and Intel.
 
 ```bash
 # Run the tests

@@ -350,7 +350,7 @@ private struct ControlsMappingScreen: View {
             }
         }
         .onDisappear { stopListening() }
-        .onChange(of: prefs.activeControlProfileID) { _, _ in
+        .onValueChange(of: prefs.activeControlProfileID) { _ in
             undoStack.removeAll()
             stopListening()
             conflict = nil

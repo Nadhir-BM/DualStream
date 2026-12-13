@@ -18,6 +18,9 @@
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__SSSE3__)
+/* Every Intel Mac: part of the x86_64 macOS baseline. */
+#include <tmmintrin.h>
 #endif
 
 /* ============================================================================
@@ -163,6 +166,12 @@ static void ds_gf256_muladd_region(
         for (; i + 16 <= len; i += 16) {
             vst1q_u8(dst + i, veorq_u8(vld1q_u8(dst + i), vld1q_u8(src + i)));
         }
+#elif defined(__SSSE3__)
+        for (; i + 16 <= len; i += 16) {
+            __m128i d = _mm_loadu_si128((const __m128i *)(dst + i));
+            __m128i s = _mm_loadu_si128((const __m128i *)(src + i));
+            _mm_storeu_si128((__m128i *)(dst + i), _mm_xor_si128(d, s));
+        }
 #endif
         for (; i < len; i++) {
             dst[i] ^= src[i];
@@ -196,6 +205,19 @@ static void ds_gf256_muladd_region(
         uint8x16_t s = vld1q_u8(src + i);
         uint8x16_t p = veorq_u8(vqtbl1q_u8(tbl_lo, vandq_u8(s, mask_0f)), vqtbl1q_u8(tbl_hi, vshrq_n_u8(s, 4)));
         vst1q_u8(dst + i, veorq_u8(vld1q_u8(dst + i), p));
+    }
+#elif defined(__SSSE3__)
+    const __m128i tbl_lo = _mm_load_si128((const __m128i *)g_gf_mul_lo[coeff]);
+    const __m128i tbl_hi = _mm_load_si128((const __m128i *)g_gf_mul_hi[coeff]);
+    const __m128i mask_0f = _mm_set1_epi8(0x0f);
+
+    for (; i + 16 <= len; i += 16) {
+        __m128i s = _mm_loadu_si128((const __m128i *)(src + i));
+        __m128i d = _mm_loadu_si128((const __m128i *)(dst + i));
+        __m128i p = _mm_xor_si128(
+            _mm_shuffle_epi8(tbl_lo, _mm_and_si128(s, mask_0f)),
+            _mm_shuffle_epi8(tbl_hi, _mm_and_si128(_mm_srli_epi16(s, 4), mask_0f)));
+        _mm_storeu_si128((__m128i *)(dst + i), _mm_xor_si128(d, p));
     }
 #endif
     const uint8_t *lo = g_gf_mul_lo[coeff];

@@ -1001,3 +1001,5 @@
 "%@ démarre, encore un instant…" = "%@ is starting, one moment…";
 "%@ est déjà allumée" = "%@ is already on";
 "%@ est allumée, mais n'accepte pas la lecture à distance. Vérifiez qu'elle est activée dans les paramètres de la console, et qu'aucun autre appareil n'est connecté." = "%@ is on but does not accept Remote Play. Check that it is enabled in the console's settings, and that no other device is connected.";
+"Mac Intel avec carte graphique dédiée : 1440p, profil Équilibré." = "Intel Mac with a dedicated graphics card: 1440p, Balanced profile.";
+"Mac Intel : réglages légers pour une image fluide." = "Intel Mac: light settings for a smooth picture.";

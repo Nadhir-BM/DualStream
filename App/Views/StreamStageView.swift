@@ -223,7 +223,7 @@ public struct StreamStageView: View {
                 PointerFadeOverlay.shared.cancel()
             }
         }
-        .onChange(of: showHUD) { _, visible in appState.setStreamHUDVisible(visible) }
+        .onValueChange(of: showHUD) { visible in appState.setStreamHUDVisible(visible) }
         .onAppear {
             appState.setStreamHUDVisible(showHUD)
             // Shown when the stream opens, then it fades out unless the cursor goes over it.
@@ -247,10 +247,10 @@ public struct StreamStageView: View {
             }
         }
         // The picture opens without a pointer on it; it comes back as soon as the mouse moves.
-        .onChange(of: appState.isStreaming) { _, streaming in
+        .onValueChange(of: appState.isStreaming) { streaming in
             if streaming { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { hidePointer(fade: false) } }
         }
-        .onChange(of: appState.isStreaming || appState.isConnecting) { _, active in
+        .onValueChange(of: appState.isStreaming || appState.isConnecting) { active in
             // Session ended (console turned off, network lost, error…): close the stream window
             // instead of leaving a black screen. The reason stays visible in the main window.
             if !active {
@@ -268,7 +268,7 @@ public struct StreamStageView: View {
                 appState.disconnect(enterStandby: false)
             }
         }
-        .onChange(of: appState.isMouseCaptured) { _, captured in
+        .onValueChange(of: appState.isMouseCaptured) { captured in
             withAnimation(.easeOut(duration: 0.2)) { showCaptureHint = captured }
             guard captured else { return }
             Task { @MainActor in
@@ -276,12 +276,12 @@ public struct StreamStageView: View {
                 withAnimation(.easeOut(duration: 0.4)) { showCaptureHint = false }
             }
         }
-        .onChange(of: appState.isRemoteKeyboardOpen) { _, opened in
+        .onValueChange(of: appState.isRemoteKeyboardOpen) { opened in
             if opened {
                 keyboardDraft = appState.remoteKeyboardText
             }
         }
-        .onChange(of: appState.remoteKeyboardText) { _, newValue in
+        .onValueChange(of: appState.remoteKeyboardText) { newValue in
             keyboardDraft = newValue
         }
     }

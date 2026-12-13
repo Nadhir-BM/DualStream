@@ -164,6 +164,7 @@ public final class VideoContainerNSView: NSView {
                 queue: .main
             ) { [weak self] _ in
                 self?.updateScreenRefreshRate()
+                self?.presenter?.followScreen(self?.window?.screen)
                 self?.updateDrawableSize()
             }
         } else {

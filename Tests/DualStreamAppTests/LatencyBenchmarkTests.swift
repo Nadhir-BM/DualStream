@@ -204,7 +204,7 @@ final class LatencyBenchmarkTests: XCTestCase {
         let jitter = Double(env["DS_BENCH_JITTER_MS"] ?? "") ?? 0
         let full = env["DS_BENCH_FULL"] == "1"
         // "legacy" = former CAMetalDisplayLink clock, "new" = late latch, "both" = A/B one after the other.
-        let clocks: [Bool] = env["DS_BENCH_CLOCK"] == "legacy" ? [true] : env["DS_BENCH_CLOCK"] == "new" ? [false] : [true, false]
+        let clocks: [Bool] = env["DS_BENCH_CLOCK"] == "legacy" ? [true] : ["new", "macos13"].contains(env["DS_BENCH_CLOCK"] ?? "") ? [false] : [true, false]
         log("Fenêtre : \(full ? "plein écran" : "fenêtrée") • gigue d'arrivée \(jitter) ms • \(Int(seconds)) s par mesure")
 
         var configs: [(String, Int, FrameEnhancementSettings)] = []
@@ -227,6 +227,9 @@ final class LatencyBenchmarkTests: XCTestCase {
         if let only = ProcessInfo.processInfo.environment["DS_BENCH_ONLY"] {
             configs = configs.filter { $0.0.contains(only) }
         }
+        // "macos13" = CoreVideo clock used when CADisplayLink does not exist.
+        MetalVideoPresenter.useCoreVideoClock = env["DS_BENCH_CLOCK"] == "macos13"
+        defer { MetalVideoPresenter.useCoreVideoClock = false }
         defer { MetalVideoPresenter.useLegacyDisplayLink = false }
         let leads: [Double?] = (env["DS_BENCH_LEADS"] ?? "").split(separator: ",").compactMap { Double($0) }.map { $0 / 1000 }
         defer { MetalVideoPresenter.forcedLead = nil }
