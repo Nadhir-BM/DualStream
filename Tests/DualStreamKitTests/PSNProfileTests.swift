@@ -2,6 +2,20 @@ import XCTest
 @testable import DualStreamKit
 
 final class PSNProfileTests: XCTestCase {
+    func testSignInPageFollowsTheMacLanguage() {
+        XCTAssertEqual(DSPSNCloudService.signInLocale(preferredLanguages: ["ru-RU", "en-US"], systemRegion: "RU"), "ru_RU")
+        XCTAssertEqual(DSPSNCloudService.signInLocale(preferredLanguages: ["ru"], systemRegion: "RU"), "ru_RU")
+        XCTAssertEqual(DSPSNCloudService.signInLocale(preferredLanguages: ["en-GB"], systemRegion: "RU"), "en_GB")
+        XCTAssertEqual(DSPSNCloudService.signInLocale(preferredLanguages: ["es-419"], systemRegion: "MX"), "es_MX")
+        XCTAssertEqual(DSPSNCloudService.signInLocale(preferredLanguages: [], systemRegion: "RU"), "en_US")
+        XCTAssertEqual(DSPSNCloudService.signInLocale(preferredLanguages: ["ru"], systemRegion: nil), "ru_US")
+    }
+
+    func testLoginURLNoLongerForcesFrench() {
+        let items = URLComponents(url: DSPSNCloudService.buildLoginURL(), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "request_locale" }?.value, DSPSNCloudService.signInLocale())
+    }
+
     func testLargestHTTPSAvatarIsChosen() {
         let json: [String: Any] = ["onlineId": "Player", "avatars": [
             ["size": "s", "url": "https://example.com/s.png"],

@@ -117,7 +117,7 @@ public enum DSPSNCloudService {
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "scope", value: scopes),
             URLQueryItem(name: "duid", value: duid),
-            URLQueryItem(name: "request_locale", value: "fr_FR"),
+            URLQueryItem(name: "request_locale", value: signInLocale()),
             URLQueryItem(name: "ui", value: "pr"),
             URLQueryItem(name: "service_logo", value: "ps"),
             URLQueryItem(name: "layout_type", value: "popup"),
@@ -126,6 +126,22 @@ public enum DSPSNCloudService {
             URLQueryItem(name: "PlatformPrivacyWs1", value: "minimal")
         ]
         return comps.url ?? URL(fileURLWithPath: "/")
+    }
+
+    /// Language of the Sony sign-in page, from the Mac's first preferred language: "ru-RU" → "ru_RU".
+    /// A language without a region takes the Mac's region; "en_US" when nothing usable is set.
+    static func signInLocale(preferredLanguages: [String] = Locale.preferredLanguages,
+                             systemRegion: String? = Locale.current.region?.identifier) -> String {
+        func isTwoLetters(_ code: String) -> Bool {
+            code.count == 2 && code.allSatisfy { $0.isASCII && $0.isLetter }
+        }
+        guard let first = preferredLanguages.first else { return "en_US" }
+        let locale = Locale(identifier: first)
+        guard let language = locale.language.languageCode?.identifier.lowercased(), isTwoLetters(language) else {
+            return "en_US"
+        }
+        let region = [locale.region?.identifier, systemRegion].compactMap { $0 }.first(where: isTwoLetters) ?? "US"
+        return "\(language)_\(region.uppercased())"
     }
 
     /// Extracts OAuth2 `code` parameter from the redirected URL (with or without scheme) or raw pasted code string.
