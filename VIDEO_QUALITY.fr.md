@@ -146,7 +146,7 @@ En présentation réelle, les temps GPU sont gonflés par les fréquences basses
   |---|---|---|---|---|---|
   | Performance | 2 | bicubique dans l'affichage | aucun | 30 % | normal ; sortie auto un cran sous la recommandation |
   | Équilibré | 3 | FSR 1 | aucun | 30 % | normal |
-  | Haute qualité | 3 | FSR 1 | artefacts faible (fusionné) | 50 % | normal |
+  | Haute qualité | 3 | FSR 1 | aucun (depuis décembre 2026, voir ci-dessous) | 50 % | normal |
   | Qualité maximale | 3 | FSR 1 | artefacts faible (fusionné) | 50 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
 
   MetalFX spatial et le débruitage restent des choix manuels : les mesures ci-dessous ne montrent pas de gain de fidélité pour eux.
@@ -208,7 +208,7 @@ Avant les changements : mêmes valeurs à ±0,01 dB pour bicubique, FSR 1 et Met
 
 Lecture honnête :
 - **FSR 1 est l'agrandissement le plus fidèle mesuré**, et le bicubique a le meilleur SSIM. **MetalFX spatial est le moins fidèle** (−0,4 à −0,9 dB), mais moins coûteux que FSR 1. Sa netteté peut plaire à l'œil, ce que PSNR et SSIM ne mesurent pas. Il reste donc proposé, sans être imposé.
-- **La réduction d'artefacts et le débruitage n'améliorent rien de mesurable sur ce clip** : SSIM très légèrement en baisse. La réduction faible est gardée dans Haute qualité pour les flux très compressés de la console (l'encodeur de la PS5 en mouvement rapide produit plus de blocs que celui d'Apple sur ce panoramique), mais c'est **à valider à l'œil en jeu**. Le débruitage reste manuel.
+- **La réduction d'artefacts et le débruitage n'améliorent rien de mesurable sur ce clip** : SSIM très légèrement en baisse. Elle coûte +1,05 ms par image 1080p sur un M3 : elle a donc été retirée de Haute qualité (décembre 2026). Elle reste dans Qualité maximale et en réglage manuel, pour les flux très compressés. Le débruitage reste manuel.
 - **Le débit domine** : passer de 5 à 16 Mbps apporte +1,4 dB, bien plus que tout filtre.
 - Sur ce M3, toutes les chaînes restent sous 5,2 ms en 4K, soit moins du tiers d'un rafraîchissement à 60 Hz.
 

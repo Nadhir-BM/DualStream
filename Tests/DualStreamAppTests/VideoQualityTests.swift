@@ -114,8 +114,9 @@ final class VideoQualityAdvisorTests: XCTestCase {
                 XCTAssertEqual(s.upscaler, .fsr1)
                 XCTAssertEqual(s.artifactReduction, .off)
             default:
+                // High quality: sharper than Balanced, without the artifact reduction (cost without measured gain).
                 XCTAssertEqual(s.upscaler, .fsr1)
-                XCTAssertEqual(s.artifactReduction, .low)
+                XCTAssertEqual(s.artifactReduction, .off)
                 XCTAssertGreaterThan(s.sharpness, 0.4)
             }
         }
@@ -125,6 +126,7 @@ final class VideoQualityAdvisorTests: XCTestCase {
         XCTAssertFalse(p.resolvedQuality.highBitrate)
         p.videoQualityProfile = .maximumQuality
         XCTAssertTrue(p.resolvedQuality.highBitrate)
+        XCTAssertEqual(p.frameEnhancement.artifactReduction, .low)
     }
 
     func testGovernorStepsDownOnlyOnSustainedOverload() {

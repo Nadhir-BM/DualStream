@@ -349,7 +349,7 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
         case .callOfDuty:
             return L("Pour les jeux de tir en ligne (Call of Duty…). 60 FPS, aucune image générée, plus petit tampon anti-saccades même en Wi-Fi, image en qualité Performance (2 passes GPU, sans filtre). Le moins de retard possible entre la manette et l'image ; en Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie.")
         case .sims:
-            return L("Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. 60 FPS, anti-saccades renforcé pour une image régulière, qualité d'image Haute qualité (FSR 1, netteté, réduction d'artefacts) et résolution de sortie jamais abaissée en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4.")
+            return L("Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. 60 FPS, anti-saccades renforcé pour une image régulière, qualité d'image Haute qualité (FSR 1, netteté) et résolution de sortie jamais abaissée en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4.")
         }
     }
 
@@ -463,8 +463,8 @@ public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Se
         case .automatic: return L("Suit la recommandation pour ce Mac et cet écran, et s'adapte quand vous changez d'écran.")
         case .performance: return L("2 passes GPU : conversion puis agrandissement bicubique avec netteté légère. Aucun filtre. Résolution automatique un cran sous la recommandation.")
         case .balanced: return L("3 passes : conversion, agrandissement FSR 1 (le plus fidèle mesuré), netteté RCAS légère. Aucun filtre.")
-        case .highQuality: return L("3 passes : conversion avec réduction d'artefacts légère intégrée, agrandissement FSR 1, netteté RCAS.")
-        case .maximumQuality: return L("Comme Haute qualité, avec un débit plus élevé en qualité automatique (26 Mbps Wi-Fi, 40 Mbps Ethernet) : le débit reste le premier levier de qualité.")
+        case .highQuality: return L("3 passes : conversion, agrandissement FSR 1, netteté RCAS plus marquée. Aucun filtre.")
+        case .maximumQuality: return L("Comme Haute qualité, avec une réduction d'artefacts légère et un débit plus élevé en qualité automatique (26 Mbps Wi-Fi, 40 Mbps Ethernet) : le débit reste le premier levier de qualité.")
         case .custom: return L("Vos propres réglages ci-dessous.")
         }
     }
@@ -572,6 +572,10 @@ public enum VideoQualityAdvisor {
         guard let size = resolved.size else { return (0, 0) }
         return size
     }
+
+    /// The automatic output never goes below this after an overload: a smaller picture would throw away
+    /// detail of a 1080p stream while saving almost no GPU time.
+    public static let lowestMeasuredHeight = 1080
 
     /// The preset one step below `output` (for the Performance profile and the overload fallback).
     public static func stepDown(from output: OutputResolution, display: DisplayInfo) -> OutputResolution {
@@ -782,8 +786,9 @@ public final class SettingsStore: ObservableObject {
                 return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.3,
                                             artifactReduction: .off, denoise: .off, temporalDenoise: false, highBitrate: false)
             case .highQuality:
+                // No artifact reduction: +1.05 ms per 1080p frame on an M3 for no measured gain (December 2026).
                 return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
-                                            artifactReduction: .low, denoise: .off, temporalDenoise: false, highBitrate: false)
+                                            artifactReduction: .off, denoise: .off, temporalDenoise: false, highBitrate: false)
             case .maximumQuality:
                 return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
                                             artifactReduction: .low, denoise: .off, temporalDenoise: false, highBitrate: true)
@@ -805,7 +810,14 @@ public final class SettingsStore: ObservableObject {
             guard outputResolution == .automatic else { return outputResolution }
             let rec = recommendation.output
             if activeQualityProfile == .performance {
-                return VideoQualityAdvisor.stepDown(from: rec, display: DisplayInfo.primary)
+                // One step below what this Mac is expected to hold. A measured limit was already reached by
+                // this profile: lowering it once more at every launch would never stop.
+                let expected = VideoQualityAdvisor.recommendation(for: .current, display: DisplayInfo.primary).output
+                let lower = VideoQualityAdvisor.stepDown(from: expected, display: DisplayInfo.primary)
+                let lowerHeight = lower.pictureSize?.height ?? .max
+                // Never below the 1080p stream either (Mac recommended for 1080p): 720p would only lose detail.
+                if lowerHeight < VideoQualityAdvisor.lowestMeasuredHeight { return rec }
+                return measuredOutputCeiling > 0 && measuredOutputCeiling < lowerHeight ? rec : lower
             }
             return rec
         }
@@ -944,7 +956,9 @@ public final class SettingsStore: ObservableObject {
             self.artifactReduction = (try? c.decodeIfPresent(ArtifactReductionLevel.self, forKey: .artifactReduction)) ?? .off
             self.denoise = (try? c.decodeIfPresent(DenoiseLevel.self, forKey: .denoise)) ?? .off
             self.temporalDenoise = (try? c.decodeIfPresent(Bool.self, forKey: .temporalDenoise)) ?? false
-            self.measuredOutputCeiling = (try? c.decodeIfPresent(Int.self, forKey: .measuredOutputCeiling)) ?? 0
+            // Older versions could go down to 720p, below the stream itself: such a limit is forgotten.
+            let ceiling = (try? c.decodeIfPresent(Int.self, forKey: .measuredOutputCeiling)) ?? 0
+            self.measuredOutputCeiling = ceiling < VideoQualityAdvisor.lowestMeasuredHeight ? 0 : ceiling
             // Older versions: "custom" height → the closest preset not above it.
             let rawOutput = (try? c.decodeIfPresent(String.self, forKey: .outputResolution)) ?? "native"
             if let res = OutputResolution(rawValue: rawOutput) {

@@ -140,6 +140,9 @@ public final class AppState: ObservableObject {
     private let pendingLogs = OSAllocatedUnfairLock(initialState: [DSLogRecord]())
     private var logFlushScheduled = OSAllocatedUnfairLock(initialState: false)
     private var telemetryTimer: Timer?
+    private let bitrateMemory = BitrateMemory()
+    /// Set while the running stream uses the automatic bitrate on a recognised network.
+    private var automaticBitrateContext: (id: String, isPS5: Bool, start: Int, route: StreamRoute)?
     private let pathMonitor = NWPathMonitor()
     private var wakeAndPlayTask: Task<Void, Never>?
     private var internetWakeTask: Task<Void, Never>?
@@ -390,6 +393,11 @@ public final class AppState: ObservableObject {
             return
         }
         lastAppliedIconID = clamped
+        // The PNG is 1024 pixels, which AppKit reads as 1024 points: it then keeps a 2048-pixel copy (32 MB).
+        // The Dock draws icons at 512 points at most, i.e. the file's own 1024 pixels on a Retina screen.
+        if let pixels = img.representations.map(\.pixelsWide).max(), pixels > 0 {
+            img.size = NSSize(width: pixels / 2, height: pixels / 2)
+        }
         NSApplication.shared.applicationIconImage = img
     }
 
@@ -543,10 +551,13 @@ public final class AppState: ObservableObject {
         scanner.setManualEndpoints(probedAddresses)
         scanner.onBeaconsUpdated = { [weak self] beacons in
             Task { @MainActor [weak self] in
-                self?.discoveredBeacons = beacons
-                self?.rebuildConsoleCards()
-                self?.rememberLocalAddresses()
-                self?.handleRunningGameReport()
+                guard let self else { return }
+                // Each reply refreshes the console's "last seen" time only: publishing that would redraw every
+                // window about once a second. Publish real changes; the scanner keeps the times itself.
+                if !DSDiscoveredBeacon.sameContent(self.discoveredBeacons, beacons) { self.discoveredBeacons = beacons }
+                self.rebuildConsoleCards()
+                self.rememberLocalAddresses()
+                self.handleRunningGameReport()
             }
         }
         scanner.start()
@@ -1650,12 +1661,10 @@ public final class AppState: ObservableObject {
 
     private func startSession(card: ConsoleCardModel, paired: DSPairedConsole?, internetTarget: DSInternetTarget?) {
         presenceConsoleIsPS5 = card.isPS5
-        var profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork && internetTarget == nil)
-        if settings.preferences.useAutomaticQuality && (isExpensiveNetwork || internetTarget != nil) {
-            // Cap automatic bitrate on 4G/5G hotspots and Internet streams to prevent bufferbloat
-            let mobileCapKbps: UInt32 = card.isPS5 ? 14_000 : 10_000
-            profile.bitrateKbps = min(profile.bitrateKbps, mobileCapKbps)
-        }
+        // A PS4 reached through its public address is an Internet stream too.
+        let overInternet = internetTarget != nil || !Self.isPrivateIPv4(card.hostAddress)
+        var profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork && !overInternet)
+        let bitrateSource = resolveBitrate(of: &profile, isPS5: card.isPS5, overInternet: overInternet)
         // The running game is only reported on the local network (discovery reply).
         streamingLANConsoleKey = internetTarget == nil ? (card.hostID ?? "", card.hostAddress) : nil
         gameProfileSwitcher.reset()
@@ -1665,7 +1674,7 @@ public final class AppState: ObservableObject {
             settings.preferences.lastConsoleMAC = mac
         }
         telemetryLogger.info(
-            "Qualité \(settings.preferences.useAutomaticQuality ? "automatique" : "manuelle") (\(isWiredNetwork ? "Ethernet" : "Wi-Fi")) : \(profile.resolution.displayName) \(profile.frameRate.displayName) \(profile.bitrateKbps / 1000) Mbps \(profile.codec.displayName)",
+            "Qualité \(settings.preferences.useAutomaticQuality ? "automatique" : "manuelle") (\(isWiredNetwork ? "Ethernet" : "Wi-Fi")) : \(profile.resolution.displayName) \(profile.frameRate.displayName) \(profile.bitrateKbps / 1000) Mbps (\(bitrateSource)) \(profile.codec.displayName)",
             subsystem: "Session"
         )
 
@@ -1775,6 +1784,41 @@ public final class AppState: ObservableObject {
         session.start()
     }
 
+    /// Bitrate of the next stream: the user's choice as it is, or the automatic one for this network.
+    private func resolveBitrate(of profile: inout DSVideoEncodingProfile, isPS5: Bool, overInternet: Bool) -> String {
+        automaticBitrateContext = nil
+        let chosen = isPS5 ? settings.preferences.ps5BitrateKbps : settings.preferences.ps4BitrateKbps
+        guard chosen <= 0 else { return "débit choisi" }
+        let route = StreamRoute(wired: isWiredNetwork, overInternet: overInternet, metered: isExpensiveNetwork)
+        let start = AutomaticBitrate.start(base: Int(profile.bitrateKbps), isPS5: isPS5, route: route)
+        profile.bitrateKbps = UInt32(start)
+        guard let network = NetworkFingerprint.current() else { return "débit automatique" }
+        let id = BitrateMemory.id(network: network, isPS5: isPS5, route: route)
+        automaticBitrateContext = (id, isPS5, start, route)
+        guard let learned = bitrateMemory[id] else { return "débit automatique, réseau nouveau" }
+        profile.bitrateKbps = UInt32(min(learned.kbps, AutomaticBitrate.ceiling(isPS5: isPS5, start: start, route: route)))
+        return "débit automatique, appris sur ce réseau"
+    }
+
+    /// End of a stream: writes what really arrived to the log and adjusts the automatic bitrate.
+    private func recordStreamQuality(of session: DSRemotePlaySession) {
+        let q = session.streamQualitySummary()
+        guard q.seconds >= 1 else { return }
+        let target = q.consoleTargetKbps > 0 ? ", visé par la console \(q.consoleTargetKbps / 1000) Mbps" : ""
+        telemetryLogger.info(String(format: "Bilan du flux : %.0f s en %dp %d FPS, débit demandé %.0f Mbps, reçu %.1f Mbps en moyenne et %.1f Mbps au plus, paquets perdus %.2f %%, images perdues %llu, images réparées %llu",
+                                    q.seconds, q.requestedHeight, q.requestedFPS, Double(q.requestedKbps) / 1000, q.averageMbps,
+                                    q.sustainedPeakMbps, q.lossRatio * 100, q.lostFrames, q.repairedFrames) + target,
+                             subsystem: "Session")
+        guard let context = automaticBitrateContext else { return }
+        automaticBitrateContext = nil
+        guard let learned = AutomaticBitrate.learn(from: q, previous: bitrateMemory[context.id], isPS5: context.isPS5,
+                                                   start: context.start, route: context.route) else { return }
+        bitrateMemory[context.id] = learned
+        if learned.kbps != Int(q.requestedKbps) {
+            telemetryLogger.info("Débit automatique : \(learned.kbps / 1000) Mbps à la prochaine partie sur ce réseau", subsystem: "Session")
+        }
+    }
+
     /// `waitUntilClosed`: the app is quitting or the Mac is going to sleep. The console (and PSN) must be told
     /// before that: otherwise they keep the session open and refuse the next ones for a while.
     public func disconnect(enterStandby: Bool = false, waitUntilClosed: Bool = false) {
@@ -1796,6 +1840,7 @@ public final class AppState: ObservableObject {
         dualSenseMuteButton.stop()
         if let session = activeSession {
             activeSession = nil
+            if isStreaming { recordStreamQuality(of: session) }
             session.stop(enterConsoleStandby: enterStandby, synchronous: waitUntilClosed)
         }
 
@@ -1995,7 +2040,7 @@ public final class AppState: ObservableObject {
                                     droppedFrames: d.droppedFrames, interval: 0.5) else { return }
         let current = prefs.effectiveOutputResolution
         let lower = VideoQualityAdvisor.stepDown(from: current, display: DisplayInfo.primary)
-        guard let h = lower.size?.height, h < (current.size?.height ?? DisplayInfo.primary.panelHeight) else { return }
+        guard let h = lower.size?.height, h >= VideoQualityAdvisor.lowestMeasuredHeight, h < (current.size?.height ?? DisplayInfo.primary.panelHeight) else { return }
         outputStepDownNote = L("Résolution abaissée à %@ : GPU %.1f ms par image pour %.1f ms disponibles, images abandonnées.",
                                lower.label, d.processedGPUMs, d.refreshPeriodMs)
         telemetryLogger.info("Sortie automatique abaissée à \(lower.label) (GPU \(String(format: "%.1f", d.processedGPUMs)) ms / \(String(format: "%.1f", d.refreshPeriodMs)) ms)", subsystem: "Video")

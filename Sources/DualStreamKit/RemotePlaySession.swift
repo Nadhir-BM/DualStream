@@ -2184,6 +2184,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
 
         case .activeStreaming:
             if decoded.type == .connectionQuality, let q = decoded.connectionQuality {
+                networkStatsLock.withLock { consoleTargetKbps = q.targetBitrate }
                 logger.log(
                     .debug,
                     category: "QoS",
@@ -2201,6 +2202,10 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private let networkStatsLock = DSUnfairLock()
     private var smoothedBitrateMbps: Double = 0
     private var smoothedLossRatio: Double = 0
+    private var streamQuality = DSStreamQuality()
+    /// Slow average (about 5 s), to find the rate really held rather than the spike of one full picture.
+    private var slowBitrateMbps: Double = 0
+    private var consoleTargetKbps: UInt32 = 0
 
     private func recordNetworkSample(received: UInt16, lost: UInt16, bytes: UInt64, intervalSeconds: Double) {
         guard intervalSeconds > 0 else { return }
@@ -2210,12 +2215,34 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         networkStatsLock.withLock {
             smoothedBitrateMbps = smoothedBitrateMbps == 0 ? mbps : smoothedBitrateMbps * 0.8 + mbps * 0.2
             smoothedLossRatio = smoothedLossRatio * 0.8 + loss * 0.2
+            slowBitrateMbps = slowBitrateMbps * 0.96 + mbps * 0.04
+            streamQuality.seconds += intervalSeconds
+            streamQuality.receivedBytes += bytes
+            streamQuality.receivedPackets += UInt64(received)
+            streamQuality.lostPackets += UInt64(lost)
+            streamQuality.sustainedPeakMbps = max(streamQuality.sustainedPeakMbps, slowBitrateMbps)
         }
     }
 
     /// Measured incoming media bitrate (Mbps) and real (uncapped) packet loss ratio, smoothed.
     public func networkSnapshot() -> (bitrateMbps: Double, packetLossRatio: Double) {
         networkStatsLock.withLock { (smoothedBitrateMbps, smoothedLossRatio) }
+    }
+
+    /// What was asked of the console and what really arrived since the stream started.
+    public func streamQualitySummary() -> DSStreamQuality {
+        let profile = lock.withLock { effectiveVideoProfile }
+        let frames = videoAssembler.telemetrySnapshot()
+        return networkStatsLock.withLock {
+            var q = streamQuality
+            q.requestedKbps = profile.bitrateKbps
+            q.requestedHeight = Int(profile.height)
+            q.requestedFPS = Int(profile.maxFPS)
+            q.consoleTargetKbps = consoleTargetKbps
+            q.lostFrames = frames.framesLost
+            q.repairedFrames = frames.fecRecovered
+            return q
+        }
     }
 
     private func makeHeartbeatTimer() -> DispatchSourceTimer {

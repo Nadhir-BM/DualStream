@@ -159,6 +159,16 @@ public struct DSVideoEncodingProfile: Codable, Equatable, Sendable {
 // MARK: - Discovery & Paired Console Models
 
 public struct DSDiscoveredBeacon: Identifiable, Hashable, Sendable {
+    /// Same consoles with the same details, ignoring when each one last answered.
+    public static func sameContent(_ a: [DSDiscoveredBeacon], _ b: [DSDiscoveredBeacon]) -> Bool {
+        guard a.count == b.count else { return false }
+        return zip(a, b).allSatisfy { x, y in
+            var y = y
+            y.lastSeenAt = x.lastSeenAt
+            return x == y
+        }
+    }
+
     public var id: String { hostID.isEmpty ? hostAddress : hostID }
     public var state: DSConsolePowerState
     public var hostAddress: String
@@ -614,4 +624,32 @@ public struct DSInputPathStats: Sendable, Equatable {
     public var sendFailures: UInt64 = 0
 
     public init() {}
+}
+
+/// Measurements of one stream, from its first packet (used for the logs and the automatic bitrate).
+public struct DSStreamQuality: Sendable, Equatable {
+    public var seconds: Double = 0
+    public var receivedBytes: UInt64 = 0
+    public var receivedPackets: UInt64 = 0
+    /// Packets that never arrived, before error correction.
+    public var lostPackets: UInt64 = 0
+    /// Highest rate held for a few seconds.
+    public var sustainedPeakMbps: Double = 0
+    public var requestedKbps: UInt32 = 0
+    public var requestedHeight = 0
+    public var requestedFPS = 0
+    /// Last rate the console said it was aiming for (0 = it never said).
+    public var consoleTargetKbps: UInt32 = 0
+    /// Pictures lost for good, and pictures rebuilt by error correction.
+    public var lostFrames: UInt64 = 0
+    public var repairedFrames: UInt64 = 0
+
+    public init() {}
+
+    public var averageMbps: Double { seconds > 0 ? Double(receivedBytes) * 8 / seconds / 1_000_000 : 0 }
+    public var lossRatio: Double {
+        let total = receivedPackets + lostPackets
+        return total > 0 ? Double(lostPackets) / Double(total) : 0
+    }
+    public var lostFramesPerMinute: Double { seconds > 0 ? Double(lostFrames) * 60 / seconds : 0 }
 }

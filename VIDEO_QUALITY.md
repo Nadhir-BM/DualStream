@@ -146,7 +146,7 @@ In real presentation, GPU times are inflated by low GPU clocks (DVFS) at light l
   |---|---|---|---|---|---|
   | Performance | 2 | bicubic in the display pass | none | 30 % | normal; auto output one step below the recommendation |
   | Balanced | 3 | FSR 1 | none | 30 % | normal |
-  | High quality | 3 | FSR 1 | artifacts low (fused) | 50 % | normal |
+  | High quality | 3 | FSR 1 | none (since December 2026, see below) | 50 % | normal |
   | Maximum quality | 3 | FSR 1 | artifacts low (fused) | 50 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
 
   MetalFX spatial and denoise remain manual choices: the measurements below show no fidelity gain for them.
@@ -208,7 +208,7 @@ Before the changes: the same values within ±0.01 dB for bicubic, FSR 1 and Meta
 
 Honest reading:
 - **FSR 1 is the most faithful enlargement measured**, and bicubic has the best SSIM. **MetalFX spatial is the least faithful** (−0.4 to −0.9 dB) but cheaper than FSR 1. Its sharpening may look pleasant, which PSNR and SSIM do not measure, so it stays offered without being imposed.
-- **Artifact reduction and denoise bring nothing measurable on this clip**: SSIM drops very slightly. Low artifact reduction stays in High quality for heavily compressed console streams (the PS5 encoder in fast motion produces more blocking than Apple's encoder on this pan), but this is **to be confirmed by eye in game**. Denoise stays manual.
+- **Artifact reduction and denoise bring nothing measurable on this clip**: SSIM drops very slightly. It costs +1.05 ms per 1080p frame on an M3, so it was removed from High quality (December 2026). It stays in Maximum quality and as a manual setting, for heavily compressed streams. Denoise stays manual.
 - **Bitrate dominates**: going from 5 to 16 Mbps gives +1.4 dB, far more than any filter.
 - On this M3, every chain stays under 5.2 ms at 4K, less than a third of a 60 Hz refresh.
 

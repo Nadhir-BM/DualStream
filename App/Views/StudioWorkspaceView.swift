@@ -1212,7 +1212,7 @@ public struct StudioWorkspaceView: View {
                 bitratePicker(L("Débit PS4"), isPS5: false, selection: $appState.settings.preferences.ps4BitrateKbps,
                               choices: SettingsStore.StoredPreferences.ps4BitrateChoices)
                 caption(isAdvanced
-                        ? L("Plus de débit donne une image plus propre, si le réseau suit. Sinon : paquets perdus et saccades (le tableau de bord des performances affiche les pertes). En Wi-Fi, montez par paliers. S'applique à la connexion suivante.")
+                        ? L("Plus de débit donne une image plus propre, si le réseau suit. Sinon : paquets perdus et saccades (le tableau de bord des performances affiche les pertes). En Wi-Fi, montez par paliers. S'applique à la connexion suivante.") + " " + L("En « Automatique », DualStream retient pour chaque réseau le débit qui passe sans perte et l'ajuste d'une partie à l'autre. Un débit choisi ici est demandé tel quel, même par Internet.")
                         : L("« Automatique » convient presque toujours. Plus de débit = image plus propre, si le réseau suit."))
             } header: {
                 Text("Débit")

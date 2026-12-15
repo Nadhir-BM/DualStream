@@ -42,6 +42,14 @@ xcodebuild -project "$PROJECT_DIR/DualStream.xcodeproj" \
 
 BUILT_APP="/tmp/DualStream_DerivedData/Build/Products/Release/DualStream.app"
 
+# Symboles de débogage : l'app publiée en est dépourvue (plus légère). Les garder pour lire un plantage de ce build.
+BUILT_DSYM="$BUILT_APP.dSYM"
+if [ -d "$BUILT_DSYM" ]; then
+    mkdir -p "$DIST_DIR"
+    rm -f "$DIST_DIR/DualStream-v${APP_VER}-build${BUILD_NUM}.dSYM.zip"
+    ditto -c -k --keepParent "$BUILT_DSYM" "$DIST_DIR/DualStream-v${APP_VER}-build${BUILD_NUM}.dSYM.zip"
+fi
+
 echo "3. Préparation du dossier source DMG..."
 rm -rf "$TEMP_DMG_SOURCE" && mkdir -p "$TEMP_DMG_SOURCE"
 ditto "$BUILT_APP" "$TEMP_DMG_SOURCE/DualStream.app"
