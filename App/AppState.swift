@@ -163,6 +163,13 @@ public final class AppState: ObservableObject {
         self.isAudioMuted = settings.preferences.isAudioMuted
         self.isMicMuted = settings.preferences.isMicMuted
         self.isAWDLRunning = ds_is_awdl_interface_running()
+        self.appliedAutoSuppressAWDL = settings.preferences.autoSuppressAWDL
+        // Opening the app: AirDrop off while DualStream is open on Wi-Fi. A moment later, so the window is
+        // up before the one-time password dialog, and the network type is known.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            self?.setUpAWDLService()
+        }
 
         telemetryLogger.severityMask = settings.effectiveLogMask
         let pendingLogs = self.pendingLogs
@@ -290,7 +297,11 @@ public final class AppState: ObservableObject {
             let signature = path.availableInterfaces.map(\.name).joined(separator: ",")
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.isWiredNetwork != wired { self.isWiredNetwork = wired }
+                if self.isWiredNetwork != wired {
+                    self.isWiredNetwork = wired
+                    // Wi-Fi ⇄ Ethernet: AirDrop is only kept off on Wi-Fi.
+                    self.setUpAWDLService()
+                }
                 if SettingsStore.StoredPreferences.networkIsWired != wired {
                     // Wi-Fi ⇄ Ethernet: the jitter buffer follows the connection (Performances › Automatique).
                     SettingsStore.StoredPreferences.networkIsWired = wired
@@ -327,6 +338,11 @@ public final class AppState: ObservableObject {
     private var appliedMicrophoneUID: String?
 
     private func applyPreferenceChanges(_ changes: PreferenceChanges, prefs: SettingsStore.StoredPreferences) {
+        if appliedAutoSuppressAWDL != nil, appliedAutoSuppressAWDL != prefs.autoSuppressAWDL {
+            let on = prefs.autoSuppressAWDL
+            // After this change is stored: the password dialog must not run inside the settings update.
+            Task { @MainActor [weak self] in self?.applyAutoSuppressAWDL(on) }
+        }
         if changes.logging {
             telemetryLogger.severityMask = prefs.verboseLogging ? DSTelemetryLogger.verboseMask : DSTelemetryLogger.standardMask
         }
@@ -409,10 +425,6 @@ public final class AppState: ObservableObject {
         beaconScanner?.stop()
         beaconScanner = nil
         pathMonitor.cancel()
-        if isAWDLSuppressed {
-            awdlSuppressor.restore()
-            isAWDLSuppressed = false
-        }
     }
 
     nonisolated private static func runOnMainNow(_ body: @escaping @MainActor () -> Void) {
@@ -2343,40 +2355,82 @@ public final class AppState: ObservableObject {
         }
     }
 
-    /// AWDL declined this launch: do not ask again before the next launch.
+    /// The service was declined this launch: do not ask again before the next launch.
     private var awdlPromptDeclined = false
+    /// Setting value last applied to the AirDrop service.
+    private var appliedAutoSuppressAWDL: Bool?
 
     /// On Wi-Fi, AirDrop / Handoff (AWDL) pulls the radio off the router's channel for ~100 ms
-    /// about twice a second: the main cause of stutter. Cut it automatically before streaming.
-    private func prepareWiFiForStreaming() {
-        isAWDLRunning = ds_is_awdl_interface_running()
-        guard settings.preferences.autoSuppressAWDL, !isWiredNetwork, isAWDLRunning,
-              !isAWDLSuppressed, !awdlPromptDeclined else { return }
-        suppressAWDL()
-        if !isAWDLSuppressed { awdlPromptDeclined = true }
-    }
-
-    /// Keeps AirDrop / AWDL off until DualStream quits (one administrator prompt).
-    public func suppressAWDL() {
-        if let error = awdlSuppressor.activate() {
-            if error != L("Opération annulée.") { lastError = error }
+    /// about twice a second: the main cause of stutter. A system service, installed once, keeps it off
+    /// while DualStream is open on Wi-Fi (see `AWDLSuppressor`). Called when the app opens, on network
+    /// changes and before streaming.
+    private func setUpAWDLService() {
+        guard settings.preferences.autoSuppressAWDL else {
+            // Off: the flag keeps AirDrop on without a password, even if the service is still installed.
+            awdlSuppressor.pause()
+            refreshAWDLState()
             return
         }
-        isAWDLSuppressed = true
-        telemetryLogger.info("AirDrop / AWDL coupé pendant le jeu", subsystem: "Réseau")
+        awdlSuppressor.resume()
+        if !awdlSuppressor.isInstalled, !isWiredNetwork, !awdlPromptDeclined {
+            if let error = awdlSuppressor.install() {
+                awdlPromptDeclined = true
+                if error != L("Opération annulée.") { lastError = error }
+            } else {
+                telemetryLogger.info("Service AirDrop / AWDL installé : coupé tant que DualStream est ouvert en Wi-Fi", subsystem: "Réseau")
+            }
+        }
+        refreshAWDLState()
+    }
+
+    /// Whether AirDrop is kept off now, and (shortly after, when the service had time to act) whether it runs.
+    private func refreshAWDLState() {
+        let active = settings.preferences.autoSuppressAWDL && awdlSuppressor.isInstalled && !awdlSuppressor.isPaused && !isWiredNetwork
+        if isAWDLSuppressed != active { isAWDLSuppressed = active }
+        isAWDLRunning = ds_is_awdl_interface_running()
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            self?.isAWDLRunning = ds_is_awdl_interface_running()
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard let self else { return }
+            let running = ds_is_awdl_interface_running()
+            if self.isAWDLRunning != running { self.isAWDLRunning = running }
         }
     }
 
+    private func prepareWiFiForStreaming() {
+        setUpAWDLService()
+    }
+
+    /// "Couper" button: installs the service if needed (asks again even if it was declined).
+    public func suppressAWDL() {
+        awdlPromptDeclined = false
+        setUpAWDLService()
+        if isAWDLSuppressed { telemetryLogger.info("AirDrop / AWDL coupé tant que DualStream est ouvert", subsystem: "Réseau") }
+    }
+
+    /// "Réactiver" button: AirDrop back on until the next launch of DualStream.
     public func restoreAWDL() {
-        awdlSuppressor.restore()
-        isAWDLSuppressed = false
+        awdlSuppressor.pause()
+        refreshAWDLState()
         telemetryLogger.info("AirDrop / AWDL réactivé", subsystem: "Réseau")
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            self?.isAWDLRunning = ds_is_awdl_interface_running()
+    }
+
+    /// The setting was turned on or off: start the service, or remove it.
+    private func applyAutoSuppressAWDL(_ on: Bool) {
+        defer { appliedAutoSuppressAWDL = on }
+        guard let previous = appliedAutoSuppressAWDL, previous != on else { return }
+        if on {
+            awdlPromptDeclined = false
+            setUpAWDLService()
+        } else {
+            awdlSuppressor.pause()
+            refreshAWDLState()
+            if awdlSuppressor.isInstalled || FileManager.default.fileExists(atPath: AWDLSuppressor.scriptPath) {
+                // Cancelled: the service stays, but the flag keeps AirDrop on.
+                if awdlSuppressor.uninstall() == nil {
+                    telemetryLogger.info("Service AirDrop / AWDL retiré", subsystem: "Réseau")
+                }
+                refreshAWDLState()
+            }
         }
     }
 

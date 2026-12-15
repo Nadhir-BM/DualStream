@@ -181,10 +181,10 @@
 "Associer (PIN)" = "Pair (PIN)";
 "Téléchargez et installez la mise à jour en un clic." = "Download and install the update in one click.";
 "Voir la mise à jour" = "View update";
-"AirDrop / AWDL est coupé pendant le jeu : plus de micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream." = "AirDrop / AWDL is off while you play: no more Wi-Fi micro-drops. It will be turned back on when DualStream quits.";
+"AirDrop / AWDL est coupé tant que DualStream est ouvert : plus de micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream." = "AirDrop / AWDL is off while DualStream is open: no more Wi-Fi micro-drops. It will be turned back on when DualStream quits.";
 "Réactiver" = "Turn back on";
-"AirDrop / Handoff est actif : le Wi-Fi s'interrompt ~100 ms deux fois par seconde, ce qui ajoute de la latence et des saccades. Coupez-le pendant le jeu ou branchez un câble Ethernet." = "AirDrop / Handoff is active: the Wi-Fi pauses ~100 ms twice a second, adding latency and stutter. Turn it off while you play or plug in an Ethernet cable.";
-"Couper pendant le jeu" = "Turn off while playing";
+"AirDrop / Handoff est actif : le Wi-Fi s'interrompt ~100 ms deux fois par seconde, ce qui ajoute de la latence et des saccades. Coupez-le tant que DualStream est ouvert, ou branchez un câble Ethernet." = "AirDrop / Handoff is active: the Wi-Fi pauses ~100 ms twice a second, adding latency and stutter. Turn it off while DualStream is open, or plug in an Ethernet cable.";
+"Couper" = "Turn off";
 "Recherche de consoles PlayStation sur le réseau local…" = "Looking for PlayStation consoles on the local network…";
 "Assurez-vous que votre PS5 ou PS4 est allumée ou en mode repos sur le même réseau Wi-Fi / Ethernet, ou ajoutez son adresse IP manuellement." = "Make sure your PS5 or PS4 is on or in rest mode on the same Wi-Fi / Ethernet network, or add its IP address manually.";
 "Ajouter une IP manuelle" = "Add a manual IP";
@@ -237,8 +237,8 @@
 "DualStream mesure les retards du réseau et agrandit ce tampon tout seul quand il le faut (Wi-Fi, AirDrop), puis le réduit dès que la connexion redevient stable." = "DualStream measures network delays and enlarges this buffer on its own when needed (Wi-Fi, AirDrop), then shrinks it as soon as the connection is stable again.";
 "Activer le microphone au démarrage de la session" = "Turn on the microphone when the session starts";
 "Latence minimale (recommandé pour jouer)" = "Lowest latency (recommended for playing)";
-"Couper AirDrop / Handoff pendant le jeu en Wi-Fi" = "Turn off AirDrop / Handoff while playing on Wi-Fi";
-"AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. DualStream les coupe au lancement du jeu (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture." = "AirDrop and Handoff make the Wi-Fi leave your router's channel ~100 ms twice a second: the #1 cause of stutter. DualStream turns them off when the game starts (administrator password once per app launch) and back on when it quits.";
+"Couper AirDrop / Handoff en Wi-Fi tant que DualStream est ouvert" = "Turn off AirDrop / Handoff on Wi-Fi while DualStream is open";
+"AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. Un petit service, installé une seule fois avec le mot de passe administrateur, les coupe dès l'ouverture de DualStream en Wi-Fi et les réactive à sa fermeture. Désactiver cette option retire le service." = "AirDrop and Handoff make the Wi-Fi leave your router's channel ~100 ms twice a second: the #1 cause of stutter. A small service, installed once with the administrator password, turns them off as soon as DualStream opens on Wi-Fi and back on when it quits. Turning this option off removes the service.";
 "Personnaliser les touches…" = "Customize buttons…";
 "Réactivité" = "Responsiveness";
 "Manette DualSense / DualShock & Clavier" = "DualSense / DualShock controller & Keyboard";
@@ -278,7 +278,7 @@
 "Mode verbeux" = "Verbose mode";
 "Copier" = "Copy";
 "Effacer" = "Clear";
-"Demande le mot de passe administrateur une fois ; AirDrop est réactivé à la fermeture de DualStream." = "Asks for the administrator password once; AirDrop is turned back on when DualStream quits.";
+"Installe une seule fois un petit service (mot de passe administrateur) ; AirDrop est réactivé à la fermeture de DualStream." = "Installs a small service once (administrator password); AirDrop is turned back on when DualStream quits.";
 "Console associée" = "Paired console";
 "Supprimer l'hôte manuel" = "Remove manual host";
 "Vidéo" = "Video";
@@ -1008,3 +1008,7 @@
 "Script AWDL invalide" = "Invalid AWDL script";
 "Jeton Freebox manquant." = "Missing Freebox token.";
 "erreur inconnue" = "unknown error";
+
+"DualStream veut installer un petit service qui coupe AirDrop / Handoff tant que DualStream est ouvert en Wi-Fi, pour supprimer les micro-coupures. Le mot de passe ne sera plus demandé ensuite." = "DualStream wants to install a small service that turns off AirDrop / Handoff while DualStream is open on Wi-Fi, to remove the micro-drops. The password will not be asked again.";
+"DualStream veut retirer son service qui coupe AirDrop / Handoff." = "DualStream wants to remove its service that turns off AirDrop / Handoff.";
+"Impossible de préparer le service AirDrop." = "Could not prepare the AirDrop service.";

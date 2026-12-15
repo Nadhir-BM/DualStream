@@ -406,7 +406,7 @@ public struct StudioWorkspaceView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi")
                             .foregroundStyle(.green)
-                        Text("AirDrop / AWDL est coupé pendant le jeu : plus de micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream.")
+                        Text("AirDrop / AWDL est coupé tant que DualStream est ouvert : plus de micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -420,13 +420,13 @@ public struct StudioWorkspaceView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi.exclamationmark")
                             .foregroundStyle(.orange)
-                        Text("AirDrop / Handoff est actif : le Wi-Fi s'interrompt ~100 ms deux fois par seconde, ce qui ajoute de la latence et des saccades. Coupez-le pendant le jeu ou branchez un câble Ethernet.")
+                        Text("AirDrop / Handoff est actif : le Wi-Fi s'interrompt ~100 ms deux fois par seconde, ce qui ajoute de la latence et des saccades. Coupez-le tant que DualStream est ouvert, ou branchez un câble Ethernet.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Couper pendant le jeu") { appState.suppressAWDL() }
+                        Button("Couper") { appState.suppressAWDL() }
                             .controlSize(.small)
-                            .help("Demande le mot de passe administrateur une fois ; AirDrop est réactivé à la fermeture de DualStream.")
+                            .help("Installe une seule fois un petit service (mot de passe administrateur) ; AirDrop est réactivé à la fermeture de DualStream.")
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1190,10 +1190,10 @@ public struct StudioWorkspaceView: View {
                     caption(L("En débit automatique, il dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
                 }
                 Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
-                    Text("Couper AirDrop / Handoff pendant le jeu en Wi-Fi")
+                    Text("Couper AirDrop / Handoff en Wi-Fi tant que DualStream est ouvert")
                 }
                 caption(isAdvanced
-                        ? L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. DualStream les coupe au lancement du jeu (mot de passe administrateur une fois par ouverture de l'app) et les réactive à la fermeture.")
+                        ? L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. Un petit service, installé une seule fois avec le mot de passe administrateur, les coupe dès l'ouverture de DualStream en Wi-Fi et les réactive à sa fermeture. Désactiver cette option retire le service.")
                         : L("Recommandé en Wi-Fi : évite la cause n°1 des saccades."))
                 if isAdvanced, appState.isStreaming, let rtt = appState.roundTripIfMeasured {
                     LabeledContent("Latence réseau", value: L("%.1f ms • gigue %.1f ms", rtt.smoothedMs, rtt.variationMs))
