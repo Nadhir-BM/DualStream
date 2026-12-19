@@ -30,7 +30,7 @@ struct CapturesSettingsView: View {
             } header: {
                 Text("Enregistrement")
             } footer: {
-                Text("L'image est celle envoyée par la console, à sa résolution, sans les retouches du Mac ni la barre de boutons. PNG, ou HEIC en HDR pour garder ses couleurs.")
+                Text("Chaque console a son sous-dossier à son nom. L'image est celle envoyée par la console, à sa résolution, sans les retouches du Mac ni la barre de boutons. PNG, ou HEIC en HDR pour garder ses couleurs.")
             }
 
             Section {

@@ -1026,7 +1026,7 @@
 "Afficher dans le Finder" = "Show in Finder";
 "Dossier par défaut" = "Default folder";
 "Enregistrement" = "Saving";
-"L'image est celle envoyée par la console, à sa résolution, sans les retouches du Mac ni la barre de boutons. PNG, ou HEIC en HDR pour garder ses couleurs." = "The picture is the one the console sends, at its resolution, without the Mac's processing or the button bar. PNG, or HEIC for HDR to keep its colours.";
+"Chaque console a son sous-dossier à son nom. L'image est celle envoyée par la console, à sa résolution, sans les retouches du Mac ni la barre de boutons. PNG, ou HEIC en HDR pour garder ses couleurs." = "Each console has a subfolder with its name. The picture is the one the console sends, at its resolution, without the Mac's processing or the button bar. PNG, or HEIC for HDR to keep its colours.";
 "Raccourci clavier" = "Keyboard shortcut";
 "Tapez le raccourci…" = "Type the shortcut…";
 "Le raccourci doit utiliser ⌘, ⌃ ou ⌥ avec une touche, pour ne pas prendre une touche du jeu." = "The shortcut needs ⌘, ⌃ or ⌥ with a key, so it does not take a game key.";

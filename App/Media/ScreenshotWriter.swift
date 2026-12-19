@@ -25,17 +25,28 @@ enum ScreenshotWriter {
         return pictures.appendingPathComponent("DualStream", isDirectory: true)
     }
 
+    /// The console's name made safe for a file or folder name ("DualStream" when there is none).
+    static func safeName(_ console: String) -> String {
+        var safe = console
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // A leading dot would hide the folder in the Finder.
+        while safe.hasPrefix(".") { safe.removeFirst() }
+        return safe.isEmpty ? "DualStream" : safe
+    }
+
+    /// Each console gets its own folder inside the screenshot folder: ".../DualStream/PS5-Nadhir".
+    static func consoleFolder(in folder: URL, console: String) -> URL {
+        folder.appendingPathComponent(safeName(console), isDirectory: true)
+    }
+
     /// "PS5 2026-12-19 à 10.41.32" (the time separators are dots, as macOS names its own screenshots).
     static func fileName(console: String, date: Date, isHDR: Bool) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd 'à' HH.mm.ss"
-        let safe = console
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = (safe.isEmpty ? "DualStream" : safe) + " " + f.string(from: date)
-        return base + (isHDR ? ".heic" : ".png")
+        return safeName(console) + " " + f.string(from: date) + (isHDR ? ".heic" : ".png")
     }
 
     /// A name that does not overwrite an earlier capture taken in the same second.
@@ -53,7 +64,9 @@ enum ScreenshotWriter {
 
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
-    static func write(_ pixelBuffer: CVPixelBuffer, isHDR: Bool, console: String, folder: URL, date: Date = Date()) throws -> URL {
+    /// Saves into `folder`/<console name>/.
+    static func write(_ pixelBuffer: CVPixelBuffer, isHDR: Bool, console: String, folder baseFolder: URL, date: Date = Date()) throws -> URL {
+        let folder = consoleFolder(in: baseFolder, console: console)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {

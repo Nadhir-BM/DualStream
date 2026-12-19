@@ -128,6 +128,14 @@ final class CaptureAndControllerTests: XCTestCase {
         XCTAssertEqual(ScreenshotWriter.fileName(console: " ", date: date, isHDR: false), "DualStream 2026-12-19 à 10.41.32.png")
     }
 
+    func testConsoleFolderNames() {
+        let base = URL(fileURLWithPath: "/tmp/DualStream", isDirectory: true)
+        XCTAssertEqual(ScreenshotWriter.consoleFolder(in: base, console: "PS5-Nadhir").lastPathComponent, "PS5-Nadhir")
+        XCTAssertEqual(ScreenshotWriter.consoleFolder(in: base, console: "Salon/Bureau").lastPathComponent, "Salon-Bureau")
+        XCTAssertEqual(ScreenshotWriter.consoleFolder(in: base, console: ".cachée").lastPathComponent, "cachée")
+        XCTAssertEqual(ScreenshotWriter.consoleFolder(in: base, console: "  ").lastPathComponent, "DualStream")
+    }
+
     private func frame(width: Int, height: Int, format: OSType) -> CVPixelBuffer {
         var pb: CVPixelBuffer?
         let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary
@@ -150,9 +158,13 @@ final class CaptureAndControllerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let buffer = frame(width: 1920, height: 1080, format: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
         let date = Date(timeIntervalSince1970: 1_800_000_000)
-        let a = try ScreenshotWriter.write(buffer, isHDR: false, console: "PS5", folder: folder, date: date)
-        let b = try ScreenshotWriter.write(buffer, isHDR: false, console: "PS5", folder: folder, date: date)
+        let a = try ScreenshotWriter.write(buffer, isHDR: false, console: "PS5-Nadhir", folder: folder, date: date)
+        let b = try ScreenshotWriter.write(buffer, isHDR: false, console: "PS5-Nadhir", folder: folder, date: date)
+        let c = try ScreenshotWriter.write(buffer, isHDR: false, console: "PS4-Ines", folder: folder, date: date)
         XCTAssertNotEqual(a, b)
+        XCTAssertEqual(a.deletingLastPathComponent().lastPathComponent, "PS5-Nadhir", "one subfolder per console")
+        XCTAssertEqual(a.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertEqual(c.deletingLastPathComponent().lastPathComponent, "PS4-Ines")
         XCTAssertTrue(b.lastPathComponent.hasSuffix(" (2).png"))
         let src = try XCTUnwrap(CGImageSourceCreateWithURL(a as CFURL, nil))
         let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
