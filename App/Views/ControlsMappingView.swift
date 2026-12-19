@@ -349,7 +349,12 @@ private struct ControlsMappingScreen: View {
                 refreshLiveState()
             }
         }
-        .onDisappear { stopListening() }
+        // PS pressed to test it here must not start a game.
+        .onAppear { appState.isMappingControls = true }
+        .onDisappear {
+            stopListening()
+            appState.isMappingControls = false
+        }
         .onValueChange(of: prefs.activeControlProfileID) { _ in
             undoStack.removeAll()
             stopListening()

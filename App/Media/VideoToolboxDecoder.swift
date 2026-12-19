@@ -82,6 +82,9 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private var awaitingSince: CFAbsoluteTime = 0
     private var lastProbeTime: CFAbsoluteTime = 0
     private var resetGeneration: UInt64 = 0
+    /// Screenshot waiting for the next decoded frame (guarded by `lock`). The frame is handed over
+    /// once, then dropped: no decoded buffer is kept around between captures.
+    private var pendingFrameCapture: ((CVPixelBuffer, Bool) -> Void)?
 
     public init(codec: DSVideoCodec) {
         self.codec = codec
@@ -98,6 +101,22 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         }
         inFlightLock.deinitialize(count: 1)
         inFlightLock.deallocate()
+    }
+
+    /// Hands the next decoded frame, as the console sent it (before any Mac processing), to
+    /// `handler` on a background queue. The Bool is true for an HDR10 frame. A newer request
+    /// replaces one still waiting.
+    public func captureNextFrame(_ handler: @escaping (CVPixelBuffer, Bool) -> Void) {
+        lock.lock()
+        pendingFrameCapture = handler
+        lock.unlock()
+    }
+
+    /// Drops a capture still waiting (no frame came in time).
+    public func cancelFrameCapture() {
+        lock.lock()
+        pendingFrameCapture = nil
+        lock.unlock()
     }
 
     public func updateCodec(_ codec: DSVideoCodec) {
@@ -435,7 +454,13 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             lastColorDescription = color
             stats.colorDescription = color.summary
         }
+        let capture = pendingFrameCapture
+        pendingFrameCapture = nil
         lock.unlock()
+        if let capture {
+            let isHDR = codec == .hevcHDR10
+            DispatchQueue.global(qos: .userInitiated).async { capture(pixelBuffer, isHDR) }
+        }
 
         if codec != .hevcHDR10, let presenter = metalPresenter {
             presenter.submit(pixelBuffer, slots: slots, receivedAt: receivedAt)

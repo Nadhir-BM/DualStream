@@ -13,6 +13,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     case network = "Réseau"
     case controller = "Manette"
     case controls = "Touches"
+    case captures = "Captures"
     case advanced = "Avancé"
     case appearance = "Langue & Style"
     case updates = "Mises à jour"
@@ -34,6 +35,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
         case .network: return "wifi"
         case .controller: return "gamecontroller"
         case .controls: return "keyboard"
+        case .captures: return "camera.fill"
         case .advanced: return "slider.horizontal.3"
         case .appearance: return "app.badge.fill"
         case .updates: return "arrow.down.circle.fill"
@@ -56,7 +58,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     }
 
     static let playGroup: [StudioSection] = [.consoles, .psnAccount]
-    static let settingsGroup: [StudioSection] = [.general, .video, .performance, .audio, .network, .controller, .controls, .advanced]
+    static let settingsGroup: [StudioSection] = [.general, .video, .performance, .audio, .network, .controller, .controls, .captures, .advanced]
     static let appGroup: [StudioSection] = [.appearance, .updates, .diagnostics]
 
     /// Consoles, or the section named by DS_INITIAL_SECTION (development only, e.g. "controls"):
@@ -75,6 +77,8 @@ public struct StudioWorkspaceView: View {
     @Environment(\.openWindow) private var openWindow
 
     @State private var selectedSection: StudioSection = .initial
+    @State private var loginItemOn = LoginItem.isEnabled
+    @State private var loginItemError: String?
     @State private var showPairingSheet = false
     @State private var pairingTargetHost = ""
     @State private var pairingTargetPlatform: DSConsolePlatform = .ps5
@@ -252,6 +256,8 @@ public struct StudioWorkspaceView: View {
                 controllerSettingsView
             case .controls:
                 ControlsMappingView()
+            case .captures:
+                CapturesSettingsView()
             case .advanced:
                 advancedSettingsView
             case .appearance:
@@ -264,7 +270,7 @@ public struct StudioWorkspaceView: View {
         }
         .toolbar {
             // Touches shows everything on one page: no Simple / Avancé switch there.
-            if StudioSection.settingsGroup.contains(selectedSection) && selectedSection != .controls {
+            if StudioSection.settingsGroup.contains(selectedSection) && selectedSection != .controls && selectedSection != .captures {
                 ToolbarItem(placement: .primaryAction) {
                     Picker("Niveau de détail", selection: advancedModeBinding) {
                         Text("Simple").tag(false)
@@ -288,6 +294,17 @@ public struct StudioWorkspaceView: View {
     }
 
     private var isAdvanced: Bool { appState.settings.preferences.advancedSettings }
+
+    /// Read from macOS each time: the user can also change it in Réglages Système › Ouverture.
+    private var loginItemBinding: Binding<Bool> {
+        Binding(
+            get: { loginItemOn },
+            set: { on in
+                loginItemError = LoginItem.set(on).map { L("Impossible de modifier l'ouverture à la connexion : %@", $0) }
+                loginItemOn = LoginItem.isEnabled
+            }
+        )
+    }
 
     /// "Réinitialiser cette catégorie" (undoable with "Revenir à la configuration précédente", in Général).
     @ViewBuilder
@@ -840,6 +857,22 @@ public struct StudioWorkspaceView: View {
                     Toggle("Ouvrir l'accueil PlayStation au lancement", isOn: $appState.settings.preferences.openHomeOnConnect)
                     Toggle("Empêcher la mise en veille du Mac pendant le jeu", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
                 }
+            }
+
+            Section {
+                Toggle("Afficher DualStream dans la barre des menus", isOn: $appState.settings.preferences.showMenuBarIcon)
+                Toggle("Ouvrir DualStream à la connexion", isOn: loginItemBinding)
+                    .disabled(!LoginItem.isInstalledInApplications && !loginItemOn)
+                if let loginItemError {
+                    caption(loginItemError)
+                }
+            } header: {
+                Text("Barre des menus")
+            } footer: {
+                Text(prefs.showMenuBarIcon
+                     ? L("Fenêtre fermée, DualStream quitte le Dock et reste dans la barre des menus : le bouton PS de la manette y lance le jeu. À la connexion, il s'ouvre sans fenêtre.")
+                     : L("Sans l'icône, DualStream reste dans le Dock quand la fenêtre est fermée."))
+                + Text(LoginItem.isInstalledInApplications ? "" : " " + L("L'ouverture à la connexion demande que DualStream soit dans le dossier Applications."))
             }
 
             if appState.isDiscordPresenceAvailable {

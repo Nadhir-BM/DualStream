@@ -25,7 +25,7 @@ public final class AppState: ObservableObject {
     /// True while the cursor is locked in the game window (mouse drives a stick).
     @Published public private(set) var isMouseCaptured = false
     public let powerManager = MacPowerManager()
-    private let awdlSuppressor = AWDLSuppressor()
+    let awdlSuppressor = AWDLSuppressor()
     public let telemetryLogger = DSTelemetryLogger()
 
     @Published public var discoveredBeacons: [DSDiscoveredBeacon] = []
@@ -116,6 +116,17 @@ public final class AppState: ObservableObject {
     private var connectionTestTask: Task<Void, Never>?
     /// Game reported by the console being played on (local network only; nil when unknown).
     @Published public var currentGame: RunningGame?
+    /// No DualStream window is open: the app lives in the menu bar only (AirDrop is left on).
+    public internal(set) var isInBackground = false
+    /// Bumped when a window should open; the first view able to open it takes `pendingWindowRequest`.
+    @Published public internal(set) var windowRequestTick = 0
+    var pendingWindowRequest: WindowRequest?
+    /// Bumped after a screenshot is saved: the stream window draws its white outline.
+    @Published public internal(set) var screenshotFlashTick = 0
+    /// The Touches page is open (it reads the controller): PS there must not start a game.
+    public var isMappingControls = false
+    var screenshotInFlight = false
+    private var appliedShowMenuBarIcon: Bool?
     /// Discord Rich Presence ("Playing DualStream", game and artwork).
     private let discordPresence = DiscordPresenceController()
     /// Console of the session being started or played, for the Discord status.
@@ -164,6 +175,8 @@ public final class AppState: ObservableObject {
         self.isMicMuted = settings.preferences.isMicMuted
         self.isAWDLRunning = ds_is_awdl_interface_running()
         self.appliedAutoSuppressAWDL = settings.preferences.autoSuppressAWDL
+        keyboardMapper.captureShortcut = settings.preferences.screenshotShortcut
+        setUpControllerShortcuts()
         // Opening the app: AirDrop off while DualStream is open on Wi-Fi. A moment later, so the window is
         // up before the one-time password dialog, and the network type is known.
         Task { @MainActor [weak self] in
@@ -338,6 +351,13 @@ public final class AppState: ObservableObject {
     private var appliedMicrophoneUID: String?
 
     private func applyPreferenceChanges(_ changes: PreferenceChanges, prefs: SettingsStore.StoredPreferences) {
+        if keyboardMapper.captureShortcut != prefs.screenshotShortcut {
+            keyboardMapper.captureShortcut = prefs.screenshotShortcut
+        }
+        if appliedShowMenuBarIcon != prefs.showMenuBarIcon {
+            appliedShowMenuBarIcon = prefs.showMenuBarIcon
+            Task { @MainActor in DockPresence.shared.update() }
+        }
         if appliedAutoSuppressAWDL != nil, appliedAutoSuppressAWDL != prefs.autoSuppressAWDL {
             let on = prefs.autoSuppressAWDL
             // After this change is stored: the password dialog must not run inside the settings update.
@@ -2364,7 +2384,13 @@ public final class AppState: ObservableObject {
     /// about twice a second: the main cause of stutter. A system service, installed once, keeps it off
     /// while DualStream is open on Wi-Fi (see `AWDLSuppressor`). Called when the app opens, on network
     /// changes and before streaming.
-    private func setUpAWDLService() {
+    func setUpAWDLService() {
+        // Only in the menu bar (no window, no stream): AirDrop stays on.
+        if isInBackground {
+            awdlSuppressor.pause()
+            refreshAWDLState()
+            return
+        }
         guard settings.preferences.autoSuppressAWDL else {
             // Off: the flag keeps AirDrop on without a password, even if the service is still installed.
             awdlSuppressor.pause()
@@ -2384,7 +2410,7 @@ public final class AppState: ObservableObject {
     }
 
     /// Whether AirDrop is kept off now, and (shortly after, when the service had time to act) whether it runs.
-    private func refreshAWDLState() {
+    func refreshAWDLState() {
         let active = settings.preferences.autoSuppressAWDL && awdlSuppressor.isInstalled && !awdlSuppressor.isPaused && !isWiredNetwork
         if isAWDLSuppressed != active { isAWDLSuppressed = active }
         isAWDLRunning = ds_is_awdl_interface_running()

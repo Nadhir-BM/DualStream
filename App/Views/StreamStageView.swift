@@ -141,6 +141,9 @@ public struct StreamStageView: View {
             )
             .ignoresSafeArea()
 
+            ScreenshotFlash(tick: appState.screenshotFlashTick)
+                .ignoresSafeArea()
+
             if appState.isConnecting {
                 connectingOverlay
             } else if appState.showVideoContentProtected {
@@ -385,6 +388,9 @@ public struct StreamStageView: View {
                 }
                 hudButton(icon: "arrow.clockwise", help: "Image clé IDR") {
                     appState.requestIDRKeyframe()
+                }
+                hudButton(icon: "camera.fill", help: "Capture d'écran") {
+                    appState.takeScreenshot()
                 }
                 hudButton(icon: "playstation.logo", help: "Bouton PS") {
                     appState.sendPSButton()
@@ -718,5 +724,28 @@ struct StreamNoticePill: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(.ultraThinMaterial, in: Capsule())
+    }
+}
+
+
+/// White outline on the edges of the picture after a screenshot, fading into the image.
+struct ScreenshotFlash: View {
+    let tick: Int
+    @State private var opacity: Double = 0
+
+    var body: some View {
+        ZStack {
+            Rectangle().strokeBorder(.white, lineWidth: 5)
+            Rectangle().strokeBorder(.white.opacity(0.7), lineWidth: 26).blur(radius: 18)
+        }
+        .clipped()
+        .opacity(opacity)
+        .allowsHitTesting(false)
+        .onValueChange(of: tick) { _ in
+            opacity = 1
+            DispatchQueue.main.async {
+                withAnimation(.easeOut(duration: 0.7)) { opacity = 0 }
+            }
+        }
     }
 }

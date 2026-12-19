@@ -706,6 +706,12 @@ public final class SettingsStore: ObservableObject {
         public var pairingAccountIDs: [String: String] = [:]
         /// Keep the stats bar visible instead of auto-hiding the HUD.
         public var keepHUDVisible: Bool = false
+        /// Folder for screenshots; nil means ~/Pictures/DualStream.
+        public var screenshotFolderPath: String? = nil
+        /// Keyboard shortcut that takes a screenshot during a stream.
+        public var screenshotShortcut: CaptureShortcut = .default
+        /// Controller icon in the menu bar; with it, closing the windows leaves the Dock.
+        public var showMenuBarIcon: Bool = true
 
         /// FPS requested from the console (the stream itself).
         public var streamFrameRate: DSFrameRatePreset = .fps60
@@ -922,6 +928,9 @@ public final class SettingsStore: ObservableObject {
             self.consoleNames = (try? c.decodeIfPresent([String: String].self, forKey: .consoleNames)) ?? [:]
             self.pairingAccountIDs = (try? c.decodeIfPresent([String: String].self, forKey: .pairingAccountIDs)) ?? [:]
             self.keepHUDVisible = (try? c.decodeIfPresent(Bool.self, forKey: .keepHUDVisible)) ?? false
+            self.screenshotFolderPath = try? c.decodeIfPresent(String.self, forKey: .screenshotFolderPath)
+            self.screenshotShortcut = (try? c.decodeIfPresent(CaptureShortcut.self, forKey: .screenshotShortcut)) ?? .default
+            self.showMenuBarIcon = (try? c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? true
             self.streamFrameRate = (try? c.decodeIfPresent(DSFrameRatePreset.self, forKey: .streamFrameRate)) ?? .fps60
             self.upscaler = (try? c.decodeIfPresent(VideoUpscaler.self, forKey: .upscaler)) ?? .off
             self.frameGeneration = (try? c.decodeIfPresent(FrameGenerationMode.self, forKey: .frameGeneration)) ?? .off
@@ -1277,6 +1286,9 @@ public final class SettingsStore: ObservableObject {
                 target.showHUDStats = source.showHUDStats
                 target.keepHUDVisible = source.keepHUDVisible
                 target.selectedAppIcon = source.selectedAppIcon
+                target.showMenuBarIcon = source.showMenuBarIcon
+                target.screenshotFolderPath = source.screenshotFolderPath
+                target.screenshotShortcut = source.screenshotShortcut
             case .video:
                 target.useAutomaticQuality = source.useAutomaticQuality
                 target.localPS5Profile = source.localPS5Profile
@@ -1634,4 +1646,54 @@ public struct LightBarColor: Codable, Equatable, Sendable {
     public var g: UInt8
     public var b: UInt8
     public init(r: UInt8, g: UInt8, b: UInt8) { self.r = r; self.g = g; self.b = b }
+}
+
+
+/// A key with at least one of ⌘ ⌃ ⌥, used as a menu key equivalent (so it wins over the keys sent to the console).
+public struct CaptureShortcut: Codable, Equatable, Sendable {
+    /// The key as typed without modifiers, lowercased ("s", "p", "1"…).
+    public var key: String
+    public var command: Bool
+    public var shift: Bool
+    public var option: Bool
+    public var control: Bool
+
+    public static let `default` = CaptureShortcut(key: "s", command: true, shift: true, option: false, control: false)
+
+    public init(key: String, command: Bool, shift: Bool, option: Bool, control: Bool) {
+        self.key = key
+        self.command = command
+        self.shift = shift
+        self.option = option
+        self.control = control
+    }
+
+    /// A shortcut needs one of ⌘ ⌃ ⌥ and a single printable key: shift alone would steal a game key.
+    public var isValid: Bool {
+        key.count == 1 && key.trimmingCharacters(in: .whitespacesAndNewlines).count == 1 && (command || option || control)
+    }
+
+    /// The key as stored: typed without modifiers except shift, lowercased.
+    public static func key(of event: NSEvent) -> String {
+        (event.charactersIgnoringModifiers ?? "").lowercased()
+    }
+
+    public init?(event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        self.init(key: Self.key(of: event), command: flags.contains(.command), shift: flags.contains(.shift),
+                  option: flags.contains(.option), control: flags.contains(.control))
+        guard isValid else { return nil }
+    }
+
+    public func matches(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return isValid && Self.key(of: event) == key
+            && flags.contains(.command) == command && flags.contains(.shift) == shift
+            && flags.contains(.option) == option && flags.contains(.control) == control
+    }
+
+    /// "⌃⌥⇧⌘S", in the order macOS shows modifiers.
+    public var display: String {
+        (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "") + key.uppercased()
+    }
 }

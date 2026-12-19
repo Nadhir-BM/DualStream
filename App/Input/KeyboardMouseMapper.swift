@@ -25,6 +25,9 @@ public final class KeyboardMouseMapper {
     private weak var streamWindow: NSWindow?
 
     private var keyDownMonitor: Any?
+    /// Screenshot shortcut (Réglages › Captures), checked before any key goes to the console.
+    public var captureShortcut: CaptureShortcut = .default
+    public var onCaptureShortcut: (() -> Void)?
     private var keyUpMonitor: Any?
     private var flagsMonitor: Any?
     private var moveMonitor: Any?
@@ -70,6 +73,10 @@ public final class KeyboardMouseMapper {
             if let responder = NSApp.keyWindow?.firstResponder,
                responder is NSTextView || responder is NSTextField {
                 return event
+            }
+            if self.captureShortcut.matches(event) {
+                if !event.isARepeat { self.onCaptureShortcut?() }
+                return nil
             }
             if event.keyCode == 53 && event.modifierFlags.contains(.command) {
                 self.releaseCursor()

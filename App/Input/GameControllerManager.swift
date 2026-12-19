@@ -260,6 +260,10 @@ public final class GameControllerManager: ObservableObject {
         controller.handlerQueue = Self.inputQueue
 
         if let extended = controller.extendedGamepad {
+            // PS and Share belong to DualStream (start a game, screenshot), not to macOS's own
+            // controller gestures (Launchpad / Games, system screenshot).
+            extended.buttonHome?.preferredSystemGestureState = .disabled
+            extended.buttonOptions?.preferredSystemGestureState = .disabled
             extended.valueChangedHandler = { [weak controller] gamepad, _ in
                 guard let controller else { return }
                 probe.record(eventTimestamp: gamepad.lastEventTimestamp, now: CACurrentMediaTime())

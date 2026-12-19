@@ -188,6 +188,60 @@ public struct CompiledControllerMap: Sendable {
     }
 }
 
+/// What the PS and Share buttons mean to the Mac: PS outside a stream starts a game; during a
+/// stream a short Share press is a screenshot and only a held Share reaches the console.
+struct ControllerButtonEvents: Equatable {
+    enum Event: Equatable { case none, shortShare, idleHome, shareDown(CFAbsoluteTime) }
+
+    /// When Share went down during a stream; nil while it is up.
+    private(set) var shareDownAt: CFAbsoluteTime?
+    /// Share held past the long-press delay: it now reaches the console (its Create menu).
+    private(set) var shareForwarded = false
+    /// PS was down at the last report.
+    private(set) var homeDown = false
+
+    mutating func update(buttons: DSGamepadButtons, inSession: Bool, now: CFAbsoluteTime) -> Event {
+        var event = Event.none
+        let homeNow = buttons.contains(.psHome)
+        if homeNow && !homeDown && !inSession { event = .idleHome }
+        homeDown = homeNow
+
+        guard inSession else { return event }
+        let shareNow = buttons.contains(.share)
+        if shareNow, shareDownAt == nil {
+            shareDownAt = now
+            event = .shareDown(now)
+        } else if !shareNow, shareDownAt != nil {
+            if !shareForwarded { event = .shortShare }
+            shareDownAt = nil
+            shareForwarded = false
+        }
+        return event
+    }
+
+    /// The long-press delay is over for the press that started at `since`: true if Share now goes to the console.
+    mutating func holdElapsed(since: CFAbsoluteTime) -> Bool {
+        guard shareDownAt == since, !shareForwarded else { return false }
+        shareForwarded = true
+        return true
+    }
+
+    /// A stream starts or ends: forget Share, and treat a PS still held as already handled.
+    mutating func reset(held: DSGamepadButtons) {
+        shareDownAt = nil
+        shareForwarded = false
+        homeDown = held.contains(.psHome)
+    }
+
+    mutating func controllerLeft(remaining: DSGamepadButtons) {
+        if !remaining.contains(.share) {
+            shareDownAt = nil
+            shareForwarded = false
+        }
+        homeDown = remaining.contains(.psHome)
+    }
+}
+
 /// Collects controller and keyboard input from any thread and forwards the merged state straight to
 /// the session without main-thread hops. Uses heap-allocated `OSAllocatedUnfairLock` so concurrent
 /// calls never violate Swift dynamic `inout` exclusivity.
@@ -202,16 +256,45 @@ public final class InputRouter: @unchecked Sendable {
         var controllerMap = CompiledControllerMap()
         var stickTuning = StickTuning()
         weak var session: DSRemotePlaySession?
+        var buttonEvents = ControllerButtonEvents()
 
         /// Merges every source and hands the result to the session. Runs inside the lock: the
         /// controller queue and the keyboard (main thread) can publish at the same time, and an older
         /// merged state delivered last would undo a newer press or release until the next change.
         func publish() {
             guard let session else { return }
-            let pads = controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
-            session.updateGamepadState(DSGamepadState.merged(pads, keyboardState))
+            session.updateGamepadState(merged())
+        }
+
+        func merged() -> DSGamepadState {
+            var pads = controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
+            // A short Share press is a screenshot on the Mac: the console only gets a held Share.
+            if !buttonEvents.shareForwarded { pads.buttons.remove(.share) }
+            return DSGamepadState.merged(pads, keyboardState)
+        }
+
+        var physicalButtons: DSGamepadButtons {
+            physicalStates.values.reduce(DSGamepadButtons()) { $0.union($1.buttons) }
         }
     }
+
+    /// Share held this long goes to the console instead of taking a screenshot.
+    public static let shareLongPress: CFTimeInterval = 0.5
+    /// Short Share press during a stream (called on the controller queue).
+    public var onShortSharePress: (@Sendable () -> Void)? {
+        get { callbacks.withLock { $0.share } }
+        set { callbacks.withLock { $0.share = newValue } }
+    }
+    /// PS pressed while no stream runs (called on the controller queue).
+    public var onIdleHomePress: (@Sendable () -> Void)? {
+        get { callbacks.withLock { $0.home } }
+        set { callbacks.withLock { $0.home = newValue } }
+    }
+    private struct Callbacks {
+        var share: (@Sendable () -> Void)?
+        var home: (@Sendable () -> Void)?
+    }
+    private let callbacks = OSAllocatedUnfairLock(initialState: Callbacks())
 
     private let stateLock = OSAllocatedUnfairLock(initialState: State())
     /// Read without the lock by the motion handler (gyro only matters while streaming).
@@ -226,6 +309,8 @@ public final class InputRouter: @unchecked Sendable {
         stateLock.withLock { s in
             s.session = session
             if session == nil { s.keyboardState = DSGamepadState() }
+            // A PS press that is still held when the stream starts or ends must not start a new one.
+            s.buttonEvents.reset(held: s.physicalButtons)
             s.publish()
         }
         sessionAttached.withLock { $0 = session != nil }
@@ -255,10 +340,29 @@ public final class InputRouter: @unchecked Sendable {
     }
 
     public func controllerChanged(_ id: ObjectIdentifier, physical: DSGamepadState) {
-        stateLock.withLock { s in
-            guard !s.removedControllers.contains(id) else { return }
+        let event: ControllerButtonEvents.Event = stateLock.withLock { s in
+            guard !s.removedControllers.contains(id) else { return .none }
             s.physicalStates[id] = physical
             s.controllerStates[id] = s.stickTuning.apply(to: s.controllerMap.apply(to: physical))
+            let event = s.buttonEvents.update(buttons: s.physicalButtons, inSession: s.session != nil, now: CFAbsoluteTimeGetCurrent())
+            s.publish()
+            return event
+        }
+        switch event {
+        case .none: break
+        case .shortShare: onShortSharePress?()
+        case .idleHome: onIdleHomePress?()
+        case .shareDown(let since):
+            // Still held after the delay: let the console have it (no report comes while it is held still).
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + Self.shareLongPress) { [weak self] in
+                self?.shareHoldElapsed(since: since)
+            }
+        }
+    }
+
+    private func shareHoldElapsed(since: CFAbsoluteTime) {
+        stateLock.withLock { s in
+            guard s.buttonEvents.holdElapsed(since: since) else { return }
             s.publish()
         }
     }
@@ -275,6 +379,8 @@ public final class InputRouter: @unchecked Sendable {
             s.removedControllers.insert(id)
             s.physicalStates.removeValue(forKey: id)
             s.controllerStates.removeValue(forKey: id)
+            // Share was held on the controller that left: no screenshot when it "comes up".
+            s.buttonEvents.controllerLeft(remaining: s.physicalButtons)
             s.publish()
         }
     }
@@ -288,10 +394,7 @@ public final class InputRouter: @unchecked Sendable {
 
     /// What the session receives right now: every controller (remapped and tuned) plus the keyboard.
     public func mergedState() -> DSGamepadState {
-        stateLock.withLock { s in
-            let pads = s.controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
-            return DSGamepadState.merged(pads, s.keyboardState)
-        }
+        stateLock.withLock { s in s.merged() }
     }
 
     /// Raw buttons pressed on the controllers right now (for the mapping screen).
