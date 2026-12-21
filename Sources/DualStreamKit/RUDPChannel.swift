@@ -206,7 +206,7 @@ final class DSRUDPChannel: @unchecked Sendable {
             if lock.withLock({ fd < 0 }) {
                 throw DualStreamError.disconnected("Canal RUDP fermé")
             }
-            throw DualStreamError.networkFailure("Erreur de lecture RUDP (\(errno))")
+            throw DualStreamError.networkFailure(DSLf("Erreur de lecture RUDP (%@)", "\(errno)"))
         }
         var buf = [UInt8](repeating: 0, count: 2048)
         let n = Darwin.recv(activeFD, &buf, buf.count, 0)
@@ -215,7 +215,7 @@ final class DSRUDPChannel: @unchecked Sendable {
             if lock.withLock({ fd < 0 }) {
                 throw DualStreamError.disconnected("Canal RUDP fermé")
             }
-            throw DualStreamError.networkFailure("Erreur de lecture RUDP (\(errno))")
+            throw DualStreamError.networkFailure(DSLf("Erreur de lecture RUDP (%@)", "\(errno)"))
         }
         guard n >= 8 else { return [] }
         return Self.parse(Array(buf[0..<n]))

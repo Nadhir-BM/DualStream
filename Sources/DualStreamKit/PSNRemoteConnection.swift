@@ -121,7 +121,7 @@ final class DSInternetConnection: @unchecked Sendable {
         guard response.statusCode == 200 else {
             let reason = response.value(caseInsensitive: "RP-Application-Reason") ?? "\(response.statusCode)"
             let consoleLabel = platform.isPS5 ? "PS5" : "PS4"
-            throw DualStreamError.handshakeFailed("La console a refusé la connexion PSN (code \(reason)). Vérifiez que la \(consoleLabel) utilise le même compte PSN.")
+            throw DualStreamError.handshakeFailed(DSLf("La console a refusé la connexion PSN (code %@). Vérifiez que la %@ utilise le même compte PSN.", "\(reason)", consoleLabel))
         }
         let contentLength = Int(response.value(caseInsensitive: "Content-Length") ?? "") ?? rest.count
         guard contentLength > 0, rest.count >= contentLength else {

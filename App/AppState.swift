@@ -1066,7 +1066,7 @@ public final class AppState: ObservableObject {
         if audit.isComplete {
             ps4NeedingRemoteSetup = nil
             // Keep the saved public address current (it can change).
-            var result = RemoteAccessHelper.Result(publicAddress: audit.publicAddress, routerName: "la Freebox")
+            var result = RemoteAccessHelper.Result(publicAddress: audit.publicAddress, routerName: L("la Freebox"))
             result.forwardedPorts = RemoteAccessHelper.ps4Ports.map { "\($0.proto) \(FreeboxClient.wanPort($0.port, offset: audit.portOffset))" }
             result.portsShifted = audit.portOffset > 0
             result.portOffset = audit.portOffset
@@ -1105,7 +1105,7 @@ public final class AppState: ObservableObject {
                     result.portsShifted = forwarded.shifted
                     result.portOffset = forwarded.portOffset
                     result.publicAddress = forwarded.publicAddress
-                    result.routerName = "la Freebox"
+                    result.routerName = L("la Freebox")
                 } catch {
                     failure = error.localizedDescription
                 }
@@ -2195,7 +2195,9 @@ public final class AppState: ObservableObject {
         case .videoContentProtected(let protected):
             showVideoContentProtected = protected
 
-        case .terminated(let reason, let detail):
+        case .terminated(let reason, let rawDetail):
+            // Fixed messages from DualStreamKit are translated here; built ones already are.
+            let detail = rawDetail.map { L($0) }
             if let fallbackID = directFallbackCardID, !isStreaming, reason.isUnexpectedError,
                let card = consoleCards.first(where: { $0.id == fallbackID }), let paired = card.pairedConsole {
                 // PSN could not reach this PS4: try its public address (port forwarding) once.

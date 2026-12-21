@@ -99,7 +99,8 @@ public enum DSPSNCloudService {
     }
 
     /// Generates an official Remote Play OAuth2 login URL with unique client DUID.
-    public static func buildLoginURL() -> URL {
+    /// `locale` sets the language of Sony's sign-in page (`fr_FR`, `en_US`…).
+    public static func buildLoginURL(locale: String = "fr_FR") -> URL {
         var rand = [UInt8](repeating: 0, count: 16)
         if SecRandomCopyBytes(kSecRandomDefault, rand.count, &rand) != errSecSuccess {
             for i in 0..<rand.count { rand[i] = UInt8.random(in: 0...255) }
@@ -117,7 +118,7 @@ public enum DSPSNCloudService {
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "scope", value: scopes),
             URLQueryItem(name: "duid", value: duid),
-            URLQueryItem(name: "request_locale", value: "fr_FR"),
+            URLQueryItem(name: "request_locale", value: locale),
             URLQueryItem(name: "ui", value: "pr"),
             URLQueryItem(name: "service_logo", value: "ps"),
             URLQueryItem(name: "layout_type", value: "popup"),
@@ -267,7 +268,7 @@ public enum DSPSNCloudService {
         guard (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let accessToken = json["access_token"] as? String else {
-            throw DualStreamError.networkFailure("Échec temporaire du renouvellement du jeton PSN (HTTP \(http.statusCode))")
+            throw DualStreamError.networkFailure(DSLf("Échec temporaire du renouvellement du jeton PSN (HTTP %@)", "\(http.statusCode)"))
         }
 
         let newRefresh = (json["refresh_token"] as? String) ?? existing.refreshToken
@@ -403,10 +404,10 @@ public enum DSPSNCloudService {
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else { return [] }
         if http.statusCode == 401 || http.statusCode == 403 {
-            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(http.statusCode))")
+            throw DualStreamError.authenticationFailed(DSLf("Session PSN expirée (HTTP %@)", "\(http.statusCode)"))
         }
         guard (200...299).contains(http.statusCode) else {
-            throw DualStreamError.networkFailure("Liste des consoles PSN indisponible (HTTP \(http.statusCode))")
+            throw DualStreamError.networkFailure(DSLf("Liste des consoles PSN indisponible (HTTP %@)", "\(http.statusCode)"))
         }
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let clients = root["clients"] as? [[String: Any]] else {

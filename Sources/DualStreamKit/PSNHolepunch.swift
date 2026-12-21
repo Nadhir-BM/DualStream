@@ -149,14 +149,14 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             headers: ["Content-Type": "application/json; charset=utf-8"]
         )
         if status == 401 || status == 403 {
-            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+            throw DualStreamError.authenticationFailed(DSLf("Session PSN expirée (HTTP %@)", "\(status)"))
         }
         guard (200..<300).contains(status),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sessions = json["remotePlaySessions"] as? [[String: Any]],
               let first = sessions.first,
               let sid = first["sessionId"] as? String, !sid.isEmpty else {
-            throw DualStreamError.networkFailure("PSN a refusé la création de la session distante (HTTP \(status))")
+            throw DualStreamError.networkFailure(DSLf("PSN a refusé la création de la session distante (HTTP %@)", "\(status)"))
         }
 
         var parsedAccountID: Int64 = 0
@@ -220,8 +220,8 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             } catch DualStreamError.timeout {
                 let label = isPS5 ? "PS5" : "PS4"
                 throw DualStreamError.timeout(isPS5
-                    ? "La \(label) n'a pas répondu via PSN (60 s). Vérifiez qu'elle est allumée ou en mode repos avec « Rester connecté à Internet », et que la lecture à distance est activée."
-                    : "La \(label) n'a pas répondu via PSN (60 s). Elle doit être la PS4 principale de ce compte PSN, allumée ou en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ».")
+                    ? DSLf("La %@ n'a pas répondu via PSN (60 s). Vérifiez qu'elle est allumée ou en mode repos avec « Rester connecté à Internet », et que la lecture à distance est activée.", label)
+                    : DSLf("La %@ n'a pas répondu via PSN (60 s). Elle doit être la PS4 principale de ce compte PSN, allumée ou en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ».", label))
             }
             switch notif.kind {
             case .memberCreated:
@@ -288,10 +288,10 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             ]
         )
         if status == 401 || status == 403 {
-            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+            throw DualStreamError.authenticationFailed(DSLf("Session PSN expirée (HTTP %@)", "\(status)"))
         }
         guard (200..<300).contains(status) else {
-            throw DualStreamError.networkFailure("PSN n'a pas pu contacter la PS5 (HTTP \(status)). Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé.")
+            throw DualStreamError.networkFailure(DSLf("PSN n'a pas pu contacter la PS5 (HTTP %@). Vérifiez qu'elle est en mode repos avec « Rester connecté à Internet » activé.", "\(status)"))
         }
     }
 
@@ -311,13 +311,13 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             includeSessionHeader: false
         )
         if profileStatus == 401 || profileStatus == 403 {
-            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(profileStatus))")
+            throw DualStreamError.authenticationFailed(DSLf("Session PSN expirée (HTTP %@)", "\(profileStatus)"))
         }
         guard (200..<300).contains(profileStatus),
               let json = try? JSONSerialization.jsonObject(with: profileData) as? [String: Any],
               let base = json["url"] as? String,
               let wakeURL = Self.ps4WakeURL(profileBaseURL: base, onlineID: online) else {
-            throw DualStreamError.networkFailure("Service PSN de réveil PS4 indisponible (HTTP \(profileStatus))")
+            throw DualStreamError.networkFailure(DSLf("Service PSN de réveil PS4 indisponible (HTTP %@)", "\(profileStatus)"))
         }
         let envelope = Self.ps4WakeEnvelope(data1: data1, data2: data2, sessionID: sid)
         let (status, responseData) = try http(
@@ -331,7 +331,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             includeSessionHeader: false
         )
         if status == 401 || status == 403 {
-            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+            throw DualStreamError.authenticationFailed(DSLf("Session PSN expirée (HTTP %@)", "\(status)"))
         }
         if let failure = Self.ps4WakeFailure(status: status, body: responseData) {
             throw failure
@@ -348,7 +348,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         let code = (error?["code"] as? NSNumber)?.intValue ?? 0
         let message = (error?["message"] as? String ?? "").lowercased()
         if status == 401 || status == 403 {
-            return .authenticationFailed("Session PSN expirée (HTTP \(status))")
+            return .authenticationFailed(DSLf("Session PSN expirée (HTTP %@)", "\(status)"))
         }
         if code == 2_108_419 || message.contains("not bound") {
             // Sony: "Failed to send wake-up packet (device not bound)".
@@ -357,7 +357,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         if status == 404 {
             return .handshakeFailed("PSN ne trouve aucune PS4 principale sur ce compte (HTTP 404). Sur la PS4 : Paramètres › Gestion du compte › Activer comme PS4 principale, puis mettez-la en mode repos avec « Rester connecté à Internet ».")
         }
-        return .networkFailure("PSN n'a pas pu réveiller la PS4 (HTTP \(status))")
+        return .networkFailure(DSLf("PSN n'a pas pu réveiller la PS4 (HTTP %@)", "\(status)"))
     }
 
     /// `<profile base>/v1/users/<onlineId>/remoteConsole/wakeUp?platform=PS4`.
@@ -569,7 +569,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             if (failure as NSError).code == NSURLErrorCancelled && !allowWhenCanceled {
                 throw DualStreamError.canceled
             }
-            throw DualStreamError.networkFailure("Requête PSN échouée : \(failure.localizedDescription)")
+            throw DualStreamError.networkFailure(DSLf("Requête PSN échouée : %@", failure.localizedDescription))
         }
         guard let result else {
             task.cancel()
@@ -591,7 +591,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             if status == 401 || status == 403 {
                 throw DualStreamError.authenticationFailed("Session PSN expirée : reconnectez votre compte PSN")
             }
-            throw DualStreamError.networkFailure("Serveur de notifications PSN introuvable (HTTP \(status))")
+            throw DualStreamError.networkFailure(DSLf("Serveur de notifications PSN introuvable (HTTP %@)", "\(status)"))
         }
         return fqdn
     }
@@ -645,7 +645,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         notifCondition.unlock()
         if wasCanceled { throw DualStreamError.canceled }
         guard open else {
-            throw DualStreamError.networkFailure("Connexion aux notifications PSN impossible\(failed.map { " : \($0)" } ?? "")")
+            throw DualStreamError.networkFailure(failed.map { DSLf("Connexion aux notifications PSN impossible : %@", $0) } ?? DSL("Connexion aux notifications PSN impossible"))
         }
 
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
@@ -755,7 +755,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
                 throw DualStreamError.networkFailure("Notifications PSN interrompues : \(wsErr)")
             }
             if !notifCondition.wait(until: deadline) {
-                throw DualStreamError.timeout("Délai dépassé en attendant \(what)")
+                throw DualStreamError.timeout(DSLf("Délai dépassé en attendant %@", DSL(what)))
             }
         }
     }
@@ -872,10 +872,10 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
             headers: ["Content-Type": "application/json; charset=utf-8"]
         )
         if status == 401 || status == 403 {
-            throw DualStreamError.authenticationFailed("Session PSN expirée (HTTP \(status))")
+            throw DualStreamError.authenticationFailed(DSLf("Session PSN expirée (HTTP %@)", "\(status)"))
         }
         guard (200..<300).contains(status) else {
-            throw DualStreamError.networkFailure("Message de session PSN refusé (HTTP \(status))")
+            throw DualStreamError.networkFailure(DSLf("Message de session PSN refusé (HTTP %@)", "\(status)"))
         }
     }
 

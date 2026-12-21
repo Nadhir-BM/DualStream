@@ -8,6 +8,11 @@ public enum DSLocalizer {
 
 @inline(__always) func DSL(_ s: String) -> String { DSLocalizer.translate(s) }
 
+/// Translates a French format string (`%@`, `%d`…) and fills it in.
+func DSLf(_ format: String, _ args: CVarArg...) -> String {
+    String(format: DSLocalizer.translate(format), arguments: args)
+}
+
 // MARK: - Console Platform & Capabilities
 
 public enum DSConsolePlatform: Int, Codable, Sendable {
@@ -521,6 +526,8 @@ public enum DualStreamError: LocalizedError, Sendable {
     case handshakeFailed(String)
     case pairingFailed(String)
     case disconnected(String)
+    /// The console closed the TCP port (ECONNREFUSED): it is often still closing a previous session.
+    case connectionRefused(String)
     case canceled
 
     public var errorDescription: String? {
@@ -535,6 +542,7 @@ public enum DualStreamError: LocalizedError, Sendable {
         case .handshakeFailed(let msg): return DSL(msg)
         case .pairingFailed(let msg): return DSL(msg)
         case .disconnected(let msg): return DSL(msg)
+        case .connectionRefused(let msg): return DSL(msg)
         case .canceled: return DSL("Opération annulée.")
         }
     }

@@ -351,7 +351,7 @@ public final class DSConsoleBeaconScanner: @unchecked Sendable {
         var resPtr: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(cleanedHost, String(targetPort), &hints, &resPtr) == 0,
               let info = resPtr else {
-            throw DualStreamError.networkFailure("Adresse hôte introuvable pour le réveil (\(cleanedHost))")
+            throw DualStreamError.networkFailure(DSLf("Adresse hôte introuvable pour le réveil (%@)", cleanedHost))
         }
         defer { freeaddrinfo(resPtr) }
 
@@ -870,13 +870,13 @@ public enum DSConsolePairingClient {
         hints.ai_protocol = IPPROTO_UDP
         var resPtr: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(dstHost, String(port), &hints, &resPtr) == 0, let info = resPtr else {
-            throw DualStreamError.networkFailure("Impossible de résoudre l'adresse : \(dstHost)")
+            throw DualStreamError.networkFailure(DSLf("Impossible de résoudre l'adresse : %@", "\(dstHost)"))
         }
         defer { freeaddrinfo(resPtr) }
 
         let fd = Darwin.socket(info.pointee.ai_family, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else {
-            throw DualStreamError.networkFailure("Impossible d'ouvrir le socket UDP \(port)")
+            throw DualStreamError.networkFailure(DSLf("Impossible d'ouvrir le socket UDP %@", "\(port)"))
         }
         defer { Darwin.close(fd) }
 
@@ -939,7 +939,7 @@ public enum DSConsolePairingClient {
         }
 
         throw DualStreamError.pairingFailed(
-            "Aucune réponse sur le port \(port). Gardez l'écran « Associer un périphérique » ouvert sur votre PlayStation."
+            DSLf("Aucune réponse sur le port %@. Gardez l'écran « Associer un périphérique » ouvert sur votre PlayStation.", "\(port)")
         )
     }
 
@@ -957,7 +957,7 @@ public enum DSConsolePairingClient {
         var resPtr: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(cleanedHost, String(port), &hints, &resPtr) == 0,
               let info = resPtr else {
-            throw DualStreamError.networkFailure("Impossible de résoudre \(cleanedHost):\(port)")
+            throw DualStreamError.networkFailure(DSLf("Impossible de résoudre %@:%@", cleanedHost, "\(port)"))
         }
         defer { freeaddrinfo(resPtr) }
 
@@ -974,14 +974,14 @@ public enum DSConsolePairingClient {
         let connRes = Darwin.connect(fd, info.pointee.ai_addr, info.pointee.ai_addrlen)
         if connRes < 0 && errno != EINPROGRESS {
             if errno == ECONNREFUSED {
-                throw DualStreamError.networkFailure("Connexion TCP refusée par \(cleanedHost):\(port)")
+                throw DualStreamError.connectionRefused(DSLf("Connexion TCP refusée par %@:%@", cleanedHost, "\(port)"))
             }
-            throw DualStreamError.networkFailure("Échec connexion TCP (\(errno)) vers \(cleanedHost):\(port)")
+            throw DualStreamError.networkFailure(DSLf("Échec connexion TCP (%@) vers %@:%@", "\(errno)", cleanedHost, "\(port)"))
         }
 
         var wpfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
         guard Darwin.poll(&wpfd, 1, timeoutMs) > 0, (wpfd.revents & Int16(POLLOUT)) != 0 else {
-            throw DualStreamError.timeout("Délai dépassé lors de la connexion TCP à \(cleanedHost):\(port)")
+            throw DualStreamError.timeout(DSLf("Délai dépassé lors de la connexion TCP à %@:%@", cleanedHost, "\(port)"))
         }
 
         var soErr: Int32 = 0
@@ -989,9 +989,9 @@ public enum DSConsolePairingClient {
         _ = getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen)
         guard soErr == 0 else {
             if soErr == ECONNREFUSED {
-                throw DualStreamError.networkFailure("Connexion TCP refusée par \(cleanedHost):\(port)")
+                throw DualStreamError.connectionRefused(DSLf("Connexion TCP refusée par %@:%@", cleanedHost, "\(port)"))
             }
-            throw DualStreamError.networkFailure("Erreur TCP (\(soErr)) sur \(cleanedHost):\(port)")
+            throw DualStreamError.networkFailure(DSLf("Erreur TCP (%@) sur %@:%@", "\(soErr)", cleanedHost, "\(port)"))
         }
 
         // Switch back to blocking mode with bounded SO_SNDTIMEO / SO_RCVTIMEO
@@ -1009,7 +1009,7 @@ public enum DSConsolePairingClient {
                 let s = Darwin.send(fd, base + sentTotal, request.count - sentTotal, 0)
                 if s < 0 && errno == EINTR { continue }
                 if s <= 0 {
-                    throw DualStreamError.networkFailure("Échec d'envoi TCP vers \(cleanedHost):\(port)")
+                    throw DualStreamError.networkFailure(DSLf("Échec d'envoi TCP vers %@:%@", cleanedHost, "\(port)"))
                 }
                 sentTotal += s
             }

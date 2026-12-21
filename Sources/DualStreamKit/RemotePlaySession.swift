@@ -315,7 +315,7 @@ internal final class DSControlChannel: @unchecked Sendable {
         hints.ai_protocol = IPPROTO_TCP
         var resPtr: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(host, String(port), &hints, &resPtr) == 0, let info = resPtr else {
-            throw DualStreamError.networkFailure("Hôte de contrôle introuvable : \(host)")
+            throw DualStreamError.networkFailure(DSLf("Hôte de contrôle introuvable : %@", "\(host)"))
         }
         defer { freeaddrinfo(resPtr) }
 
@@ -323,7 +323,7 @@ internal final class DSControlChannel: @unchecked Sendable {
             guard !isCancelled() else { throw DualStreamError.canceled }
             let fd = Darwin.socket(info.pointee.ai_family, SOCK_STREAM, IPPROTO_TCP)
             guard fd >= 0 else {
-                throw DualStreamError.networkFailure("Impossible d'ouvrir le socket TCP \(port)")
+                throw DualStreamError.networkFailure(DSLf("Impossible d'ouvrir le socket TCP %@", "\(port)"))
             }
             ds_tune_control_tcp_socket(fd)
             _ = fcntl(fd, F_SETFL, O_NONBLOCK)
@@ -335,7 +335,7 @@ internal final class DSControlChannel: @unchecked Sendable {
                     var wpfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
                     guard Darwin.poll(&wpfd, 1, 5000) > 0 else {
                         Darwin.close(fd)
-                        throw DualStreamError.timeout("Délai dépassé sur le canal de contrôle \(port)")
+                        throw DualStreamError.timeout(DSLf("Délai dépassé sur le canal de contrôle %@", "\(port)"))
                     }
                     var len = socklen_t(MemoryLayout<Int32>.size)
                     failure = 0
@@ -352,7 +352,7 @@ internal final class DSControlChannel: @unchecked Sendable {
             }
             Darwin.close(fd)
             guard Date() < retryUntil else {
-                throw DualStreamError.networkFailure("Connexion de contrôle refusée sur \(host):\(port) (\(String(cString: strerror(failure))))")
+                throw DualStreamError.networkFailure(DSLf("Connexion de contrôle refusée sur %@:%@ (%@)", "\(host)", "\(port)", String(cString: strerror(failure))))
             }
             Thread.sleep(forTimeInterval: 0.3)
         }
@@ -1209,6 +1209,10 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private var feedbackSender: DSFeedbackLoopSender?
     private let videoAssembler: DSVideoFrameAssembler
     private let audioReceiver = DSOpusAudioReceiver()
+    /// PS5 haptic audio turned into motor levels, merged with plain rumble messages (under `lock`).
+    private let hapticsRumble = DSHapticsRumbleConverter()
+    private var packetRumble: (left: UInt8, right: UInt8) = (0, 0)
+    private var sentRumble: (left: UInt8, right: UInt8) = (0, 0)
     private let microphoneSender = DSOpusMicrophoneSender()
     private var earlyStreamInfoPayload: Data?
     private var lastRejectionReasonCode: UInt32 = 0
@@ -1722,7 +1726,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                     timeoutMs: 5000
                 )
             } catch let err as DualStreamError {
-                if err.localizedDescription.localizedCaseInsensitiveContains("refusée") {
+                if case .connectionRefused = err {
                     throw ConsoleBusyError(message: err.localizedDescription)
                 }
                 throw err
@@ -1908,7 +1912,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 finishOnce(.failure(DualStreamError.disconnected(reason ?? "Canal de contrôle fermé")))
                 guard let self, !self.checkStopped() else { return }
                 self.stop()
-                self.onEvent?(.terminated(reason: .controlChannelFailed, detail: reason))
+                self.onEvent?(.terminated(reason: .controlChannelFailed, detail: reason.map { DSL($0) }))
             }
 
             do {
@@ -1957,13 +1961,17 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let pathMTU = min(mtuIn, mtuOut)
 
         transport.onPeriodicTick = { [weak self] in
-            self?.videoAssembler.pollTimeouts()
+            guard let self else { return }
+            self.videoAssembler.pollTimeouts()
+            self.updateRumble { $0.hapticsRumble.tick(now: ProcessInfo.processInfo.systemUptime) != nil }
         }
 
         transport.onMediaUnit = { [weak self] unit in
             guard let self else { return }
             if unit.isVideo {
                 self.videoAssembler.ingestMediaUnit(unit)
+            } else if unit.isHaptics {
+                self.updateRumble { $0.hapticsRumble.ingest(unit, now: ProcessInfo.processInfo.systemUptime) != nil }
             } else {
                 self.audioReceiver.ingestMediaUnit(unit)
             }
@@ -1976,14 +1984,14 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 self.handleStreamTakionConnected(pathMTU: pathMTU, rttUs: rttUs)
             case .disconnected:
                 guard !self.checkStopped() else { return }
-                var reason = transport?.lastDisconnectReason ?? "Flux UDP Takion interrompu"
+                var reason = DSL(transport?.lastDisconnectReason ?? "Flux UDP Takion interrompu")
                 let (ctrl, isPS5) = self.lock.withLock { (self.controlChannel, self.negotiatedPlatform.isPS5) }
                 let consoleLabel = isPS5 ? "PS5" : "PS4"
                 if let ctrl, ctrl.usedFallbackSessionID,
                    let status = ctrl.lastLoginStatus, status != 0 {
-                    reason = "la \(consoleLabel) n'a pas ouvert la session de jeu (état \(status)). Regardez l'écran de la console "
+                    reason = DSLf("la %@ n'a pas ouvert la session de jeu (état %@). Regardez l'écran de la console "
                         + "(choix de l'utilisateur, message ou mise à jour en attente) puis réessayez ; "
-                        + "si rien ne s'affiche, redémarrez la \(consoleLabel)"
+                        + "si rien ne s'affiche, redémarrez la %@", consoleLabel, "\(status)", consoleLabel)
                 }
                 self.logger.log(.error, category: "Session", "Flux interrompu : \(reason)")
                 self.stop()
@@ -2039,6 +2047,20 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         }
     }
 
+    /// Applies a change to one rumble source, then sends the stronger of the two sources per motor
+    /// if that differs from what the controller already has.
+    private func updateRumble(_ change: (DSRemotePlaySession) -> Bool) {
+        let send: (left: UInt8, right: UInt8)? = lock.withLock {
+            guard change(self) else { return nil }
+            let haptic = hapticsRumble.level
+            let merged = (left: max(packetRumble.left, haptic.left), right: max(packetRumble.right, haptic.right))
+            guard merged != sentRumble else { return nil }
+            sentRumble = merged
+            return merged
+        }
+        if let send { onEvent?(.rumbleChanged(left: send.left, right: send.right)) }
+    }
+
     private func handleStreamControlData(subtype: DSTakionControlSubtype, payload: Data) {
         let b = payload.startIndex
         switch subtype {
@@ -2046,7 +2068,11 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             handleStreamProtobuf(payload)
         case .rumble:
             guard payload.count >= 3 else { return }
-            onEvent?(.rumbleChanged(left: payload[b + 1], right: payload[b + 2]))
+            let left = payload[b + 1], right = payload[b + 2]
+            updateRumble { session in
+                session.packetRumble = (left, right)
+                return true
+            }
         case .triggerEffects:
             guard payload.count >= 25 else { return }
             let leftType = payload[b + 1]
@@ -2068,7 +2094,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         guard let decoded = TakionWireProtobuf.decode(payload) else { return }
 
         if decoded.type == .disconnect {
-            let reason = decoded.disconnectReason ?? "Déconnecté par la PlayStation"
+            let reason = decoded.disconnectReason ?? DSL("Déconnecté par la PlayStation")
             guard !checkStopped() else { return }
             stop()
             let termReason: DSSessionTerminationReason = reason.localizedCaseInsensitiveContains("shutting down")
@@ -2093,7 +2119,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 let reason: DSSessionTerminationReason = !bang.versionAccepted
                     ? .protocolVersionMismatch
                     : .streamTransportDisconnected
-                onEvent?(.terminated(reason: reason, detail: "Paramètres Takion refusés par la console"))
+                onEvent?(.terminated(reason: reason, detail: DSL("Paramètres Takion refusés par la console")))
                 return
             }
 
@@ -2135,7 +2161,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             } catch {
                 guard !checkStopped() else { return }
                 stop()
-                onEvent?(.terminated(reason: .streamTransportDisconnected, detail: "Échec de dérivation ECDH secp256k1 : \(error.localizedDescription)"))
+                onEvent?(.terminated(reason: .streamTransportDisconnected, detail: DSLf("Échec de dérivation ECDH secp256k1 : %@", error.localizedDescription)))
             }
 
         case .awaitingStreamInfo:

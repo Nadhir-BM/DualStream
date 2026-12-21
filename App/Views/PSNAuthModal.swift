@@ -14,8 +14,16 @@ struct PSNLoginWebView: NSViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
-        view.load(URLRequest(url: DSPSNCloudService.buildLoginURL()))
+        var request = URLRequest(url: PSNLoginWebView.loginURL())
+        request.setValue(LocalizationTable.code == "fr" ? "fr-FR,fr;q=0.9" : "en-US,en;q=0.9",
+                         forHTTPHeaderField: "Accept-Language")
+        view.load(request)
         return view
+    }
+
+    /// Sony's sign-in page in the language chosen in DualStream.
+    static func loginURL() -> URL {
+        DSPSNCloudService.buildLoginURL(locale: LocalizationTable.code == "fr" ? "fr_FR" : "en_US")
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
@@ -121,7 +129,7 @@ public struct PSNAuthModal: View {
                         .foregroundStyle(.secondary)
 
                     Button {
-                        NSWorkspace.shared.open(DSPSNCloudService.buildLoginURL())
+                        NSWorkspace.shared.open(PSNLoginWebView.loginURL())
                     } label: {
                         Label("Ouvrir la connexion PSN dans Safari", systemImage: "safari.fill")
                     }

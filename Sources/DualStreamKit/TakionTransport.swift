@@ -954,7 +954,7 @@ public final class DSTakionTransport: @unchecked Sendable {
 
         guard performHandshake() else {
             if !stateLock.withLock({ isStopping }) {
-                lastDisconnectReason = "la console n'a pas accepté la connexion du flux vidéo (port \(port))"
+                lastDisconnectReason = DSLf("la console n'a pas accepté la connexion du flux vidéo (port %@)", "\(port)")
                 onEvent?(.disconnected)
             }
             return
@@ -971,7 +971,7 @@ public final class DSTakionTransport: @unchecked Sendable {
             let ready = waitReadable(timeoutMs: 2)
             if ready < 0 {
                 if !stateLock.withLock({ isStopping }) {
-                    lastDisconnectReason = "le socket réseau du flux a été fermé par macOS"
+                    lastDisconnectReason = DSL("le socket réseau du flux a été fermé par macOS")
                     logger?.log(.error, category: "Takion", "Boucle de réception arrêtée : socket invalide")
                 }
                 break

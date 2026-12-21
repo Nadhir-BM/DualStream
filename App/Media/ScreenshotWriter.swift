@@ -41,11 +41,12 @@ enum ScreenshotWriter {
         folder.appendingPathComponent(safeName(console), isDirectory: true)
     }
 
-    /// "PS5 2026-12-19 à 10.41.32" (the time separators are dots, as macOS names its own screenshots).
+    /// "PS5 2026-12-19 à 10.41.32", "PS5 2026-12-19 at 10.41.32" in English (the time separators are
+    /// dots, as macOS names its own screenshots).
     static func fileName(console: String, date: Date, isHDR: Bool) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd 'à' HH.mm.ss"
+        f.dateFormat = L("yyyy-MM-dd 'à' HH.mm.ss")
         return safeName(console) + " " + f.string(from: date) + (isHDR ? ".heic" : ".png")
     }
 

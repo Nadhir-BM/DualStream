@@ -23,6 +23,7 @@
 		A11CE0000000000000000013 /* ScreenshotWriter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000014 /* ScreenshotWriter.swift */; };
 		A11CE0000000000000000015 /* BackgroundPresence.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000016 /* BackgroundPresence.swift */; };
 		A11CE0000000000000000017 /* CapturesSettingsView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000018 /* CapturesSettingsView.swift */; };
+		A11CE0000000000000000019 /* DualSenseTriggerEffect.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001A /* DualSenseTriggerEffect.swift */; };
 		A11CE0000000000000000011 /* StreamBitrate.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000012 /* StreamBitrate.swift */; };
 		A11CE0000000000000000003 /* BackwardCompatibility.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000004 /* BackwardCompatibility.swift */; };
 		211A0B7E849171A7C63BC654 /* VideoRendererView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */; };
@@ -56,6 +57,7 @@
 		04EE50968B19CA411F695BA0 /* SessionCipher.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 16E62C9804285F5777DE776F /* SessionCipher.swift */; };
 		F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */; };
 		9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7195FE8462C9AF755678C4A3 /* TakionTransport.swift */; };
+		A11CE000000000000000001B /* HapticsRumble.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001C /* HapticsRumble.swift */; };
 		D61572E6356F7475163F741A /* TelemetryLogger.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 98B018191D1FF681CBFA838F /* TelemetryLogger.swift */; };
 		1A8024EC6A1611D27C93864B /* UnfairLock.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */; };
 		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
@@ -114,6 +116,7 @@
 		A11CE0000000000000000014 /* ScreenshotWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ScreenshotWriter.swift"; path = "App/Media/ScreenshotWriter.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000016 /* BackgroundPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackgroundPresence.swift"; path = "App/System/BackgroundPresence.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000018 /* CapturesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CapturesSettingsView.swift"; path = "App/Views/CapturesSettingsView.swift"; sourceTree = "<group>"; };
+		A11CE000000000000000001A /* DualSenseTriggerEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseTriggerEffect.swift"; path = "App/Input/DualSenseTriggerEffect.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000012 /* StreamBitrate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamBitrate.swift"; path = "App/Network/StreamBitrate.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000004 /* BackwardCompatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackwardCompatibility.swift"; path = "App/Views/BackwardCompatibility.swift"; sourceTree = "<group>"; };
 		22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoRendererView.swift"; path = "App/Media/VideoRendererView.swift"; sourceTree = "<group>"; };
@@ -160,6 +163,7 @@
 		16E62C9804285F5777DE776F /* SessionCipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SessionCipher.swift"; path = "Sources/DualStreamKit/SessionCipher.swift"; sourceTree = "<group>"; };
 		37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionProtobufCodec.swift"; path = "Sources/DualStreamKit/TakionProtobufCodec.swift"; sourceTree = "<group>"; };
 		7195FE8462C9AF755678C4A3 /* TakionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionTransport.swift"; path = "Sources/DualStreamKit/TakionTransport.swift"; sourceTree = "<group>"; };
+		A11CE000000000000000001C /* HapticsRumble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HapticsRumble.swift"; path = "Sources/DualStreamKit/HapticsRumble.swift"; sourceTree = "<group>"; };
 		98B018191D1FF681CBFA838F /* TelemetryLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryLogger.swift"; path = "Sources/DualStreamKit/TelemetryLogger.swift"; sourceTree = "<group>"; };
 		5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnfairLock.swift"; path = "Sources/DualStreamKit/UnfairLock.swift"; sourceTree = "<group>"; };
 		6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoFrameAssembler.swift"; path = "Sources/DualStreamKit/VideoFrameAssembler.swift"; sourceTree = "<group>"; };
@@ -221,6 +225,7 @@
 				F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */,
 				A11CE0000000000000000002 /* VSyncClock.swift */,
 				A11CE0000000000000000012 /* StreamBitrate.swift */,
+				A11CE000000000000000001A /* DualSenseTriggerEffect.swift */,
 				A11CE0000000000000000018 /* CapturesSettingsView.swift */,
 				A11CE0000000000000000016 /* BackgroundPresence.swift */,
 				A11CE0000000000000000014 /* ScreenshotWriter.swift */,
@@ -278,6 +283,7 @@
 				37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */,
 				7195FE8462C9AF755678C4A3 /* TakionTransport.swift */,
 				98B018191D1FF681CBFA838F /* TelemetryLogger.swift */,
+				A11CE000000000000000001C /* HapticsRumble.swift */,
 				5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */,
 				6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */,
 			);
@@ -433,6 +439,7 @@
 				F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in Sources */,
 				9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in Sources */,
 				D61572E6356F7475163F741A /* TelemetryLogger.swift in Sources */,
+				A11CE000000000000000001B /* HapticsRumble.swift in Sources */,
 				1A8024EC6A1611D27C93864B /* UnfairLock.swift in Sources */,
 				4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in Sources */,
 			);
@@ -457,6 +464,7 @@
 				7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in Sources */,
 				A11CE0000000000000000001 /* VSyncClock.swift in Sources */,
 				A11CE0000000000000000011 /* StreamBitrate.swift in Sources */,
+				A11CE0000000000000000019 /* DualSenseTriggerEffect.swift in Sources */,
 				A11CE0000000000000000017 /* CapturesSettingsView.swift in Sources */,
 				A11CE0000000000000000015 /* BackgroundPresence.swift in Sources */,
 				A11CE0000000000000000013 /* ScreenshotWriter.swift in Sources */,

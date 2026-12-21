@@ -327,51 +327,7 @@ public final class GameControllerManager: ObservableObject {
     }
 
     private func applyAdaptiveTrigger(_ trigger: GCDualSenseAdaptiveTrigger, type: UInt8, data: [UInt8]) {
-        guard data.count >= 10 else {
-            trigger.setModeOff()
-            return
-        }
-        @inline(__always) func norm(_ b: UInt8) -> Float {
-            min(max(Float(b) / 255.0, 0.0), 1.0)
-        }
-        switch type {
-        case 0x01: // Feedback / Continuous resistance
-            let startPos = min(norm(data[0]), 0.95)
-            let strength = norm(data[1])
-            if strength <= 0.001 {
-                trigger.setModeOff()
-            } else {
-                trigger.setModeFeedbackWithStartPosition(startPos, resistiveStrength: strength)
-            }
-        case 0x02: // Weapon / Section resistance (`endPosition` MUST strictly exceed `startPosition`)
-            let startPos = min(norm(data[0]), 0.85)
-            let rawEnd = norm(data[1])
-            let strength = norm(data[2])
-            if strength <= 0.001 {
-                trigger.setModeOff()
-            } else if rawEnd > startPos + 0.02 {
-                trigger.setModeWeaponWithStartPosition(startPos, endPosition: rawEnd, resistiveStrength: strength)
-            } else {
-                // Safe fallback when raw HID zone payload has `data[1] <= data[0]`
-                let safeEnd = min(startPos + 0.15, 1.0)
-                if safeEnd > startPos + 0.02 {
-                    trigger.setModeWeaponWithStartPosition(startPos, endPosition: safeEnd, resistiveStrength: strength)
-                } else {
-                    trigger.setModeFeedbackWithStartPosition(startPos, resistiveStrength: strength)
-                }
-            }
-        case 0x06: // Vibration
-            let startPos = min(norm(data[0]), 0.95)
-            let amp = norm(data[1])
-            let freq = norm(data[2])
-            if amp <= 0.001 || freq <= 0.001 {
-                trigger.setModeOff()
-            } else {
-                trigger.setModeVibrationWithStartPosition(startPos, amplitude: amp, frequency: freq)
-            }
-        default:
-            trigger.setModeOff()
-        }
+        DualSenseTriggerEffect(mode: type, data: data).apply(to: trigger)
     }
 
     nonisolated static func readState(from controller: GCController) -> DSGamepadState {

@@ -738,6 +738,15 @@ public final class UpdateManager: NSObject, ObservableObject {
         return fallbackCandidate
     }
 
+    /// Shown by the install script when it cannot replace the app. It sits inside a single-quoted
+    /// shell argument and an AppleScript string, so straight quotes are swapped for curly ones.
+    nonisolated static var installFailedDialogText: String {
+        L("La mise à jour automatique n’a pas pu remplacer DualStream dans Applications.\n\nLa nouvelle version a été placée dans votre dossier Téléchargements : glissez-la dans Applications pour remplacer l’ancienne.")
+            .replacingOccurrences(of: "'", with: "’")
+            .replacingOccurrences(of: "\"", with: "”")
+            .replacingOccurrences(of: "\\", with: "")
+    }
+
     private nonisolated static func shellSingleQuoted(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
@@ -802,7 +811,7 @@ public final class UpdateManager: NSObject, ObservableObject {
             if ! /usr/bin/codesign --verify --deep --strict "$FALLBACK" 2>/dev/null; then
                 /usr/bin/codesign --force --deep --sign - --preserve-metadata=entitlements,requirements,flags,runtime --identifier "$BUNDLE_ID" "$FALLBACK" 2>/dev/null || true
             fi
-            /usr/bin/osascript -e 'display dialog "La mise à jour automatique n’a pas pu remplacer DualStream dans Applications.\n\nLa nouvelle version a été placée dans votre dossier Téléchargements : glissez-la dans Applications pour remplacer l’ancienne." buttons {"OK"} default button 1 with title "DualStream"' 2>/dev/null || true
+            /usr/bin/osascript -e 'display dialog "\(Self.installFailedDialogText)" buttons {"OK"} default button 1 with title "DualStream"' 2>/dev/null || true
             /usr/bin/open -R "$FALLBACK"
             if [ -d "$OLD_APP" ] && [ ! -d "$TARGET_APP" ]; then mv "$OLD_APP" "$TARGET_APP"; fi
             rm -rf "$TEMP_DIR"
