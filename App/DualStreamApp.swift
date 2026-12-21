@@ -141,6 +141,7 @@ struct DualStreamApp: App {
     var body: some Scene {
         WindowGroup("DualStream", id: "studio") {
             StudioWorkspaceView()
+                .appAccent(AppIconStyle.resolved(appState.settings.preferences.selectedAppIcon))
                 .handlesWindowRequests()
                 .environmentObject(appState)
                 .frame(minWidth: 920, minHeight: 620)
@@ -149,8 +150,8 @@ struct DualStreamApp: App {
                     appDelegate.appState = appState
                 }
         }
-        .windowStyle(.titleBar)
-        .defaultSize(width: 1080, height: 700)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1080, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
@@ -204,6 +205,7 @@ struct DualStreamApp: App {
 
         Window(L("DualStream — Flux"), id: "stream") {
             StreamStageView()
+                .appAccent(AppIconStyle.resolved(appState.settings.preferences.selectedAppIcon))
                 .handlesWindowRequests()
                 .environmentObject(appState)
                 .frame(minWidth: 960, minHeight: 540)
@@ -217,6 +219,7 @@ struct DualStreamApp: App {
 
         MenuBarExtra(isInserted: menuBarIconShown) {
             MenuBarContent()
+                .appAccent(AppIconStyle.resolved(appState.settings.preferences.selectedAppIcon))
                 .environmentObject(appState)
                 .environment(\.locale, languageManager.locale)
         } label: {

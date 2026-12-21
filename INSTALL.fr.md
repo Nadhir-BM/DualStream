@@ -43,8 +43,8 @@ Sur la PS4 : **Paramètres → Paramètres de connexion de la lecture à distanc
 
 ## 5. Connecter DualStream
 
-1. Dans DualStream, onglet **Compte PSN** → **Se connecter avec PlayStation**, puis connectez-vous.
-2. Vos consoles apparaissent dans l'onglet **Consoles**. Cliquez sur **Associer avec PIN** sur la vôtre.
+1. Dans DualStream, **Réglages → Compte PSN** → **Se connecter avec PlayStation**, puis connectez-vous.
+2. Vos consoles apparaissent dans **Réglages → Consoles**. Cliquez sur **Associer avec PIN** sur la vôtre.
 3. Sur la console : **Paramètres → Système → Lecture à distance → Associer un appareil**. Un code à 8 chiffres s'affiche.
 4. Tapez ce code dans DualStream, puis cliquez sur **Jouer maintenant**.
 
@@ -54,7 +54,7 @@ C'est fait. Les fois suivantes, un clic sur **Jouer** suffit : DualStream révei
 
 - **DualSense ou DualShock 4** : câble USB, ou Bluetooth (Réglages Système → Bluetooth, en maintenant PS + Create/Share jusqu'au clignotement).
 - **Xbox, Switch Pro, MFi** : en Bluetooth ou en câble, comme pour n'importe quel jeu Mac.
-- **Sans manette** : jouez au clavier et à la souris, et changez les touches dans l'onglet **Touches**.
+- **Sans manette** : jouez au clavier et à la souris, et changez les touches dans **Manette**, en haut.
 
 ## Mettre à jour
 
@@ -70,7 +70,7 @@ Glissez **DualStream** depuis Applications vers la Corbeille.
 |---|---|
 | La console n'apparaît pas | Le Mac et la console doivent être sur le même réseau, et la lecture à distance activée. Sinon, ajoutez l'adresse IP de la console avec **IP Manuelle**. |
 | La console ne s'allume pas | Vérifiez les réglages du mode repos (étape 4). |
-| L'image saccade | Laissez la **qualité automatique**, passez la console en Ethernet, ou choisissez **Wi-Fi faible / instable** dans l'onglet Vidéo. |
+| L'image saccade | Choisissez **Automatique** dans Réglages → Image et fluidité, passez la console en Ethernet, ou choisissez **Flux pour Wi-Fi faible / instable** dans Réglages → Vidéo (mode Avancé). |
 | « DualStream est endommagé » | Retéléchargez le `.dmg` depuis la page des versions, puis refaites l'étape 3. |
 
-Toujours bloqué ? [Ouvrez un ticket](https://github.com/Nadhir-BM/DualStream/issues) en joignant le texte de l'onglet **Diagnostic** (bouton **Copier**).
+Toujours bloqué ? [Ouvrez un ticket](https://github.com/Nadhir-BM/DualStream/issues) en joignant le texte de **Réglages → Diagnostic** (bouton **Copier**).

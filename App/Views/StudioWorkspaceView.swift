@@ -5,6 +5,7 @@ import DualStreamKit
 
 public enum StudioSection: String, CaseIterable, Identifiable {
     case consoles = "Consoles"
+    case social = "Amis et chats"
     case psnAccount = "Compte PSN"
     case general = "Général"
     case video = "Vidéo"
@@ -27,6 +28,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     public var iconName: String {
         switch self {
         case .consoles: return "gamecontroller.fill"
+        case .social: return "bubble.left.and.bubble.right.fill"
         case .psnAccount: return "person.crop.circle.badge.checkmark"
         case .general: return "gearshape.fill"
         case .video: return "sparkles.tv.fill"
@@ -58,14 +60,14 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     }
 
     static let playGroup: [StudioSection] = [.consoles, .psnAccount]
-    static let settingsGroup: [StudioSection] = [.general, .video, .performance, .audio, .network, .controller, .controls, .captures, .advanced]
+    static let settingsGroup: [StudioSection] = [.general, .video, .performance, .audio, .network, .controller, .captures, .advanced]
     static let appGroup: [StudioSection] = [.appearance, .updates, .diagnostics]
 
     /// Consoles, or the section named by DS_INITIAL_SECTION (development only, e.g. "controls"):
     /// used with DS_SETTINGS_DIR to capture the README screenshots.
-    static var initial: StudioSection {
+    static var initial: StudioSection? {
         guard let name = ProcessInfo.processInfo.environment["DS_INITIAL_SECTION"],
-              let section = allCases.first(where: { "\($0)" == name }) else { return .consoles }
+              let section = allCases.first(where: { "\($0)" == name }) else { return nil }
         return section
     }
 }
@@ -76,22 +78,30 @@ public struct StudioWorkspaceView: View {
     @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.openWindow) private var openWindow
 
-    @State private var selectedSection: StudioSection = .initial
+    @State private var selectedSection: StudioSection = .initial ?? .consoles
+    @State private var tab: MainTab = Self.tab(for: .initial)
+    /// Console clicked on the home page; nil = the last one played.
+    @State private var homeSelection: String?
+    @State private var chatShowsFriends = false
+    @State private var chatOpen = StudioSection.initial == .social
     @State private var loginItemOn = LoginItem.isEnabled
     @State private var loginItemError: String?
-    @State private var showPairingSheet = false
-    @State private var pairingTargetHost = ""
-    @State private var pairingTargetPlatform: DSConsolePlatform = .ps5
-    @State private var pairingTargetAccountID = ""
-    @State private var pairingChangesAccount = false
+    /// The sheets get their values with the request: separate state variables reached them one opening late.
+    private struct PairingRequest: Identifiable {
+        let id = UUID()
+        var host: String, platform: DSConsolePlatform, accountID: String, changesAccount: Bool
+    }
+    private struct ManualRequest: Identifiable {
+        let id = UUID()
+        var name = "", mac: Data?
+    }
+    @State private var pairingRequest: PairingRequest?
     /// Console whose name is being edited on its card, and the name being typed.
     @State private var renamingCardID: String?
     @State private var renameDraft = ""
     @State private var hoveredCardID: String?
     @FocusState private var renameFieldFocused: Bool
-    @State private var showManualSheet = false
-    @State private var manualTargetName = ""
-    @State private var manualTargetMAC: Data? = nil
+    @State private var manualRequest: ManualRequest?
     @State private var showPSNSheet = false
     @State private var logSearchText = ""
     @State private var newConfigurationName = ""
@@ -117,14 +127,44 @@ public struct StudioWorkspaceView: View {
     }
 
     public var body: some View {
-        NavigationSplitView {
-            sidebar
-        } detail: {
-            detailContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
+        ZStack {
+            HomeBackdrop(style: AppIconStyle.resolved(appState.settings.preferences.selectedAppIcon),
+                         strength: tab == .consoles ? 1 : 0.35, moves: !appState.isStreaming && !appState.isConnecting)
+                // Settings are full of text: darker, over the whole window so no edge shows under the menu.
+                .overlay(Color.black.opacity(tab == .settings ? 0.25 : 0).animation(.easeInOut(duration: 0.4), value: tab))
+                .contentShape(Rectangle())
+                .onTapGesture { chatOpen = false }
+            VStack(spacing: 0) {
+                MainHeader(tab: $tab, chatOpen: $chatOpen, social: appState.social, hasUpdate: updateManager.state.hasUpdateAvailable)
+                page.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay {
+                        // A click anywhere else closes the chat, and does nothing more.
+                        if chatOpen {
+                            Color.clear.contentShape(Rectangle()).onTapGesture { chatOpen = false }.accessibilityHidden(true)
+                        }
+                    }
+                    .overlay(alignment: .trailing) {
+                        if chatOpen {
+                            SocialView(social: appState.social, showsFriends: $chatShowsFriends) { chatOpen = false }
+                                .padding(.trailing, 20)
+                                .padding(.bottom, 40) // halfway up the window, not of the area under the menu
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.22), value: chatOpen)
+            }
         }
-        .navigationSplitViewStyle(.balanced)
+        .ignoresSafeArea()
+        .background {
+            // Escape goes back to the first page. The chat, an update card and a console being
+            // renamed use the key first, to close.
+            Button("") { goHomeWithEscape() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(tab == .consoles || chatOpen || showsUpdatePrompt || renamingCardID != nil)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        .preferredColorScheme(.dark)
         .overlay {
             if showsUpdatePrompt {
                 UpdatePromptOverlay(updateManager: updateManager) {
@@ -134,9 +174,6 @@ public struct StudioWorkspaceView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: showsUpdatePrompt)
-        // Title and toolbar buttons are drawn by the window, above the blur: hide them while the prompt
-        // is up; they come back once it is dismissed or the update is installed.
-        .toolbar(showsUpdatePrompt ? .hidden : .automatic, for: .windowToolbar)
         .background {
             // Translates the waiting update's notes ahead of time (only if the language is already
             // installed), so the card shows them translated at once.
@@ -148,19 +185,19 @@ public struct StudioWorkspaceView: View {
                     .accessibilityHidden(true)
             }
         }
-        .sheet(isPresented: $showPairingSheet) {
+        .sheet(item: $pairingRequest) { request in
             ConsolePairingModal(
-                initialHost: pairingTargetHost,
-                initialPlatform: pairingTargetPlatform,
-                initialAccountID: pairingTargetAccountID,
-                changingAccount: pairingChangesAccount
+                initialHost: request.host,
+                initialPlatform: request.platform,
+                initialAccountID: request.accountID,
+                changingAccount: request.changesAccount
             )
             .environmentObject(appState)
         }
-        .sheet(isPresented: $showManualSheet) {
+        .sheet(item: $manualRequest) { request in
             ManualEndpointModal(
-                initialName: manualTargetName,
-                initialPairedMAC: manualTargetMAC
+                initialName: request.name,
+                initialPairedMAC: request.mac
             )
             .environmentObject(appState)
         }
@@ -168,6 +205,121 @@ public struct StudioWorkspaceView: View {
             PSNAuthModal()
                 .environmentObject(appState)
         }
+    }
+
+    // MARK: - Pages
+
+    private static func tab(for section: StudioSection?) -> MainTab {
+        switch section {
+        case nil, .social: return .consoles
+        case .controls: return .controller
+        default: return .settings
+        }
+    }
+
+    private func goHomeWithEscape() {
+        // While typing, Escape only leaves the text field.
+        if let window = NSApp.keyWindow, window.firstResponder is NSTextView {
+            window.makeFirstResponder(nil)
+        } else {
+            tab = .consoles
+        }
+    }
+
+    private func go(_ section: StudioSection) {
+        tab = Self.tab(for: section)
+        if tab == .settings { selectedSection = section }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch tab {
+        case .consoles, .chat: home
+        case .controller: ControlsMappingView()
+        case .settings:
+            HStack(spacing: 0) {
+                sidebar.frame(width: 215)
+                Divider()
+                    // Fades in, so it does not stop dead under the menu.
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)], startPoint: .top, endPoint: .bottom))
+                detailContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    private var home: some View {
+        let prefs = appState.settings.preferences
+        let target = HomeLogic.target(in: appState.consoleCards, selectedID: homeSelection, lastMAC: prefs.lastConsoleMAC) { appState.canPlay($0) }
+        let inSession = appState.isStreaming || appState.isConnecting
+        let playable = target.map { appState.canPlay($0) } ?? false
+        return HomeView(
+            cards: appState.consoleCards,
+            target: target,
+            specs: homeSpecs(isPS5: target?.isPS5 ?? true),
+            playTitle: inSession ? L("Reprendre") : (target == nil || playable ? L("Jouer") : L("Associer")),
+            playDisabled: !inSession && (target == nil || appState.wakingConsoleID != nil),
+            notice: appState.lastError ?? appState.remoteSetupMessage,
+            social: appState.social,
+            onPlay: {
+                if inSession { openWindow(id: "stream") }
+                else if let target, playable { play(target) }
+                else if let target { openPairing(host: appState.pairingAddress(for: target), platform: target.platform) }
+            },
+            onSelect: { homeSelection = $0.id },
+            onFriend: { friend in
+                chatShowsFriends = !appState.social.openDirectChat(with: friend.id)
+                chatOpen = true
+            },
+            onSignIn: { chatOpen = true },
+            onDismissNotice: {
+                if appState.lastError != nil { appState.lastError = nil } else { appState.remoteSetupMessage = nil }
+            },
+            consoleMenu: { AnyView(consoleMenu($0)) },
+            addMenu: AnyView(addConsoleMenu)
+        )
+    }
+
+    /// Stream quality that will really be used on this Mac.
+    private func homeSpecs(isPS5: Bool) -> String {
+        let settings = appState.settings
+        let profile = settings.effectiveVideoProfile(isPS5: isPS5, wiredNetwork: appState.isWiredNetwork)
+        var parts = ["\(profile.height)p \(profile.maxFPS) FPS"]
+        switch settings.preferences.resolvedQuality.upscaler {
+        case .off: break
+        case .metalFXSpatial: parts.append("MetalFX")
+        case .fsr1: parts.append("FSR 1")
+        }
+        if profile.codec == .hevcHDR10 { parts.append("HDR") }
+        parts.append(L("Écran %d Hz", screenMaxFPS))
+        return parts.joined(separator: " • ")
+    }
+
+    private func play(_ card: ConsoleCardModel) {
+        // It becomes the last console played: the home page follows it again.
+        homeSelection = nil
+        appState.play(card)
+        openWindow(id: "stream")
+    }
+
+    @ViewBuilder private var addConsoleMenu: some View {
+        Button("Associer (PIN)") { openPairing(host: "", platform: .ps5) }
+        Button("IP Manuelle") {
+            manualRequest = ManualRequest()
+        }
+        if appState.settings.preferences.psnCredentials != nil {
+            Button("Actualiser PSN") { appState.refreshPSNCloudConsoles() }
+        } else {
+            Button("Configurer mon compte PSN") { showPSNSheet = true }
+        }
+        Divider()
+        Button("Gérer les consoles…") { go(.consoles) }
+    }
+
+    /// The name is edited on the console's card in Réglages › Consoles.
+    private func renameFromAnyPage(_ card: ConsoleCardModel) {
+        guard tab != .settings || selectedSection != .consoles else { return startRename(card) }
+        go(.consoles)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { startRename(card) }
     }
 
     // MARK: - Sidebar
@@ -178,14 +330,13 @@ public struct StudioWorkspaceView: View {
                 ForEach(StudioSection.playGroup) { sidebarRow($0) }
             }
             Section("Réglages") {
-                ForEach(StudioSection.settingsGroup.filter { $0 != .advanced || appState.settings.preferences.advancedSettings }) { sidebarRow($0) }
+                ForEach(StudioSection.settingsGroup.filter { isAdvanced || ($0 != .advanced && $0 != .performance) }) { sidebarRow($0) }
             }
             Section("Application") {
                 ForEach(StudioSection.appGroup) { sidebarRow($0) }
             }
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 250)
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
                 Divider()
@@ -201,7 +352,6 @@ public struct StudioWorkspaceView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
             }
-            .background(.ultraThinMaterial)
         }
     }
 
@@ -209,7 +359,7 @@ public struct StudioWorkspaceView: View {
         HStack(spacing: 10) {
             Image(systemName: section.iconName)
                 .frame(width: 18)
-            Text(section.title)
+            Text(sectionTitle(section))
             Spacer()
             if section == .consoles && !appState.consoleCards.isEmpty {
                 Text("\(appState.consoleCards.count)")
@@ -220,7 +370,7 @@ public struct StudioWorkspaceView: View {
             }
             if section == .updates && updateManager.state.hasUpdateAvailable {
                 Circle()
-                    .fill(Color.accentColor)
+                    .fill(Color.appAccent)
                     .frame(width: 8, height: 8)
             }
         }
@@ -230,56 +380,65 @@ public struct StudioWorkspaceView: View {
 
     // MARK: - Detail Switcher
 
-    @ViewBuilder
+    /// The title stays above the page: a page scrolls under nothing, so its text never crosses the title.
     private var detailContent: some View {
-        Group {
-            switch selectedSection {
-            case .consoles:
-                consolesView
-            case .psnAccount:
-                psnAccountView
-            case .general:
-                generalSettingsView
-            case .video:
-                videoSettingsView
-            case .performance:
-                performanceSettingsView
-            case .audio:
-                audioSettingsView
-                    .onAppear { appState.liveStatsViewerAppeared() }
-                    .onDisappear { appState.liveStatsViewerDisappeared() }
-            case .network:
-                networkSettingsView
-                    .onAppear { appState.liveStatsViewerAppeared() }
-                    .onDisappear { appState.liveStatsViewerDisappeared() }
-            case .controller:
-                controllerSettingsView
-            case .controls:
-                ControlsMappingView()
-            case .captures:
-                CapturesSettingsView()
-            case .advanced:
-                advancedSettingsView
-            case .appearance:
-                appearanceSettingsView
-            case .updates:
-                updatesView
-            case .diagnostics:
-                diagnosticsView
-            }
-        }
-        .toolbar {
-            // Touches shows everything on one page: no Simple / Avancé switch there.
-            if StudioSection.settingsGroup.contains(selectedSection) && selectedSection != .controls && selectedSection != .captures {
-                ToolbarItem(placement: .primaryAction) {
+        VStack(spacing: 0) {
+            HStack {
+                Text(sectionTitle(selectedSection)).font(.title2.weight(.bold))
+                Spacer()
+                if StudioSection.settingsGroup.contains(selectedSection) && selectedSection != .captures {
                     Picker("Niveau de détail", selection: advancedModeBinding) {
                         Text("Simple").tag(false)
                         Text("Avancé").tag(true)
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                     .help(L("Simple : les réglages essentiels. Avancé : tous les réglages techniques."))
                 }
             }
+            .padding(.horizontal, 24)
+            .frame(height: 44)
+            Group {
+                switch selectedSection {
+                case .consoles:
+                    consolesView
+                case .social:
+                    EmptyView() // opens as a panel over the page
+                case .psnAccount:
+                    psnAccountView
+                case .general:
+                    generalSettingsView
+                case .video:
+                    if isAdvanced { videoSettingsView } else { pictureSettingsView }
+                case .performance:
+                    if isAdvanced { performanceSettingsView } else { pictureSettingsView }
+                case .audio:
+                    audioSettingsView
+                        .onAppear { appState.liveStatsViewerAppeared() }
+                        .onDisappear { appState.liveStatsViewerDisappeared() }
+                case .network:
+                    networkSettingsView
+                        .onAppear { appState.liveStatsViewerAppeared() }
+                        .onDisappear { appState.liveStatsViewerDisappeared() }
+                case .controller:
+                    controllerSettingsView
+                case .controls:
+                    ControlsMappingView()
+                case .captures:
+                    CapturesSettingsView()
+                case .advanced:
+                    advancedSettingsView
+                case .appearance:
+                    appearanceSettingsView
+                case .updates:
+                    updatesView
+                case .diagnostics:
+                    diagnosticsView
+                }
+            }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
         }
     }
 
@@ -289,8 +448,14 @@ public struct StudioWorkspaceView: View {
             set: { on in
                 appState.settings.preferences.advancedSettings = on
                 if !on && selectedSection == .advanced { selectedSection = .general }
+                if !on && selectedSection == .performance { selectedSection = .video }
             }
         )
+    }
+
+    /// Simple mode has one page for the picture and the smoothness, in place of Vidéo and Performances.
+    private func sectionTitle(_ section: StudioSection) -> String {
+        !isAdvanced && (section == .video || section == .performance) ? L("Image et fluidité") : section.title
     }
 
     private var isAdvanced: Bool { appState.settings.preferences.advancedSettings }
@@ -339,8 +504,6 @@ public struct StudioWorkspaceView: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("DualStream")
-                            .font(.largeTitle.weight(.bold))
                         Text("Choisissez une console et appuyez sur Jouer.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -362,9 +525,7 @@ public struct StudioWorkspaceView: View {
                         }
 
                         Button {
-                            manualTargetName = ""
-                            manualTargetMAC = nil
-                            showManualSheet = true
+                            manualRequest = ManualRequest()
                         } label: {
                             Label("IP Manuelle", systemImage: "plus")
                         }
@@ -482,9 +643,7 @@ public struct StudioWorkspaceView: View {
                 .frame(maxWidth: 460)
             HStack(spacing: 12) {
                 Button("Ajouter une IP manuelle") {
-                    manualTargetName = ""
-                    manualTargetMAC = nil
-                    showManualSheet = true
+                    manualRequest = ManualRequest()
                 }
                 .buttonStyle(.bordered)
                 Button("Configurer mon compte PSN") {
@@ -499,11 +658,7 @@ public struct StudioWorkspaceView: View {
     }
 
     private func openPairing(host: String, platform: DSConsolePlatform, accountID: String = "", changingAccount: Bool = false) {
-        pairingTargetHost = host
-        pairingTargetPlatform = platform
-        pairingTargetAccountID = accountID
-        pairingChangesAccount = changingAccount
-        showPairingSheet = true
+        pairingRequest = PairingRequest(host: host, platform: platform, accountID: accountID, changesAccount: changingAccount)
     }
 
     private func startRename(_ card: ConsoleCardModel) {
@@ -663,9 +818,7 @@ public struct StudioWorkspaceView: View {
                     }
                 } else if card.isPaired && !card.hasReachableHost {
                     Button {
-                        manualTargetName = card.name
-                        manualTargetMAC = card.pairedConsole?.serverMAC ?? card.macAddress
-                        showManualSheet = true
+                        manualRequest = ManualRequest(name: card.name, mac: card.pairedConsole?.serverMAC ?? card.macAddress)
                     } label: {
                         Label("Ajouter IP distante", systemImage: "network")
                             .frame(maxWidth: .infinity)
@@ -706,48 +859,50 @@ public struct StudioWorkspaceView: View {
                 if inside { hoveredCardID = card.id } else if hoveredCardID == card.id { hoveredCardID = nil }
             }
         }
-        .contextMenu {
-            Button("Renommer…") { startRename(card) }
-            if card.customName != nil {
-                Button(L("Reprendre le nom « %@ »", card.name)) { appState.renameConsole(card, to: "") }
+        .contextMenu { consoleMenu(card) }
+    }
+
+    /// Right-click menu of a console, on the home page and in Réglages › Consoles.
+    @ViewBuilder
+    private func consoleMenu(_ card: ConsoleCardModel) -> some View {
+        Button("Renommer…") { renameFromAnyPage(card) }
+        if card.customName != nil {
+            Button(L("Reprendre le nom « %@ »", card.name)) { appState.renameConsole(card, to: "") }
+        }
+        if canChangeAccountID(card) {
+            Button("Modifier l'ID PlayStation…") { changeAccountID(card) }
+        }
+        Divider()
+        if appState.canPlay(card) {
+            Button("Jouer") {
+                appState.play(card)
+                openWindow(id: "stream")
             }
-            if canChangeAccountID(card) {
-                Button("Modifier l'ID PlayStation…") { changeAccountID(card) }
+            Button(appState.usesInternetRoute(card)
+                   ? L("Réveiller la console via Internet")
+                   : L("Réveiller la console")) {
+                appState.wakeConsole(card)
             }
+        }
+        if card.isCloudLinked && !card.isAvailableOnLAN {
+            Button("Ajouter une IP distante…") {
+                manualRequest = ManualRequest(name: card.name, mac: card.pairedConsole?.serverMAC ?? card.macAddress)
+            }
+        }
+        if !card.isPS5 && card.isPaired && card.isAvailableOnLAN {
+            Button("Ouvrir l'accès à distance (box)…") {
+                appState.setUpPS4RemoteAccess(card)
+            }
+        }
+        if let mac = card.pairedConsole?.serverMAC {
             Divider()
-            if appState.canPlay(card) {
-                Button("Jouer") {
-                    appState.play(card)
-                    openWindow(id: "stream")
-                }
-                Button(appState.usesInternetRoute(card)
-                       ? L("Réveiller la console via Internet")
-                       : L("Réveiller la console")) {
-                    appState.wakeConsole(card)
-                }
+            Button("Oublier cette console", role: .destructive) {
+                appState.removePairedConsole(mac: mac)
             }
-            if card.isCloudLinked && !card.isAvailableOnLAN {
-                Button("Ajouter une IP distante…") {
-                    manualTargetName = card.name
-                    manualTargetMAC = card.pairedConsole?.serverMAC ?? card.macAddress
-                    showManualSheet = true
-                }
-            }
-            if !card.isPS5 && card.isPaired && card.isAvailableOnLAN {
-                Button("Ouvrir l'accès à distance (box)…") {
-                    appState.setUpPS4RemoteAccess(card)
-                }
-            }
-            if let mac = card.pairedConsole?.serverMAC {
-                Divider()
-                Button("Oublier cette console", role: .destructive) {
-                    appState.removePairedConsole(mac: mac)
-                }
-            }
-            if let manualID = card.manualEntryID {
-                Button("Supprimer l'adresse IP manuelle", role: .destructive) {
-                    appState.removeManualEndpoint(id: manualID)
-                }
+        }
+        if let manualID = card.manualEntryID {
+            Button("Supprimer l'adresse IP manuelle", role: .destructive) {
+                appState.removeManualEndpoint(id: manualID)
             }
         }
     }
@@ -843,7 +998,7 @@ public struct StudioWorkspaceView: View {
                 }
                 caption(isAdvanced
                         ? L("Appliquer la recommandation règle la qualité vidéo, la résolution de sortie et les performances sur « Automatique ». Vous pouvez ensuite tout personnaliser.")
-                        : L("Le plus simple : appliquez la recommandation, puis choisissez un profil de jeu dans Performances si besoin."))
+                        : L("Le plus simple : appliquez la recommandation, puis choisissez une carte dans « Image et fluidité » si besoin."))
             } header: {
                 Text("Recommandation pour ce Mac")
             }
@@ -946,16 +1101,101 @@ public struct StudioWorkspaceView: View {
         .navigationTitle(L("Général"))
     }
 
-    // MARK: - 2b. Vidéo
+    // MARK: - 2b. Image et fluidité (simple mode)
+
+    private var pictureSettingsView: some View {
+        let settings = appState.settings
+        let current = settings.pictureChoice
+        // Read here, not inside ForEach: the closure must change with it, or SwiftUI keeps the old covers.
+        let currentGame = settings.pictureGame
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("À quoi jouez-vous ?").font(.title3.weight(.semibold))
+                EqualCardsLayout(minimumWidth: 270, spacing: 14) {
+                    ForEach(PictureChoice.cards) { choice in
+                        PictureCard(title: choice.label, summary: choice.summary, icon: choice.iconName,
+                                    badge: choice == .automatic ? L("Recommandé") : nil, isSelected: current == choice) {
+                            settings.choosePicture(choice)
+                        }
+                    }
+                    if settings.hasCustomPicture {
+                        PictureCard(title: L("Personnalisé"), summary: L("Vos réglages faits à la main. Ils sont gardés si vous essayez une autre carte."),
+                                    icon: "slider.horizontal.3", badge: nil, isSelected: current == nil) {
+                            settings.restoreCustomPicture()
+                        }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Résultat").font(.headline)
+                        Spacer()
+                        Text(pictureResultText).foregroundStyle(.secondary)
+                    }
+                    if appState.isStreaming {
+                        caption(L("Une partie est en cours : une partie du changement s'applique à la prochaine connexion."))
+                    }
+                }
+                .modifier(PicturePanel())
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Accessibilité").font(.headline)
+                    HStack {
+                        Text("Correction des couleurs")
+                        Spacer()
+                        Picker("Correction des couleurs", selection: $appState.settings.preferences.colorVisionFilter) {
+                            ForEach(ColorVisionFilter.allCases) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    Toggle(isOn: $appState.settings.preferences.highContrastDisplay) {
+                        Text("Contraste élevé").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                }
+                .modifier(PicturePanel())
+
+                VStack(spacing: 4) {
+                    Text("Ou choisissez votre jeu").font(.title3.weight(.semibold))
+                    caption(L("DualStream se règle tout seul pour ce jeu."))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+                EqualCardsLayout(minimumWidth: 170, maximumWidth: 230, spacing: 14) {
+                    ForEach(PictureGame.all) { game in
+                        GameCoverCard(game: game, isSelected: currentGame == game) {
+                            settings.choosePicture(game.choice, game: game)
+                        }
+                    }
+                }
+
+                caption(L("Besoin de plus de détails ? Passez en mode Avancé, en haut à droite."))
+            }
+            .padding(24)
+        }
+    }
+
+    /// What the console sends and what the screen shows, in one short line.
+    private var pictureResultText: String {
+        let prefs = appState.settings.preferences
+        let profile = appState.settings.effectiveVideoProfile(isPS5: true, wiredNetwork: appState.isWiredNetwork)
+        let received = Int(profile.maxFPS)
+        let shown = generationActive
+            ? received * prefs.frameEnhancement.frameMultiplier(streamFPS: received, screenMaxFPS: screenMaxFPS)
+            : min(received, prefs.targetDisplayFPS > 0 ? prefs.targetDisplayFPS : screenMaxFPS)
+        return shown > received
+            ? L("%@p • %ld FPS reçus, %ld affichés", String(profile.height), received, shown)
+            : L("%@p • %ld FPS", String(profile.height), shown)
+    }
+
+    // MARK: - 2c. Vidéo
 
     private var videoSettingsView: some View {
         Form {
             videoQualitySection
-            if isAdvanced {
-                pictureChainSection
-                imageProcessingSection
-                streamRequestSection
-            }
+            pictureChainSection
+            imageProcessingSection
+            streamRequestSection
             accessibilitySection
             resetSection(.video)
         }
@@ -977,7 +1217,7 @@ public struct StudioWorkspaceView: View {
         }
     }
 
-    // MARK: - 2c. Performances
+    // MARK: - 2d. Performances
 
     private var performanceSettingsView: some View {
         let prefs = appState.settings.preferences
@@ -1434,7 +1674,7 @@ public struct StudioWorkspaceView: View {
                     caption(L("Quand un jeu demande du texte, vous pouvez le taper avec le clavier du Mac."))
                 }
                 Button {
-                    selectedSection = .controls
+                    go(.controls)
                 } label: {
                     Label("Personnaliser les touches…", systemImage: "keyboard")
                 }
@@ -2112,7 +2352,7 @@ public struct StudioWorkspaceView: View {
                                             .frame(width: 112, height: 112)
                                     } else {
                                         RoundedRectangle(cornerRadius: 24)
-                                            .fill(Color.accentColor.opacity(0.18))
+                                            .fill(Color.appAccent.opacity(0.18))
                                             .frame(width: 112, height: 112)
                                             .overlay {
                                                 Image(systemName: "gamecontroller.fill")
@@ -2123,7 +2363,7 @@ public struct StudioWorkspaceView: View {
                                     if isSelected {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.title3)
-                                            .foregroundStyle(.white, Color.accentColor)
+                                            .foregroundStyle(.white, Color.appAccent)
                                             .offset(x: 6, y: -4)
                                     }
                                 }
@@ -2143,11 +2383,11 @@ public struct StudioWorkspaceView: View {
                             .padding(16)
                             .background(
                                 RoundedRectangle(cornerRadius: 16)
-                                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+                                    .fill(isSelected ? Color.appAccent.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16)
-                                    .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2 : 1)
+                                    .strokeBorder(isSelected ? Color.appAccent : Color.primary.opacity(0.08), lineWidth: isSelected ? 2 : 1)
                             )
                         }
                         .buttonStyle(.plain)
@@ -2202,7 +2442,7 @@ public struct StudioWorkspaceView: View {
                             Spacer(minLength: 0)
                             if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.white, Color.accentColor)
+                                    .foregroundStyle(.white, Color.appAccent)
                             }
                         }
                         .padding(.horizontal, 14)
@@ -2210,11 +2450,11 @@ public struct StudioWorkspaceView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 12)
-                                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+                                .fill(isSelected ? Color.appAccent.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: isSelected ? 2 : 1)
+                                .strokeBorder(isSelected ? Color.appAccent : Color.primary.opacity(0.08), lineWidth: isSelected ? 2 : 1)
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -2307,7 +2547,7 @@ struct UpdatePromptOverlay: View {
                 .contentShape(Rectangle())
                 .onTapGesture {}   // blocks clicks to the window behind
             Circle()
-                .fill(Color.accentColor.opacity(0.22))
+                .fill(Color.appAccent.opacity(0.22))
                 .frame(width: 520, height: 520)
                 .blur(radius: 120)
                 .allowsHitTesting(false)
@@ -2379,6 +2619,160 @@ struct UpdatePromptOverlay: View {
     }
 }
 
+// MARK: - Image et fluidité
+
+private struct PicturePanel: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// Cover of a game, read from the PlayStation Store when the page opens (nothing is stored in the app).
+struct GameCoverCard: View {
+    let game: PictureGame
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var cover: URL?
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.white.opacity(0.06)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        AsyncImage(url: cover, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFill()
+                            } else {
+                                Image(systemName: "gamecontroller.fill").font(.system(size: 34)).foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .clipped()
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(game.label).font(.headline).lineLimit(1)
+                        Text(game.choice.label).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Color.appAccent)
+                    }
+                }
+                .padding(12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(isSelected ? Color.appAccent.opacity(0.14) : Color.white.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(isSelected ? Color.appAccent : Color.white.opacity(0.08), lineWidth: isSelected ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(PressableStyle())
+        .help(game.choice.summary)
+        .accessibilityLabel(Text(verbatim: "\(game.label), \(game.choice.label)"))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .task {
+            guard cover == nil else { return }
+            var url: String?
+            if let product = game.coverProductID { url = await PlayStationArtworkLookup.shared.artworkURL(productID: product) }
+            if url == nil { url = await PlayStationArtworkLookup.shared.artworkURL(titleID: game.id) }
+            cover = url.flatMap { PlayStationArtworkLookup.thumbnail($0) }
+        }
+    }
+}
+
+/// As many columns as fit, centred; every card is as tall as the tallest one, on every row.
+struct EqualCardsLayout: Layout {
+    var minimumWidth: CGFloat
+    var maximumWidth: CGFloat = .infinity
+    var spacing: CGFloat
+
+    private func cells(_ width: CGFloat, _ subviews: Subviews) -> (columns: Int, size: CGSize) {
+        let columns = min(max(1, Int((width + spacing) / (minimumWidth + spacing))), max(1, subviews.count))
+        let cellWidth = min(maximumWidth, max(0, (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)))
+        let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height }.max() ?? 0
+        return (columns, CGSize(width: cellWidth, height: height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposed = proposal.width ?? minimumWidth
+        let width = proposed.isFinite ? proposed : (minimumWidth + spacing) * CGFloat(subviews.count) - spacing
+        guard !subviews.isEmpty else { return CGSize(width: width, height: 0) }
+        let (columns, size) = cells(width, subviews)
+        let rows = CGFloat((subviews.count + columns - 1) / columns)
+        return CGSize(width: width, height: rows * size.height + (rows - 1) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (columns, size) = cells(bounds.width, subviews)
+        let used = CGFloat(columns) * (size.width + spacing) - spacing
+        let left = bounds.minX + max(0, (bounds.width - used) / 2)
+        for (i, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: left + CGFloat(i % columns) * (size.width + spacing),
+                                   y: bounds.minY + CGFloat(i / columns) * (size.height + spacing)),
+                       proposal: ProposedViewSize(size))
+        }
+    }
+}
+
+struct PictureCard: View {
+    let title: String
+    let summary: String
+    let icon: String
+    let badge: String?
+    let isSelected: Bool
+    let action: () -> Void
+
+    private var titleText: some View { Text(title).font(.headline).lineLimit(1).fixedSize() }
+
+    @ViewBuilder private var badgeView: some View {
+        if let badge {
+            Text(badge).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(Color.white.opacity(0.09), in: Capsule())
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                    .frame(width: 44, height: 44)
+                    .background(isSelected ? Color.appAccent : Color.white.opacity(0.07), in: Circle())
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .top, spacing: 8) {
+                        // The badge goes under the title when there is no room beside it.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { titleText; badgeView }
+                            VStack(alignment: .leading, spacing: 4) { titleText; badgeView }
+                        }
+                        Spacer(minLength: 0)
+                        // Always takes its place, so selecting a card moves nothing.
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Color.appAccent)
+                            .opacity(isSelected ? 1 : 0)
+                    }
+                    Text(summary).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 98, maxHeight: .infinity, alignment: .topLeading)
+            .background(isSelected ? Color.appAccent.opacity(0.14) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(isSelected ? Color.appAccent : Color.white.opacity(0.08), lineWidth: isSelected ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(PressableStyle())
+        .animation(.easeOut(duration: 0.18), value: isSelected)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 // MARK: - PSN profile card
 
 /// Signed-in account: PlayStation avatar, online ID and an animated badge, lit by a soft halo in the
@@ -2397,7 +2791,7 @@ struct PSNProfileCard: View {
                     .frame(width: 92, height: 92)
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 3))
-                    .shadow(color: Color.accentColor.opacity(0.45), radius: 18)
+                    .shadow(color: Color.appAccent.opacity(0.45), radius: 18)
             }
             .buttonStyle(.plain)
             .help(showsDetails ? L("Masquer les identifiants du compte") : L("Afficher les identifiants du compte"))
@@ -2431,9 +2825,9 @@ struct PSNProfileCard: View {
             GeometryReader { geo in
                 let radius = min(geo.size.height * 0.46, 140)
                 RadialGradient(stops: [
-                    .init(color: Color.accentColor.opacity(0.30), location: 0),
-                    .init(color: Color.accentColor.opacity(0.14), location: 0.45),
-                    .init(color: Color.accentColor.opacity(0.0), location: 1),
+                    .init(color: Color.appAccent.opacity(0.30), location: 0),
+                    .init(color: Color.appAccent.opacity(0.14), location: 0.45),
+                    .init(color: Color.appAccent.opacity(0.0), location: 1),
                 ], center: .center, startRadius: 0, endRadius: radius)
                 .scaleEffect(x: min(2.4, geo.size.width / max(radius * 2, 1)), y: 1)
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -2458,7 +2852,7 @@ struct PSNProfileCard: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.accentColor
+            Color.appAccent
             LinearGradient(colors: [.white.opacity(0.22), .black.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing)
             if let first = profile?.onlineID.first {
                 Text(String(first).uppercased())
@@ -2487,13 +2881,13 @@ struct AnimatedVerifiedBadge: View {
                 Image(systemName: "seal.fill")
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.appAccent)
                     .overlay(
                         LinearGradient(colors: [.white.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
                             .mask(Image(systemName: "seal.fill").resizable().scaledToFit())
                     )
                     .rotationEffect(.degrees(spin ? 360 : 0))
-                    .shadow(color: Color.accentColor.opacity(glow ? 0.9 : 0.35), radius: glow ? size * 0.35 : size * 0.12)
+                    .shadow(color: Color.appAccent.opacity(glow ? 0.9 : 0.35), radius: glow ? size * 0.35 : size * 0.12)
                 Image(systemName: "checkmark")
                     .font(.system(size: size * 0.42, weight: .heavy))
                     .foregroundStyle(.white)
@@ -2594,7 +2988,7 @@ struct ReleaseNotesView: View {
                             .padding(.top, block.id == 0 ? 0 : 6)
                     case .bullet:
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Circle().fill(Color.accentColor).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1.5 }
+                            Circle().fill(Color.appAccent).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1.5 }
                             (lead.map { Text($0 + (text.isEmpty ? "" : " — ")).bold() } ?? Text(""))
                                 + Text(text).foregroundColor(.secondary)
                         }

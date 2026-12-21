@@ -5,16 +5,23 @@ import DualStreamKit
 
 /// Embedded Sony sign-in page. Intercepts the OAuth redirect so the user never has to copy/paste a URL.
 struct PSNLoginWebView: NSViewRepresentable {
+    enum Service { case remotePlay, social }
+    var service: Service = .remotePlay
     let onCode: (String) -> Void
+    /// Sony sent the user back without a sign-in code.
+    var onRefused: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(redirect: service == .social ? DSPSNSocialService.redirectURI : DSPSNCloudService.redirectURI,
+                    onCode: onCode, onRefused: onRefused)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
-        var request = URLRequest(url: PSNLoginWebView.loginURL())
+        var request = URLRequest(url: PSNLoginWebView.loginURL(for: service))
         request.setValue(LocalizationTable.code == "fr" ? "fr-FR,fr;q=0.9" : "en-US,en;q=0.9",
                          forHTTPHeaderField: "Accept-Language")
         view.load(request)
@@ -22,23 +29,34 @@ struct PSNLoginWebView: NSViewRepresentable {
     }
 
     /// Sony's sign-in page in the language chosen in DualStream.
-    static func loginURL() -> URL {
-        DSPSNCloudService.buildLoginURL(locale: LocalizationTable.code == "fr" ? "fr_FR" : "en_US")
+    static func loginURL(for service: Service = .remotePlay) -> URL {
+        let locale = LocalizationTable.code == "fr" ? "fr_FR" : "en_US"
+        return service == .social ? DSPSNSocialService.buildLoginURL(locale: locale) : DSPSNCloudService.buildLoginURL(locale: locale)
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        let redirect: String
         let onCode: (String) -> Void
+        let onRefused: () -> Void
         private var delivered = false
 
-        init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
+        init(redirect: String, onCode: @escaping (String) -> Void, onRefused: @escaping () -> Void) {
+            self.redirect = redirect
+            self.onCode = onCode
+            self.onRefused = onRefused
+        }
 
         private func captureIfRedirect(_ url: URL?) -> Bool {
             guard !delivered, let url,
-                  url.absoluteString.hasPrefix(DSPSNCloudService.redirectURI),
-                  let code = DSPSNCloudService.extractAuthorizationCode(from: url.absoluteString) else {
-                return false
+                  url.absoluteString.hasPrefix(redirect) else { return false }
+            guard let code = DSPSNCloudService.extractAuthorizationCode(from: url.absoluteString) else {
+                // The mobile app's address opens nothing on a Mac: stop there and say so.
+                guard redirect == DSPSNSocialService.redirectURI else { return false }
+                delivered = true
+                DispatchQueue.main.async { self.onRefused() }
+                return true
             }
             delivered = true
             DispatchQueue.main.async { self.onCode(code) }

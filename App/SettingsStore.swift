@@ -401,6 +401,88 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The one question of the simple page "Image et fluidité". Each card sets everything it needs.
+public enum PictureChoice: String, CaseIterable, Identifiable, Sendable {
+    /// `thirtyFPS` has no card of its own: it is what the GTA VI cover sets.
+    case automatic, responsive, beautiful, thirtyFPS
+    static let cards: [PictureChoice] = [.automatic, .responsive, .beautiful]
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .automatic: return L("Automatique")
+        case .responsive: return L("Réactif")
+        case .beautiful: return L("Belle image")
+        case .thirtyFPS: return L("30 → 60 FPS")
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .automatic: return L("DualStream choisit tout pour votre Mac et votre réseau. En cas de doute, prenez celui-ci.")
+        case .responsive: return L("Jeux de tir et de sport. La manette répond le plus vite possible ; l'image est un peu moins nette.")
+        case .beautiful: return L("Jeux calmes et d'aventure. L'image la plus nette ; la manette répond un tout petit peu moins vite.")
+        case .thirtyFPS: return L("DualStream ajoute des images pour afficher 60 FPS ; la manette répond un peu moins vite.")
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .automatic: return "wand.and.stars"
+        case .responsive: return "bolt.fill"
+        case .beautiful: return "photo.fill"
+        case .thirtyFPS: return "film.stack"
+        }
+    }
+
+    var gameProfile: GameProfile? {
+        switch self {
+        case .automatic: return nil
+        case .responsive: return .callOfDuty
+        case .beautiful: return .sims
+        case .thirtyFPS: return .thirtyToSixty
+        }
+    }
+
+    func apply(to p: inout SettingsStore.StoredPreferences) {
+        // Same starting point for every card, so the result never depends on the card chosen before.
+        SettingsStore.applyRecommended(to: &p)
+        gameProfile?.apply(to: &p)
+    }
+
+    /// The card the settings correspond to; nil when something was changed by hand.
+    static func matching(_ p: SettingsStore.StoredPreferences) -> PictureChoice? {
+        allCases.first { choice in
+            var q = p
+            choice.apply(to: &q)
+            return q.useAutomaticQuality == p.useAutomaticQuality && q.videoQualityProfile == p.videoQualityProfile
+                && q.outputResolution == p.outputResolution && q.streamFrameRate == p.streamFrameRate
+                && q.lowLatencyMode == p.lowLatencyMode && q.strongFramePacing == p.strongFramePacing
+                && q.allowOutputStepDown == p.allowOutputStepDown && q.pacingFollowsNetwork == p.pacingFollowsNetwork
+                && q.targetDisplayFPS == p.targetDisplayFPS && q.frameGeneration == p.frameGeneration
+        }
+    }
+}
+
+/// Well-known games of "Image et fluidité": picking one picks the card that suits it.
+public struct PictureGame: Identifiable, Equatable, Sendable {
+    /// PlayStation title ID, used to read the cover from the PlayStation Store.
+    public let id: String
+    let name: String
+    let choice: PictureChoice
+    /// Store product whose cover is shown, when the title ID covers several games (every recent Call of Duty).
+    var coverProductID: String? = nil
+
+    static let all: [PictureGame] = [
+        PictureGame(id: "PPSA01547", name: "GTA VI", choice: .thirtyFPS),
+        PictureGame(id: "PPSA01649", name: "Call of Duty", choice: .responsive,
+                    coverProductID: "UP0002-PPSA01649_00-CODMW4STANDARD01"), // Modern Warfare 4
+        PictureGame(id: "CUSA09209", name: "Les Sims 4", choice: .beautiful),
+    ]
+
+    var label: String { id == "CUSA09209" ? L("Les Sims 4") : name }
+}
+
 /// Which parts of the app a preferences change affects (everything is "changed" for the first value).
 public struct PreferenceChanges: Equatable, Sendable {
     public var logging = true
@@ -774,6 +856,10 @@ public final class SettingsStore: ObservableObject {
         public var savedConfigurations: [SavedConfiguration] = []
         /// The configuration before the last one-click change, for "Revenir à la configuration précédente".
         public var previousConfiguration: Data? = nil
+        /// Hand-made video settings, kept when a card of "Image et fluidité" replaces them.
+        public var customPicture: Data? = nil
+        /// Game last picked in "Image et fluidité" (PictureGame.id), nil after picking a card.
+        public var pictureGameID: String? = nil
 
         /// Options actually applied: from the profile, or the custom fields.
         public var resolvedQuality: ResolvedVideoQuality {
@@ -988,6 +1074,8 @@ public final class SettingsStore: ObservableObject {
             self.advancedSettings = (try? c.decodeIfPresent(Bool.self, forKey: .advancedSettings)) ?? false
             self.savedConfigurations = (try? c.decodeIfPresent([SavedConfiguration].self, forKey: .savedConfigurations)) ?? []
             self.previousConfiguration = try? c.decodeIfPresent(Data.self, forKey: .previousConfiguration)
+            self.customPicture = try? c.decodeIfPresent(Data.self, forKey: .customPicture)
+            self.pictureGameID = try? c.decodeIfPresent(String.self, forKey: .pictureGameID)
             self.microphoneDeviceUID = (try? c.decodeIfPresent(String.self, forKey: .microphoneDeviceUID)) ?? ""
             self.microphoneGain = max(0, min(4, (try? c.decodeIfPresent(Float.self, forKey: .microphoneGain)) ?? 1.0))
             self.headphoneCrossfeed = (try? c.decodeIfPresent(Bool.self, forKey: .headphoneCrossfeed)) ?? false
@@ -1035,6 +1123,8 @@ public final class SettingsStore: ObservableObject {
 
     private let storageKey = "com.nadhir.dualstream.preferences.v2"
     private let supportDirectoryURL: URL
+    /// Folder of every DualStream settings file (owner-only).
+    let directory: URL
     private let consolesVaultURL: URL
     private let consolesBackupURL: URL
     private let preferencesFileURL: URL
@@ -1054,6 +1144,7 @@ public final class SettingsStore: ObservableObject {
         let dir = directory ?? appSupport.appendingPathComponent("DualStream", isDirectory: true)
         self.useUserDefaults = useUserDefaults
         self.supportDirectoryURL = dir
+        self.directory = dir
         self.consolesVaultURL = dir.appendingPathComponent("consoles.json")
         self.consolesBackupURL = dir.appendingPathComponent("consoles.bak.json")
         self.preferencesFileURL = dir.appendingPathComponent("preferences.json")
@@ -1352,6 +1443,7 @@ public final class SettingsStore: ObservableObject {
         copySettings(Set(SettingsCategory.allCases), from: p, into: &values)
         values.savedConfigurations = []
         values.previousConfiguration = nil
+        values.customPicture = nil
         return values
     }
 
@@ -1416,13 +1508,48 @@ public final class SettingsStore: ObservableObject {
 
     /// Recommended configuration for this Mac: automatic quality, automatic profile and output, automatic performance.
     public func applyRecommendedConfiguration() {
+        applyConfigurationChange { Self.applyRecommended(to: &$0) }
+    }
+
+    nonisolated static func applyRecommended(to p: inout StoredPreferences) {
+        p.useAutomaticQuality = true
+        p.videoQualityProfile = .automatic
+        p.outputResolution = .automatic
+        PerformancePriority.automatic.apply(to: &p)
+        p.targetDisplayFPS = 0
+        p.frameGeneration = .off
+    }
+
+    public var pictureChoice: PictureChoice? { PictureChoice.matching(preferences) }
+
+    /// Hand-made settings are kept aside, so "Personnalisé" can bring them back.
+    public func choosePicture(_ choice: PictureChoice, game: PictureGame? = nil) {
+        let custom = pictureChoice == nil ? encodeValues(preferences) : preferences.customPicture
         applyConfigurationChange { p in
-            p.useAutomaticQuality = true
-            p.videoQualityProfile = .automatic
-            p.outputResolution = .automatic
-            PerformancePriority.automatic.apply(to: &p)
-            p.targetDisplayFPS = 0
-            p.frameGeneration = .off
+            choice.apply(to: &p)
+            p.customPicture = custom
+            p.pictureGameID = game?.id
+        }
+    }
+
+    /// The picked game, as long as the settings are still the ones it chose.
+    public var pictureGame: PictureGame? {
+        let choice = pictureChoice
+        // Without a card of its own, this choice always shows on its game.
+        if choice == .thirtyFPS { return PictureGame.all.first { $0.choice == .thirtyFPS } }
+        return PictureGame.all.first { $0.id == preferences.pictureGameID && $0.choice == choice }
+    }
+
+    public var hasCustomPicture: Bool { pictureChoice == nil || preferences.customPicture != nil }
+
+    public func restoreCustomPicture() {
+        guard pictureChoice != nil, let data = preferences.customPicture, let old = decodeValues(data) else { return }
+        applyConfigurationChange { p in
+            let colors = p.colorVisionFilter, contrast = p.highContrastDisplay
+            Self.copySettings([.video, .performance], from: old, into: &p)
+            // Accessibility is set on the same page, apart from the cards.
+            p.colorVisionFilter = colors
+            p.highContrastDisplay = contrast
         }
     }
 

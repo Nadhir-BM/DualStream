@@ -117,8 +117,8 @@ public struct StreamStageView: View {
                     Button(L("Appliquer et jouer")) { appState.resolveConnectionAdvice(apply: true) }
                     Button(L("Garder mes réglages")) { appState.resolveConnectionAdvice(apply: false) }
                 } message: { advice in
-                    Text(L("%@ Réglages actuels : %ldp %@ à %ld Mb/s. Annulable dans Général › Revenir à la configuration précédente.",
-                           advice.recommendation.summary, Int(advice.current.resolution.dimensions.height),
+                    Text(L("%@ Réglages actuels : %@p %@ à %ld Mb/s. Annulable dans Général › Revenir à la configuration précédente.",
+                           advice.recommendation.summary, String(advice.current.resolution.dimensions.height),
                            advice.current.frameRate.displayName, Int(advice.current.bitrateKbps / 1000)))
                 }
 

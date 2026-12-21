@@ -27,6 +27,8 @@ public final class AppState: ObservableObject {
     public let powerManager = MacPowerManager()
     let awdlSuppressor = AWDLSuppressor()
     public let telemetryLogger = DSTelemetryLogger()
+    /// PlayStation friends and chats (off until the user signs in to them).
+    lazy var social = SocialStore(directory: settings.directory) { [telemetryLogger] in telemetryLogger.info($0, subsystem: "Social") }
 
     @Published public var discoveredBeacons: [DSDiscoveredBeacon] = []
     @Published public var cloudConsoles: [DSCloudConsoleEntry] = []
@@ -422,6 +424,7 @@ public final class AppState: ObservableObject {
 
     public func applySelectedAppIcon(_ iconID: Int) {
         let style = AppIconStyle.resolved(iconID)
+        AppIconStyle.applied = style
         let clamped = style.rawValue
         guard clamped != lastAppliedIconID else { return }
         guard let url = Bundle.main.url(forResource: style.resourceName, withExtension: "png"),

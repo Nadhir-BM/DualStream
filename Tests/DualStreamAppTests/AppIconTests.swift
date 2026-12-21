@@ -27,4 +27,14 @@ final class AppIconTests: XCTestCase {
         }
         XCTAssertNotNil(NSImage(contentsOf: resources.appendingPathComponent("AppIcon.icns")))
     }
+
+    /// White text sits on the accent colour (buttons, own messages).
+    @MainActor func testWhiteTextIsReadableOnEveryAccent() {
+        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        for style in AppIconStyle.allCases {
+            let c = style.accentRGB
+            let luminance = 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+            XCTAssertGreaterThan(1.05 / (luminance + 0.05), 4.2, "\(style)")
+        }
+    }
 }

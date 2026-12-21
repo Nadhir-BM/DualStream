@@ -47,7 +47,7 @@ Efficiency:
 - `CVMetalTextureCacheFlush` is called every 120 frames.
 - Nothing runs on the main thread.
 
-## 4. Settings (Settings › Video › Video quality), persistent
+## 4. Settings (Settings › Advanced › Video › Video quality), persistent
 
 Updated in December 2026 (see section 8 for details and measurements).
 
@@ -64,7 +64,7 @@ Updated in December 2026 (see section 8 for details and measurements).
 
 ## 5. In-game diagnostics
 
-Enabled from the Video tab, it shows:
+Enabled from the Video page (Advanced mode), it shows:
 - FPS received, decoded and displayed;
 - codec, hardware or software decoding, average decode time;
 - received resolution and colour matrix/range/bit depth;

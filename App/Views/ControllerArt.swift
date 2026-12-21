@@ -23,17 +23,42 @@ struct ArtRGB: Equatable {
         self.init(r: Double(c.r) / 255, g: Double(c.g) / 255, b: Double(c.b) / 255)
     }
 
-    /// The user's macOS accent colour.
     /// Xbox green, a little brighter than the brand #107C10 so the halo reads on the dark page.
     static let xboxGreen = ArtRGB(r: 40 / 255, g: 180 / 255, b: 40 / 255)
 
-    static var systemAccent: ArtRGB {
-        let c = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .systemBlue
-        return ArtRGB(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent))
-    }
+    /// The app's accent colour: the one of the icon chosen in Langue & Style.
+    static var appAccent: ArtRGB { AppIconStyle.applied.accentRGB }
 
     /// Neutral grey used for the backdrop when the light is switched off.
     static let neutral = ArtRGB(r: 0.42, g: 0.45, b: 0.52)
+}
+
+extension AppIconStyle {
+    /// Icon in use. Written on the main thread only (`AppState.applySelectedAppIcon`), read while drawing.
+    nonisolated(unsafe) static var applied = AppIconStyle.defaultStyle
+
+    /// Buttons, outlines and switches. Dark enough for white text on top.
+    var accentRGB: ArtRGB {
+        switch self {
+        case .violet: return ArtRGB(r: 0.647, g: 0.314, b: 0.655)
+        case .red: return ArtRGB(r: 0.80, g: 0.24, b: 0.28)
+        case .green: return ArtRGB(r: 0.12, g: 0.52, b: 0.31)
+        case .blue: return ArtRGB(r: 0.16, g: 0.47, b: 0.86)
+        case .amber: return ArtRGB(r: 0.70, g: 0.41, b: 0.07)
+        }
+    }
+}
+
+extension Color {
+    /// Use this, never `Color.accentColor`: that one is the Mac's, and ignores `.tint`.
+    static var appAccent: Color { AppIconStyle.applied.accentRGB.color }
+}
+
+extension View {
+    /// Gives a whole window the colour of the app icon instead of the Mac's accent colour.
+    func appAccent(_ style: AppIconStyle) -> some View {
+        tint(style.accentRGB.color)
+    }
 }
 
 extension LightBarColor {
@@ -223,7 +248,7 @@ struct ArtState {
     var hovered: Set<PSAction>
     var pressed: Set<PSAction>
     var light: ArtRGB
-    var accent: Color = .accentColor
+    var accent: Color = .appAccent
 }
 
 protocol ControllerRenderer {
@@ -315,9 +340,9 @@ struct ControllerArt: View, Animatable {
     var selected: Set<PSAction> = []
     var hovered: Set<PSAction> = []
     var pressed: Set<PSAction> = []
-    var light: ArtRGB = .systemAccent
+    var light: ArtRGB = .appAccent
     /// Colour of the selection / hover / press marks on the buttons.
-    var highlight: Color = .accentColor
+    var highlight: Color = .appAccent
 
     var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
         get { AnimatablePair(light.r, AnimatablePair(light.g, light.b)) }

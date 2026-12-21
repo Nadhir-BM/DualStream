@@ -47,7 +47,7 @@ Efficacité :
 - `CVMetalTextureCacheFlush` est appelé toutes les 120 images.
 - Rien ne s'exécute sur le thread principal.
 
-## 4. Réglages (Réglages › Vidéo › Qualité vidéo), persistants
+## 4. Réglages (Réglages › Avancé › Vidéo › Qualité vidéo), persistants
 
 Mis à jour en décembre 2026 (voir la section 8 pour le détail et les mesures).
 
@@ -64,7 +64,7 @@ Mis à jour en décembre 2026 (voir la section 8 pour le détail et les mesures)
 
 ## 5. Diagnostic en jeu
 
-Il s'active depuis l'onglet Vidéo et affiche :
+Il s'active depuis la page Vidéo (mode Avancé) et affiche :
 - FPS reçus, décodés et affichés ;
 - codec, décodage matériel ou logiciel, temps de décodage moyen ;
 - résolution reçue et matrice/plage/profondeur de couleur ;

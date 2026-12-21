@@ -106,7 +106,7 @@ struct Keycap: View {
     var empty = false
     var listening = false
     var lit = false
-    var tint: Color = .accentColor
+    var tint: Color = .appAccent
 
     @State private var hover = false
 
@@ -271,7 +271,7 @@ enum ControlsTab: String, CaseIterable, Identifiable {
 struct AccentSegmented<Value: Hashable>: View {
     let items: [(value: Value, title: String)]
     @Binding var selection: Value
-    var accent: Color = .accentColor
+    var accent: Color = .appAccent
     var compact = false
 
     @Namespace private var pill
@@ -320,7 +320,7 @@ struct AccentSegmented<Value: Hashable>: View {
 struct SpatialTabBar: View {
     @Binding var tab: ControlsTab
     let tint: ArtRGB
-    var accent: Color = .accentColor
+    var accent: Color = .appAccent
 
     var body: some View {
         AccentSegmented(items: ControlsTab.allCases.map { ($0, $0.title) },
@@ -329,9 +329,9 @@ struct SpatialTabBar: View {
     }
 }
 
-/// Accent of the Controls page: Xbox green on Xbox, the system colour on PlayStation.
+/// Accent of the Controls page: Xbox green on Xbox, the app's colour on PlayStation.
 private struct ControlsAccentKey: EnvironmentKey {
-    static let defaultValue: Color = .accentColor
+    static var defaultValue: Color { .appAccent }
 }
 
 extension EnvironmentValues {
@@ -343,7 +343,7 @@ extension EnvironmentValues {
 
 extension ControllerModel {
     /// Accent used on the Controls page for this controller.
-    var controlsAccent: Color { self == .xbox ? ArtRGB.xboxGreen.color : .accentColor }
+    var controlsAccent: Color { self == .xbox ? ArtRGB.xboxGreen.color : .appAccent }
 }
 
 // MARK: - Stage
@@ -355,8 +355,8 @@ struct SpatialBoard: View {
     let selectedSpotID: String?
     let listening: ListenTarget?
     let pressed: Set<PSAction>
-    var light: ArtRGB = .systemAccent
-    var tint: ArtRGB = .systemAccent
+    var light: ArtRGB = .appAccent
+    var tint: ArtRGB = .appAccent
     /// Off for snapshots and Reduce Motion.
     var floating = true
     /// Snapshots: show the selected link fully drawn.

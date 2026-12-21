@@ -79,7 +79,7 @@ final class PerformanceBenchmarks: XCTestCase {
         let profile = ControlProfile.keyboardMouse()
         _ = bench("bindings board render (DualSense)", iterations: 10) {
             let board = SpatialBoard(model: .dualSense, profile: profile, selectedSpotID: "dpad", listening: nil,
-                                     pressed: [.cross], light: .systemAccent, tint: .systemAccent, floating: false,
+                                     pressed: [.cross], light: .appAccent, tint: .appAccent, floating: false,
                                      linkDrawn: true, onSelect: { _ in }, onListen: { _ in }, onUnbind: { _ in })
                 .frame(width: 1280, height: 680)
             let r = ImageRenderer(content: board)

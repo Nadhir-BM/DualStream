@@ -316,9 +316,6 @@ private struct ControlsMappingScreen: View {
 
     var body: some View {
         ZStack {
-            SpatialBackdrop(tint: stageTint)
-                .animation(.easeInOut(duration: 0.5), value: stageTint)
-                .ignoresSafeArea()
             VStack(spacing: 0) {
                 topBar
                     .padding(.horizontal, 20)
@@ -338,8 +335,6 @@ private struct ControlsMappingScreen: View {
         .environment(\.controlsAccent, accent)
         .tint(accent)
         .navigationTitle(L("Touches"))
-        // The page's grey runs up under the title bar: no dividing line between the title and the page.
-        .toolbarBackground(.hidden, for: .windowToolbar)
         // Live button state, 30 times a second, only while a controller is connected: no wake-ups
         // otherwise, and one loop for the life of the screen (not a timer rebuilt with the view).
         .task(id: controllers.connectedGamepads.isEmpty) {
@@ -724,7 +719,7 @@ private struct ControlsMappingScreen: View {
 
     /// The light bar colour chosen in DualStream, or the system colour when the game picks it.
     private var lightColor: ArtRGB {
-        prefs.customLightBarColor.map(ArtRGB.init) ?? .systemAccent
+        prefs.customLightBarColor.map(ArtRGB.init) ?? .appAccent
     }
 
     /// Light colour quick picker (PlayStation only: Xbox controllers have no settable light).

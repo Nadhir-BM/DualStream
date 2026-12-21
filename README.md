@@ -23,7 +23,7 @@ Stream your PS5 and PS4 to any Apple Silicon or Intel Mac with hardware decoding
 
 <br>
 
-<img src="assets/screenshots/en/controls.png" width="860" alt="DualStream: controller and keyboard mapping">
+<img src="assets/screenshots/en/home.png" width="860" alt="DualStream home page: Play button, consoles and connected friends">
 
 </div>
 
@@ -36,7 +36,7 @@ Stream your PS5 and PS4 to any Apple Silicon or Intel Mac with hardware decoding
 <td width="33%" valign="top">
 
 **▶ One click to play**<br>
-<sub>DualStream wakes the console from rest mode, waits until it is ready and starts the session. Your last console stays first with <b>Resume</b>.</sub>
+<sub>DualStream wakes the console from rest mode, waits until it is ready and starts the session. The <b>Play</b> button on the home page starts the last console you played.</sub>
 
 </td>
 <td width="33%" valign="top">
@@ -92,6 +92,26 @@ Stream your PS5 and PS4 to any Apple Silicon or Intel Mac with hardware decoding
 
 </td>
 </tr>
+<tr>
+<td width="33%" valign="top">
+
+**💬 Friends and chats**<br>
+<sub>Connected PlayStation friends on the home page, and your chats in a side panel. Read-only, with a separate sign-in.</sub>
+
+</td>
+<td width="33%" valign="top">
+
+**🎚 Picture in one click**<br>
+<sub>Automatic, Responsive or Best Picture, or simply pick your game. Every technical setting stays in Advanced mode.</sub>
+
+</td>
+<td width="33%" valign="top">
+
+**🎨 Your colour**<br>
+<sub>Five app icons: the background, buttons and outlines follow the one you choose.</sub>
+
+</td>
+</tr>
 </table>
 
 More on picture quality, profiles and the in-game diagnostics panel: **[VIDEO_QUALITY.md](VIDEO_QUALITY.md)**.
@@ -100,20 +120,20 @@ More on picture quality, profiles and the in-game diagnostics panel: **[VIDEO_QU
 
 <table>
 <tr>
+<td width="50%"><img src="assets/screenshots/en/chat.png" alt="PlayStation chats"><p align="center"><sub><b>Chat</b> · your PlayStation chats and friends, read-only</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/controls.png" alt="Keyboard and mouse mapping"><p align="center"><sub><b>Controller</b> · map every button to keyboard and mouse</sub></p></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/en/video.png" alt="Picture and smoothness"><p align="center"><sub><b>Picture & Smoothness</b> · one card to choose, nothing technical</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/performance.png" alt="Game cards"><p align="center"><sub><b>Game cards</b> · GTA VI, Call of Duty, The Sims 4</sub></p></td>
+</tr>
+<tr>
 <td width="50%"><img src="assets/screenshots/en/consoles.png" alt="Console list"><p align="center"><sub><b>Consoles</b> · wake, pair and play</sub></p></td>
-<td width="50%"><img src="assets/screenshots/en/controls.png" alt="Keyboard and mouse mapping"><p align="center"><sub><b>Keys</b> · map every button to keyboard and mouse</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/appearance.png" alt="Language and app icon"><p align="center"><sub><b>Language & Style</b> · five icons, the whole app follows their colour</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/screenshots/en/video.png" alt="Video settings"><p align="center"><sub><b>Video</b> · automatic quality, FSR 1 / MetalFX</sub></p></td>
-<td width="50%"><img src="assets/screenshots/en/performance.png" alt="Performance settings"><p align="center"><sub><b>Performance</b> · smoothness, game profiles, frame generation</sub></p></td>
-</tr>
-<tr>
-<td width="50%"><img src="assets/screenshots/en/audio.png" alt="Audio settings"><p align="center"><sub><b>Audio</b> · automatic A/V sync, adaptive buffer</sub></p></td>
-<td width="50%"><img src="assets/screenshots/en/controller.png" alt="Controller settings"><p align="center"><sub><b>Controller</b> · rumble, light bar, remote keyboard</sub></p></td>
-</tr>
-<tr>
-<td width="50%"><img src="assets/screenshots/en/network.png" alt="Network settings"><p align="center"><sub><b>Network</b> · bitrate, AirDrop cut-off, stability</sub></p></td>
-<td width="50%"><img src="assets/screenshots/en/appearance.png" alt="Language and app icon"><p align="center"><sub><b>Language & Style</b> · English or French, four app icons</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/audio.png" alt="Audio settings"><p align="center"><sub><b>Audio</b> · volume, headphones, microphone</sub></p></td>
+<td width="50%"><img src="assets/screenshots/en/network.png" alt="Network settings"><p align="center"><sub><b>Network</b> · connection test, bitrate, AirDrop cut-off</sub></p></td>
 </tr>
 </table>
 
@@ -146,11 +166,11 @@ One-time setup, about two minutes:
 
 | | In DualStream | On the console |
 |:-:|---|---|
-| **1** | **PSN Account** → sign in with PlayStation | — |
-| **2** | **Consoles** → **Pair (PIN)** | Settings → System → Remote Play → **Link Device** |
+| **1** | **Settings** → **PSN Account** → sign in with PlayStation | — |
+| **2** | **Settings** → **Consoles** → **Pair (PIN)** | Settings → System → Remote Play → **Link Device** |
 | **3** | Enter the 8-digit code | — |
 
-From then on, click **Play**. The interface switches between English and French under **Language & Style**.
+From then on, click **Play**. The interface switches between English and French under **Settings → Language & Style**.
 
 > [!NOTE]
 > For the smoothest stream, connect the console with an **Ethernet cable**, and use **5 GHz / Wi-Fi 6** on the Mac. While playing, the stream bar shows FPS, bitrate and packet loss.
@@ -175,7 +195,7 @@ On the console: **Settings → System → Power Saving → Features Available in
 <summary><b>The picture stutters or gets blocky</b></summary>
 <br>
 
-Keep **automatic quality** on (Video tab). On a weak connection, choose **Stream for weak / unstable Wi-Fi**. An Ethernet cable remains the most effective fix.
+Choose **Automatic** in **Settings → Picture & Smoothness**. On a weak connection, switch to **Advanced** and choose **Stream for weak / unstable Wi-Fi** in **Video**. An Ethernet cable remains the most effective fix.
 </details>
 
 <details>
@@ -213,7 +233,7 @@ Requires macOS 14+ and Xcode 15+ to build. The app itself runs on macOS 13+, App
 swift test
 
 # Release build, DMG and ZIP
-./Scripts/build_dmg.sh 1.0.6
+./Scripts/build_dmg.sh 1.0.7
 ```
 </details>
 

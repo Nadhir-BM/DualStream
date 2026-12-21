@@ -6,8 +6,8 @@ Only the latest release of **DualStream** receives security updates and bug fixe
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.6+  | ✅ Yes    |
-| < 1.0.6 | ❌ No     |
+| 1.0.7+  | ✅ Yes    |
+| < 1.0.7 | ❌ No     |
 
 ## Reporting a Vulnerability
 

@@ -281,19 +281,38 @@ actor PlayStationArtworkLookup {
     func artworkURL(titleID: String) async -> String? {
         let id = titleID.uppercased()
         guard id.range(of: #"^[A-Z]{4}\d{5}$"#, options: .regularExpression) != nil else { return nil }
+        return await image(key: id, path: "titlecontainer", item: "\(id)_00")
+    }
+
+    /// Cover of one store product, e.g. "UP0002-PPSA01649_00-CODMW4STANDARD01".
+    func artworkURL(productID: String) async -> String? {
+        guard productID.range(of: #"^[A-Z]{2}\d{4}-[A-Z]{4}\d{5}_\d{2}-[A-Z0-9]{16}$"#, options: .regularExpression) != nil else { return nil }
+        return await image(key: productID, path: "container", item: productID)
+    }
+
+    private func image(key id: String, path: String, item: String) async -> String? {
         if let cached = cache[id] { return cached }
         var found: String?
+        var answered = false
         for store in stores {
-            guard let url = URL(string: "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/\(store)/999/\(id)_00") else { continue }
+            guard let url = URL(string: "https://store.playstation.com/store/api/chihiro/00_09_000/\(path)/\(store)/999/\(item)") else { continue }
             var request = URLRequest(url: url, timeoutInterval: 8)
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
+            guard let (data, response) = try? await URLSession.shared.data(for: request) else { continue }
+            answered = true
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
             if let image = Self.bestImage(in: json) { found = image; break }
         }
-        cache[id] = found
+        if answered { cache[id] = found } // offline: tried again next time
         return found
+    }
+
+    /// Smaller JPEG of a store image (about 80 KB instead of 1.5 MB), from Sony's own image server.
+    static func thumbnail(_ url: String, width: Int = 440) -> URL? {
+        let prefix = "https://vulcan.dl.playstation.net/"
+        guard url.hasPrefix(prefix) else { return URL(string: url) }
+        return URL(string: "https://image.api.playstation.com/vulcan/\(url.dropFirst(prefix.count))?w=\(width)")
     }
 
     /// Prefers the square icon (type 1), then the cover (10), then the master art (12), HTTPS only.

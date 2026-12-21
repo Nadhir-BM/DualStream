@@ -23,7 +23,7 @@ Jouez à votre PS5 et PS4 sur n'importe quel Mac Apple Silicon ou Intel : décod
 
 <br>
 
-<img src="assets/screenshots/fr/controls.png" width="860" alt="DualStream : personnalisation de la manette et du clavier">
+<img src="assets/screenshots/fr/home.png" width="860" alt="Accueil de DualStream : bouton Jouer, consoles et amis connectés">
 
 </div>
 
@@ -36,7 +36,7 @@ Jouez à votre PS5 et PS4 sur n'importe quel Mac Apple Silicon ou Intel : décod
 <td width="33%" valign="top">
 
 **▶ Un clic pour jouer**<br>
-<sub>DualStream sort la console du mode repos, attend qu'elle soit prête et lance la session. Votre dernière console reste en premier avec <b>Reprendre</b>.</sub>
+<sub>DualStream sort la console du mode repos, attend qu'elle soit prête et lance la session. Le bouton <b>Jouer</b> de l'accueil lance la dernière console jouée.</sub>
 
 </td>
 <td width="33%" valign="top">
@@ -92,6 +92,26 @@ Jouez à votre PS5 et PS4 sur n'importe quel Mac Apple Silicon ou Intel : décod
 
 </td>
 </tr>
+<tr>
+<td width="33%" valign="top">
+
+**💬 Amis et chats**<br>
+<sub>Vos amis PlayStation connectés sur l'accueil, et vos chats dans un panneau. En lecture seule, avec une connexion séparée.</sub>
+
+</td>
+<td width="33%" valign="top">
+
+**🎚 L'image en un clic**<br>
+<sub>Automatique, Réactif ou Belle image, ou choisissez votre jeu. Tous les réglages techniques restent en mode Avancé.</sub>
+
+</td>
+<td width="33%" valign="top">
+
+**🎨 Votre couleur**<br>
+<sub>Cinq icônes : le fond, les boutons et les contours suivent celle que vous choisissez.</sub>
+
+</td>
+</tr>
 </table>
 
 Qualité d'image, profils et panneau de diagnostic en jeu en détail : **[VIDEO_QUALITY.fr.md](VIDEO_QUALITY.fr.md)**.
@@ -100,20 +120,20 @@ Qualité d'image, profils et panneau de diagnostic en jeu en détail : **[VIDEO_
 
 <table>
 <tr>
+<td width="50%"><img src="assets/screenshots/fr/chat.png" alt="Chats PlayStation"><p align="center"><sub><b>Chat</b> · vos chats et amis PlayStation, en lecture seule</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/controls.png" alt="Touches clavier et souris"><p align="center"><sub><b>Manette</b> · chaque bouton au clavier et à la souris</sub></p></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/fr/video.png" alt="Image et fluidité"><p align="center"><sub><b>Image et fluidité</b> · une carte à choisir, rien de technique</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/performance.png" alt="Cartes de jeux"><p align="center"><sub><b>Cartes de jeux</b> · GTA VI, Call of Duty, Les Sims 4</sub></p></td>
+</tr>
+<tr>
 <td width="50%"><img src="assets/screenshots/fr/consoles.png" alt="Liste des consoles"><p align="center"><sub><b>Consoles</b> · réveil, association et jeu</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/controls.png" alt="Touches clavier et souris"><p align="center"><sub><b>Touches</b> · chaque bouton au clavier et à la souris</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/appearance.png" alt="Langue et icône"><p align="center"><sub><b>Langue & Style</b> · cinq icônes, toute l'app suit leur couleur</sub></p></td>
 </tr>
 <tr>
-<td width="50%"><img src="assets/screenshots/fr/video.png" alt="Réglages vidéo"><p align="center"><sub><b>Vidéo</b> · qualité automatique, FSR 1 / MetalFX</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/performance.png" alt="Réglages de performances"><p align="center"><sub><b>Performances</b> · fluidité, profils de jeu, génération d'images</sub></p></td>
-</tr>
-<tr>
-<td width="50%"><img src="assets/screenshots/fr/audio.png" alt="Réglages audio"><p align="center"><sub><b>Audio</b> · synchro audio/vidéo automatique, tampon adaptatif</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/controller.png" alt="Réglages manette"><p align="center"><sub><b>Manette</b> · vibrations, barre lumineuse, clavier distant</sub></p></td>
-</tr>
-<tr>
-<td width="50%"><img src="assets/screenshots/fr/network.png" alt="Réglages réseau"><p align="center"><sub><b>Réseau</b> · débit, coupure d'AirDrop, stabilité</sub></p></td>
-<td width="50%"><img src="assets/screenshots/fr/appearance.png" alt="Langue et icône"><p align="center"><sub><b>Langue & Style</b> · français ou anglais, quatre icônes d'app</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/audio.png" alt="Réglages audio"><p align="center"><sub><b>Audio</b> · volume, casque, microphone</sub></p></td>
+<td width="50%"><img src="assets/screenshots/fr/network.png" alt="Réglages réseau"><p align="center"><sub><b>Réseau</b> · test de connexion, débit, coupure d'AirDrop</sub></p></td>
 </tr>
 </table>
 
@@ -146,11 +166,11 @@ Guide pas à pas avec la configuration de la console et le dépannage : **[INSTA
 
 | | Dans DualStream | Sur la console |
 |:-:|---|---|
-| **1** | **Compte PSN** → connexion avec PlayStation | — |
-| **2** | **Consoles** → **Associer (PIN)** | Paramètres → Système → Remote Play → **Lier un appareil** |
+| **1** | **Réglages** → **Compte PSN** → connexion avec PlayStation | — |
+| **2** | **Réglages** → **Consoles** → **Associer (PIN)** | Paramètres → Système → Remote Play → **Lier un appareil** |
 | **3** | Saisissez le code à 8 chiffres | — |
 
-Ensuite, il suffit de cliquer sur **Jouer**. L'interface passe du français à l'anglais dans **Langue & Style**.
+Ensuite, il suffit de cliquer sur **Jouer**. L'interface passe du français à l'anglais dans **Réglages → Langue & Style**.
 
 > [!NOTE]
 > Pour un flux le plus fluide possible, branchez la console en **Ethernet** et utilisez le **Wi-Fi 5 GHz / Wi-Fi 6** sur le Mac. Pendant le jeu, la barre du stream affiche les FPS, le débit et les pertes de paquets.
@@ -175,7 +195,7 @@ Sur la console : **Paramètres → Système → Économie d'énergie → Fonctio
 <summary><b>L'image saccade ou se pixelise</b></summary>
 <br>
 
-Gardez la **qualité automatique** (onglet Vidéo). Sur une connexion faible, choisissez **Flux pour Wi-Fi faible / instable**. Un câble Ethernet reste la solution la plus efficace.
+Choisissez **Automatique** dans **Réglages → Image et fluidité**. Sur une connexion faible, passez en **Avancé** et choisissez **Flux pour Wi-Fi faible / instable** dans **Vidéo**. Un câble Ethernet reste la solution la plus efficace.
 </details>
 
 <details>
@@ -213,7 +233,7 @@ Nécessite macOS 14+ et Xcode 15+ pour compiler. L'app fonctionne à partir de m
 swift test
 
 # Build Release, DMG et ZIP
-./Scripts/build_dmg.sh 1.0.6
+./Scripts/build_dmg.sh 1.0.7
 ```
 </details>
 
