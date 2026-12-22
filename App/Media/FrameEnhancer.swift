@@ -3043,9 +3043,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         let partials = errorPartials
         let groupCount = errorGroups.width * errorGroups.height
         let report = measure ? onPredictionError : nil
-        cb.addCompletedHandler { [weak self] buffer in
+        let generated = outputs
+        cb.addCompletedHandler { [keep] buffer in
             _ = keep
-            self?.lastGPUTime = buffer.gpuEndTime - buffer.gpuStartTime
             if let report, buffer.status == .completed {
                 // Per threadgroup: (sum of prediction errors, sum of repeat errors, pixels counted, 0).
                 let p = partials.contents().bindMemory(to: SIMD4<Float>.self, capacity: groupCount)
@@ -3053,13 +3053,10 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 for g in 0..<groupCount { sum += SIMD3<Double>(Double(p[g].x), Double(p[g].y), Double(p[g].z)) }
                 if sum.z > 0 { report(sum.x / sum.z, sum.y / sum.z) }
             }
-            completion(buffer.status == .completed ? outputs : nil)
+            completion(buffer.status == .completed ? generated : nil)
         }
         cb.commit()
     }
-
-    /// GPU time of the last generation (start to end of its command buffer on the GPU), for measurements.
-    private(set) var lastGPUTime: CFTimeInterval = 0
 
     private func encodeGlobalSearch(_ enc: MTLComputeCommandEncoder, level: Int, range: Int32, center: MTLBuffer, centerScale: Float, output: MTLBuffer) {
         var range = range
