@@ -891,27 +891,25 @@ public final class MetalImagePipeline: @unchecked Sendable {
     // acts where codec noise is what we see: a flat neighbourhood, or a flat side next to a strong edge
     // (ringing / mosquito noise). Textured areas are left untouched.
     // f.x: range sigma, f.y: amount next to strong edges (artifacts), f.z: amount in flat areas (denoise).
-    constant float dsSpatial[5] = { 0.41116, 0.80074, 1.0, 0.80074, 0.41116 }; // exp(-0.2222 d²)
+    constant half dsSpatial[5] = { 0.41116h, 0.80074h, 1.0h, 0.80074h, 0.41116h }; // exp(-0.2222 d²)
     #define DS_FILTER_BODY(FETCH) \
         float inv2s2 = 1.0 / (2.0 * f.x * f.x); \
-        float3 acc = float3(0.0); float wsum = 0.0; \
-        float mn3 = 1e9, mx3 = -1e9, mn5 = 1e9, mx5 = -1e9; \
+        half3 acc = half3(0.0h); half wsum = 0.0h; \
+        half mn3 = 2.0h, mx3 = -1.0h, mn5 = 2.0h, mx5 = -1.0h; \
         for (int dy = -2; dy <= 2; dy++) { \
             for (int dx = -2; dx <= 2; dx++) { \
-                float3 sv = FETCH(dx, dy); \
-                float l = dsLuma(sv); \
-                mn5 = min(mn5, l); mx5 = max(mx5, l); \
-                if (abs(dx) <= 1 && abs(dy) <= 1) { mn3 = min(mn3, l); mx3 = max(mx3, l); } \
-                float3 d = sv - c; \
-                float dr = dot(d * d, float3(0.3, 0.55, 0.15)); \
-                float w = dsSpatial[dy + 2] * dsSpatial[dx + 2] * exp(-dr * inv2s2); \
-                acc += sv * w; wsum += w; \
+                half4 sv = FETCH(dx, dy); \
+                mn5 = min(mn5, sv.a); mx5 = max(mx5, sv.a); \
+                if (abs(dx) <= 1 && abs(dy) <= 1) { mn3 = min(mn3, sv.a); mx3 = max(mx3, sv.a); } \
+                float3 d = float3(sv.rgb - c.rgb); \
+                half w = dsSpatial[dy + 2] * dsSpatial[dx + 2] * half(exp(-dot(d * d, float3(0.3, 0.55, 0.15)) * inv2s2)); \
+                acc += (sv.rgb - c.rgb) * w; wsum += w; \
             } \
         } \
-        float selfFlat = 1.0 - smoothstep(0.03, 0.09, mx3 - mn3); \
-        float edgeNear = smoothstep(0.10, 0.25, mx5 - mn5); \
-        float amount = selfFlat * mix(f.z, f.y, edgeNear); \
-        float3 filtered = mix(c, acc / wsum, amount);
+        half selfFlat = 1.0h - smoothstep(0.03h, 0.09h, mx3 - mn3); \
+        half edgeNear = smoothstep(0.10h, 0.25h, mx5 - mn5); \
+        half amount = selfFlat * mix(half(f.z), half(f.y), edgeNear); \
+        half3 filtered = c.rgb + acc / wsum * amount;
 
     // Conversion + artifact reduction + denoise in one pass. Each 16x16 threadgroup converts its tile plus a
     // 2-pixel apron (20x20) into threadgroup memory once, then filters from there: no intermediate texture,
@@ -924,21 +922,22 @@ public final class MetalImagePipeline: @unchecked Sendable {
                                    sampler s [[sampler(0)]],
                                    uint2 tgid [[threadgroup_position_in_grid]],
                                    uint2 tid [[thread_position_in_threadgroup]]) {
-        threadgroup float4 tile[400];
+        threadgroup half4 tile[400]; // RGB, luma
         int2 maxP = int2(lumaTex.get_width() - 1, lumaTex.get_height() - 1);
         int2 origin = int2(tgid) * 16 - 2;
         for (uint i = tid.y * 16 + tid.x; i < 400u; i += 256u) {
             int2 tp = origin + int2(int(i % 20u), int(i / 20u));
-            tile[i] = float4(dsConvertAt(lumaTex, chromaTex, p, s, uint2(clamp(tp, int2(0), maxP))), 1.0);
+            float3 rgb = dsConvertAt(lumaTex, chromaTex, p, s, uint2(clamp(tp, int2(0), maxP)));
+            tile[i] = half4(half3(rgb), half(dsLuma(rgb)));
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         uint2 gid = tgid * 16 + tid;
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
         int2 t0 = int2(tid) + 2;
-        float3 c = tile[t0.y * 20 + t0.x].rgb;
-        #define DS_TILE_FETCH(dx, dy) tile[(t0.y + (dy)) * 20 + t0.x + (dx)].rgb
+        half4 c = tile[t0.y * 20 + t0.x];
+        #define DS_TILE_FETCH(dx, dy) tile[(t0.y + (dy)) * 20 + t0.x + (dx)]
         DS_FILTER_BODY(DS_TILE_FETCH)
-        outTex.write(float4(filtered, 1.0), gid);
+        outTex.write(float4(float3(filtered), 1.0), gid);
     }
 
     kernel void dsCopyRGB(texture2d<float, access::sample> src [[texture(0)]],
@@ -951,6 +950,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
     }
 
     // Separate artifact-reduction pass (software-decoded BGRA frames only).
+    static half4 dsWithLuma(float3 c) { return half4(half3(c), half(dsLuma(c))); }
     kernel void dsDering(texture2d<float, access::read> src [[texture(0)]],
                          texture2d<float, access::write> dst [[texture(1)]],
                          constant float4 &f [[buffer(0)]],
@@ -958,10 +958,10 @@ public final class MetalImagePipeline: @unchecked Sendable {
         int2 sz = int2(src.get_width(), src.get_height());
         if (int(gid.x) >= sz.x || int(gid.y) >= sz.y) return;
         int2 m = sz - 1;
-        float3 c = src.read(gid).rgb;
-        #define DS_TEX_FETCH(dx, dy) src.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), m))).rgb
+        half4 c = dsWithLuma(src.read(gid).rgb);
+        #define DS_TEX_FETCH(dx, dy) dsWithLuma(src.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), m))).rgb)
         DS_FILTER_BODY(DS_TEX_FETCH)
-        dst.write(float4(filtered, 1.0), gid);
+        dst.write(float4(float3(filtered), 1.0), gid);
     }
 
     // ---- Temporal stabilisation (anti-shimmer / temporal denoise, past frames only) ----
