@@ -9,6 +9,11 @@ enum MainTab: String, CaseIterable, Identifiable {
 
 /// What the home page shows, apart from the views so that it can be tested.
 enum HomeLogic {
+    /// Place of a friend among those not shown yet, from the left; nil when already shown.
+    static func arrivalRank(of id: String, in online: [String], greeted: Set<String>) -> Int? {
+        greeted.contains(id) ? nil : online.filter { !greeted.contains($0) }.firstIndex(of: id)
+    }
+
     static func isLastPlayed(_ card: ConsoleCardModel, lastMAC: Data?) -> Bool {
         guard let lastMAC else { return false }
         return card.pairedConsole?.serverMAC == lastMAC || card.macAddress == lastMAC
@@ -28,12 +33,42 @@ enum HomeLogic {
         card?.runningAppTitle.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// Adds the account's current game to its console when the console does not name it itself (a PS5
+    /// never does, nor a console away from this network). A console seen switched on comes first; else one
+    /// off the network, whose state is unknown here: the account playing on it proves it is on.
+    /// Several possible consoles: nothing tells which one, so none gets it.
+    static func cards(_ cards: [ConsoleCardModel], playing game: DSPSNCurrentGame?) -> [ConsoleCardModel] {
+        guard let game else { return cards }
+        let same = cards.indices.filter { cards[$0].isPS5 == game.isPS5 }
+        let on = same.filter { cards[$0].state == .ready }
+        let away = same.filter { !cards[$0].isAvailableOnLAN }
+        let pairedAway = away.filter { cards[$0].isPaired }
+        let possible = !on.isEmpty ? on : (pairedAway.isEmpty ? away : pairedAway)
+        guard possible.count == 1, let i = possible.first, Self.game(on: cards[i]) == nil else { return cards }
+        var out = cards
+        out[i].state = .ready
+        out[i].runningAppTitle = game.name
+        out[i].runningAppTitleID = game.titleID
+        return out
+    }
+
+    /// Consoles in a game first; the order stays the same otherwise.
+    static func gamesFirst(_ cards: [ConsoleCardModel]) -> [ConsoleCardModel] {
+        cards.filter { runningGame(on: $0) != nil } + cards.filter { runningGame(on: $0) == nil }
+    }
+
+    static func runningGame(on card: ConsoleCardModel) -> RunningGame? {
+        guard card.state == .ready, let name = game(on: card) else { return nil }
+        return RunningGame(name: name, titleID: card.runningAppTitleID)
+    }
+
     static func kicker(for card: ConsoleCardModel?) -> String {
         guard let card else { return L("Recherche de consoles…") }
         if game(on: card) != nil { return L("En cours sur %@", card.title) }
         switch card.state {
         case .ready: return L("Prête sur %@", card.title)
         case .standby: return L("En veille sur %@", card.title)
+        case .unknown where card.isOnRemotely: return L("Allumée à distance : %@", card.title)
         case .unknown: return L("À distance sur %@", card.title)
         }
     }
@@ -43,6 +78,7 @@ enum HomeLogic {
         switch card.state {
         case .ready: return [L("Prête"), place].compactMap { $0 }.joined(separator: " • ")
         case .standby: return L("En veille")
+        case .unknown where card.isOnRemotely: return L("Allumée • À distance")
         case .unknown: return card.isPaired || card.isCloudLinked ? [L("Hors du réseau"), place].compactMap { $0 }.joined(separator: " • ") : L("À associer")
         }
     }
@@ -115,9 +151,89 @@ struct MainHeader: View {
     }
 }
 
+/// Shows the page of the menu. The page left goes out on its side of the menu while the new one comes in from the
+/// other: towards "Réglages" everything moves left, back towards "Consoles" everything moves right.
+struct PageSwitcher<Content: View>: View {
+    let tab: MainTab
+    @ViewBuilder var content: (MainTab) -> Content
+    @State private var travel = PageTravel()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        travel.go(to: tab)
+        return ZStack {
+            content(tab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(tab)
+                .transition(.modifier(active: PageSlide(away: 1, page: tab, travel: travel, slides: !reduceMotion),
+                                      identity: PageSlide(away: 0, page: tab, travel: travel, slides: !reduceMotion)))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The short delay leaves time to build the new page: the movement starts once it is ready.
+        .animation(.spring(response: 0.45, dampingFraction: 1).delay(0.04), value: tab)
+    }
+}
+
+/// Page shown and the one before it. Shared with the pages on their way out: they keep the values they had when they
+/// were shown, so the side to leave by has to be read while they move.
+final class PageTravel {
+    private(set) var current: MainTab?, previous: MainTab?
+
+    func go(to tab: MainTab) {
+        guard tab != current else { return }
+        previous = current
+        current = tab
+    }
+
+    /// Side of the window where `page` goes when it is not shown: -1 = left, 1 = right. The same on the way in and
+    /// on the way out, so turning back half-way never makes a page jump.
+    func side(of page: MainTab) -> CGFloat {
+        let order = MainTab.allCases
+        guard let other = page == current ? previous : current,
+              let mine = order.firstIndex(of: page), let its = order.firstIndex(of: other) else { return 0 }
+        return mine < its ? -1 : 1
+    }
+}
+
+struct PageSlide: ViewModifier, Animatable {
+    /// 0 = in place, 1 = gone.
+    var away: CGFloat
+    let page: MainTab
+    let travel: PageTravel
+    let slides: Bool
+
+    var animatableData: CGFloat {
+        get { away }
+        set { away = newValue }
+    }
+
+    /// The page left has faded before the new one is readable: two pages of text never mix.
+    static func opacity(away: CGFloat, isLeaving: Bool) -> Double {
+        let value = isLeaving ? 1 - away / 0.45 : (0.7 - away) / 0.7
+        return Double(min(1, max(0, value)))
+    }
+
+    func body(content: Content) -> some View {
+        content
+            // One picture faded as a whole, instead of every shadow of the page drawn again at each step.
+            .compositingGroup()
+            .opacity(Self.opacity(away: away, isLeaving: travel.current != page))
+            // Moves the page as one block. With `offset`, every text, list and switch in it was laid out and drawn
+            // again at each frame: 50 to 100 ms on the settings page.
+            .modifier(BlockShift(x: slides ? away * 70 * travel.side(of: page) : 0).ignoredByLayout())
+            .allowsHitTesting(travel.current == page)
+    }
+}
+
+private struct BlockShift: GeometryEffect {
+    var x: CGFloat
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: x, y: 0)) }
+}
+
 struct HomeView: View {
-    let cards: [ConsoleCardModel]
-    let target: ConsoleCardModel?
+    let consoles: [ConsoleCardModel]
+    let targetID: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Stream settings that will really be used, e.g. "1080p 60 FPS • MetalFX • 120 Hz".
     let specs: String
     let playTitle: String
@@ -132,6 +248,13 @@ struct HomeView: View {
     var consoleMenu: (ConsoleCardModel) -> AnyView = { _ in AnyView(EmptyView()) }
     var addMenu: AnyView = AnyView(EmptyView())
 
+    private var cards: [ConsoleCardModel] { HomeLogic.gamesFirst(HomeLogic.cards(consoles, playing: social.myGame)) }
+    private var target: ConsoleCardModel? { cards.first { $0.id == targetID } }
+    private var games: [RunningGame] { cards.compactMap(HomeLogic.runningGame) }
+    private func width(of card: ConsoleCardModel) -> CGFloat {
+        HomeLogic.runningGame(on: card) == nil ? Self.cardWidth : GameConsoleCard.size(expanded: card.id == targetID).width
+    }
+
     static let cardWidth: CGFloat = 240, friendWidth: CGFloat = 100, gap: CGFloat = 18, addWidth: CGFloat = 28
 
     var body: some View {
@@ -140,30 +263,85 @@ struct HomeView: View {
             hero
             Spacer(minLength: 16)
             if let notice { noticeRow(notice).padding(.bottom, 18) }
-            bottomRow.frame(height: 108)
+            bottomRow.frame(height: games.isEmpty ? 108 : GameConsoleCard.size.height + 4)
+                // The game's card shrinks or grows when another console is chosen.
+                .animation(motion, value: targetID)
+                .animation(motion, value: games.map(\.key))
+                .animation(motion, value: cards.map(\.id))
+                .animation(motion, value: waitsForGame)
         }
         .padding(.leading, 57)
         .padding(.trailing, 20)
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .foregroundStyle(.white)
+        .task(id: social.isSignedIn) {
+            while social.isSignedIn, !Task.isCancelled {
+                await social.refreshMyGame()
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+            }
+        }
+        .task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if !Task.isCancelled { social.stopWaitingForMyGame() }
+        }
+        // Back from another app: at once.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await social.refreshMyGame() }
+        }
+        // A game that ended is forgotten: the next one opens its card again.
+        .onChange(of: games.map(\.key)) { _ in
+            social.shownGameCards.formIntersection(cards.filter { HomeLogic.runningGame(on: $0) != nil }.map(\.id))
+        }
+        .task(id: games.map(\.key) + [social.isSignedIn ? "1" : "0"]) {
+            while social.isSignedIn, !games.isEmpty, !Task.isCancelled {
+                for game in games { await social.loadStats(for: game) }
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
     }
+
+    /// The old words leave before the new ones come: two titles are never read through each other.
+    private static let wordsChange = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: changeTime * 0.6).delay(changeTime * 0.4)),
+                                                              removal: .opacity.animation(.easeIn(duration: changeTime * 0.4)))
+
+    /// Everything that changes with the console chosen starts and ends together. The curve is the same read
+    /// backwards, so a card grows exactly as it shrinks.
+    private static let changeTime = 0.7
+    private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration: Self.changeTime) }
+
+    /// A console's card replaced by its game's card, or the reverse: done before the new one opens, so the two
+    /// are not read through each other.
+    private static let cardChange = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.08)),
+                                                             removal: .opacity.animation(.easeOut(duration: 0.1)))
+
+    private static let rowChange = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.25).delay(0.12)),
+                                                            removal: .opacity.animation(.easeOut(duration: 0.12)))
+    private var waitsForGame: Bool { social.isSignedIn && !social.knowsMyGame }
 
     // MARK: Game and Play
 
     /// On the left, halfway up.
     private var hero: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(HomeLogic.kicker(for: target)).font(.system(size: 17))
-            Text(verbatim: HomeLogic.game(on: target) ?? "DualStream")
-                .font(.system(size: 72, weight: .bold))
-                .tracking(-1.5)
-                .lineLimit(2)
-                .minimumScaleFactor(0.45)
-                .frame(maxWidth: 720, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-            Text(specs).font(.system(size: 16.5)).foregroundStyle(Color.white.opacity(0.7)).padding(.top, 8)
+            let kicker = HomeLogic.kicker(for: target), title = HomeLogic.game(on: target) ?? "DualStream"
+            ZStack(alignment: .leading) { Text(kicker).font(.system(size: 17)).id(kicker).transition(Self.wordsChange) }
+            ZStack(alignment: .topLeading) {
+                Text(verbatim: title)
+                    .font(.system(size: 72, weight: .bold))
+                    .tracking(-1.5)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.45)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .id(title)
+                    .transition(Self.wordsChange)
+            }
+            .padding(.top, 6)
+            ZStack(alignment: .leading) {
+                Text(specs).font(.system(size: 16.5)).foregroundStyle(Color.white.opacity(0.7)).id(specs).transition(Self.wordsChange)
+            }
+            .padding(.top, 8)
             Button(action: onPlay) {
                 Text(playTitle)
                     .font(.system(size: 20, weight: .semibold))
@@ -179,6 +357,8 @@ struct HomeView: View {
             .keyboardShortcut(.defaultAction)
             .padding(.top, 28)
         }
+        .animation(motion, value: targetID)
+        .animation(motion, value: HomeLogic.game(on: target))
     }
 
     private func noticeRow(_ text: String) -> some View {
@@ -202,14 +382,32 @@ struct HomeView: View {
 
     private var bottomRow: some View {
         GeometryReader { proxy in
-            let consoles = CGFloat(cards.count) * (Self.cardWidth + 16) + Self.addWidth
+            let consoles = cards.reduce(Self.addWidth) { $0 + width(of: $1) + 16 }
             let friends = online.isEmpty ? 230 : CGFloat(online.count) * Self.friendWidth
-            let left = HomeLogic.consolesWidth(total: proxy.size.width, consoles: consoles, friends: friends, gap: Self.gap)
+            // Room for the full card, whether or not it is small now: the row and the friends keep their
+            // place, so nothing is cut or pushed while the card changes size.
+            let widest = cards.contains { HomeLogic.runningGame(on: $0) != nil && $0.id == targetID } || games.isEmpty
+                ? consoles : consoles + GameConsoleCard.size.width - Self.cardWidth
+            let left = HomeLogic.consolesWidth(total: proxy.size.width, consoles: widest, friends: friends, gap: Self.gap)
             HStack(alignment: .center, spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 16) {
-                        ForEach(cards) { consoleCard($0) }
-                        addButton
+                    ZStack(alignment: .leading) {
+                        if !waitsForGame {
+                            HStack(spacing: 16) {
+                                ForEach(cards) { card in
+                                    if let game = HomeLogic.runningGame(on: card) {
+                                        gameCard(card, game).transition(Self.cardChange)
+                                    } else {
+                                        consoleCard(card).transition(Self.cardChange)
+                                    }
+                                }
+                                addButton
+                            }
+                            // Another order is another row, faded in where the first one was: cards that swap
+                            // places would slide over each other.
+                            .id(cards.map(\.id))
+                            .transition(Self.rowChange)
+                        }
                     }
                     .frame(maxHeight: .infinity)
                 }
@@ -223,13 +421,24 @@ struct HomeView: View {
         }
     }
 
+    private func gameCard(_ card: ConsoleCardModel, _ game: RunningGame) -> some View {
+        // The menu acts on the console as the network knows it.
+        let known = consoles.first { $0.id == card.id } ?? card
+        return GameConsoleCard(console: card.title, game: game, stats: social.gameStats[game.key],
+                        accountImage: social.myGame?.titleID == game.titleID ? social.myGame?.imageURL : nil,
+                        isSelected: card.id == target?.id, motion: motion,
+                        opensOnArrival: !social.shownGameCards.contains(card.id), menu: consoleMenu(known)) { onSelect(known) }
+            .contextMenu { consoleMenu(known) }
+            .onAppear { social.shownGameCards.insert(card.id) }
+    }
+
     private func consoleCard(_ card: ConsoleCardModel) -> some View {
         let selected = card.id == target?.id
         return Button { onSelect(card) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 Text(card.title).font(.system(size: 16.5, weight: .semibold)).lineLimit(1)
                 HStack(spacing: 8) {
-                    Circle().fill(color(card.state)).frame(width: 10, height: 10)
+                    Circle().fill(color(card.isOnRemotely && card.state == .unknown ? .ready : card.state)).frame(width: 10, height: 10)
                     Text(HomeLogic.status(of: card)).font(.system(size: 15)).foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
                 }
             }
@@ -238,6 +447,7 @@ struct HomeView: View {
             .background(Color(red: 0.13, green: 0.14, blue: 0.19).opacity(0.72), in: RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.white.opacity(selected ? 1 : 0.14), lineWidth: selected ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 13))
+            .animation(motion, value: selected) // see GameConsoleCard
         }
         .buttonStyle(.plain)
         .contextMenu { consoleMenu(card) }
@@ -279,7 +489,12 @@ struct HomeView: View {
             Text(friendsMessage).font(.callout).foregroundStyle(Color.white.opacity(0.6)).multilineTextAlignment(.trailing).lineLimit(3)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) { ForEach(online) { friendTile($0) } }
+                HStack(spacing: 0) {
+                    ForEach(online) { friend in
+                        friendTile(friend).modifier(FriendArrival(rank: HomeLogic.arrivalRank(of: friend.id, in: online.map(\.id), greeted: social.greetedFriends),
+                                                                  still: reduceMotion) { social.greetedFriends.insert(friend.id) })
+                    }
+                }
             }
         }
     }
@@ -292,7 +507,7 @@ struct HomeView: View {
     private func friendTile(_ f: DSPSNFriend) -> some View {
         Button { onFriend(f) } label: {
             VStack(spacing: 9) {
-                SocialAvatar(name: f.onlineID, url: f.avatarURL, size: 58)
+                SocialAvatar(name: f.onlineID, url: f.avatarURL, size: 58, fadesIn: true)
                     .padding(4)
                     .overlay(Circle().strokeBorder(SocialAvatar.color(for: f.onlineID, brightness: 0.85), lineWidth: 2.5))
                     .overlay(alignment: .bottomTrailing) {
@@ -318,6 +533,33 @@ struct HomeView: View {
         .buttonStyle(.plain)
         .help(f.game.map { L("Joue à %@", $0) } ?? L("En ligne"))
         .accessibilityLabel(f.onlineID + ", " + (f.game.map { L("Joue à %@", $0) } ?? L("En ligne")))
+    }
+}
+
+/// A friend grows and fades in, one after the other from the left, the first time they are shown.
+private struct FriendArrival: ViewModifier {
+    /// Place among the friends arriving together; nil = already seen, shown at once.
+    let rank: Int?
+    let still: Bool
+    let onArrival: () -> Void
+    @State private var isHere: Bool
+
+    init(rank: Int?, still: Bool, onArrival: @escaping () -> Void) {
+        self.rank = rank
+        self.still = still
+        self.onArrival = onArrival
+        _isHere = State(initialValue: rank == nil || still)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isHere ? 1 : 0.6)
+            .opacity(isHere ? 1 : 0)
+            .onAppear {
+                onArrival()
+                guard !isHere, let rank else { return }
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.72).delay(0.1 + 0.09 * Double(rank))) { isHere = true }
+            }
     }
 }
 

@@ -83,17 +83,111 @@ private final class StreamFullScreenButton: NSObject {
     }
 }
 
+/// Panel at the bottom of the game, like the console's own: measurements, then large buttons with their names.
+/// Nothing is on the picture until the pointer reaches the bottom of it.
+struct StreamPanel: View {
+    struct Item: Identifiable {
+        let icon: String, label: String
+        /// Longer name, for the tooltip and VoiceOver.
+        let name: String
+        var isQuit = false
+        let action: () -> Void
+        var id: String { name }
+    }
+
+    let console: String
+    let isStreaming: Bool
+    /// nil when the statistics are turned off.
+    let rate: String?
+    var rateHelp = ""
+    let loss: Double
+    let details: [String]
+    let buttons: [Item]
+
+    static func warns(loss: Double) -> Bool { loss >= 1 }
+    private var warningColor: Color { loss < 3 ? .yellow : .orange }
+
+    /// The pointer opens the panel near the bottom, and keeps it open anywhere over it.
+    static func isReached(y: CGFloat, height: CGFloat, isOpen: Bool) -> Bool {
+        height > 0 && y >= height - (isOpen ? 150 : 90)
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            state
+            HStack(alignment: .top, spacing: 0) { ForEach(buttons) { PanelButton(item: $0) } }
+        }
+        .padding(.top, 56)
+        .padding(.bottom, 20)
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity)
+        // Plain gradient instead of a live blur: blurring the video costs GPU time every frame.
+        .background {
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.62), location: 0.4), .init(color: .black.opacity(0.88), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    /// The measurements alone, for those who chose to keep them on screen.
+    var measurementsOnly: some View {
+        state.padding(.horizontal, 13).frame(height: 28)
+            .background(Color.black.opacity(0.55), in: Capsule())
+            .environment(\.colorScheme, .dark)
+    }
+
+    private var state: some View {
+        HStack(spacing: 8) {
+            Circle().fill(!isStreaming ? .orange : rate != nil && Self.warns(loss: loss) ? warningColor : .green)
+                .frame(width: 6, height: 6)
+            Text(verbatim: console).fontWeight(.semibold).foregroundStyle(.white.opacity(0.95)).fixedSize()
+            if let rate {
+                Text(verbatim: rate).fixedSize().help(rateHelp)
+                if Self.warns(loss: loss) { Text(L("Perte %.1f%%", loss)).foregroundStyle(warningColor).fixedSize() }
+                Text(verbatim: details.joined(separator: "   ")).lineLimit(1)
+            }
+        }
+        .font(.system(size: 12, weight: .medium).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.7))
+        .accessibilityElement(children: .combine)
+    }
+
+    private struct PanelButton: View {
+        let item: Item
+        @State private var isOver = false
+        var body: some View {
+            Button(action: item.action) {
+                VStack(spacing: 6) {
+                    Image(systemName: item.icon)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(!item.isQuit && isOver ? .black : .white)
+                        .frame(width: 44, height: 44)
+                        .background(item.isQuit ? Color.red.opacity(isOver ? 1 : 0.8) : .white.opacity(isOver ? 0.95 : 0.16), in: Circle())
+                    Text(L(item.label)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(isOver ? 1 : 0.8)).lineLimit(1)
+                }
+                .frame(width: 78)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isOver = $0 }
+            .animation(.easeOut(duration: 0.12), value: isOver)
+            .help(L(item.name))
+            .accessibilityLabel(L(item.name))
+        }
+    }
+}
+
 public struct StreamStageView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showHUD: Bool = true
-    @State private var hideHUDWorkItem: DispatchWorkItem?
+    /// The panel is open: only while the pointer is at the bottom of the picture.
+    @State private var showHUD = false
+    @State private var stageHeight: CGFloat = 0
     @State private var passcodeDraft: String = ""
     @State private var keyboardDraft: String = ""
-    /// The cursor is over the bar (top strip of the picture).
-    @State private var pointerOverHUD = false
     @State private var streamWindow: NSWindow?
     @State private var showCaptureHint = false
     /// Pointer auto-hide: last movement over the picture, and the arrow image fading out in its place.
@@ -141,9 +235,6 @@ public struct StreamStageView: View {
             )
             .ignoresSafeArea()
 
-            ScreenshotFlash(tick: appState.screenshotFlashTick)
-                .ignoresSafeArea()
-
             if appState.isConnecting {
                 connectingOverlay
             } else if appState.showVideoContentProtected {
@@ -164,26 +255,26 @@ public struct StreamStageView: View {
                 .allowsHitTesting(false)
             }
 
-            if let notice = appState.streamNotice, appState.isStreaming {
-                VStack {
-                    StreamNoticePill(notice: notice)
-                        .padding(.top, 70)
-                    Spacer()
-                }
-                .id(notice.id)
-                .transition(.opacity)
-                .allowsHitTesting(false)
+            VStack {
+                StreamNoticeView(notice: appState.isStreaming ? appState.streamNotice : nil).padding(.top, 24)
+                Spacer()
             }
+            .allowsHitTesting(false)
 
-            if showHUD || !appState.isStreaming {
-                VStack {
-                    floatingHUD
-                        .padding(.top, 14)
-                        .padding(.horizontal, 18)
-                    Spacer()
-                }
-                .transition(.opacity)
+            VStack {
+                Spacer()
+                SmoothPresence(isShown: showHUD, from: 40) { streamPanel }
             }
+            .ignoresSafeArea()
+            VStack {
+                Spacer()
+                SmoothPresence(isShown: keepsMeasurements && !showHUD, from: 0) { streamPanel.measurementsOnly.padding(.bottom, 12) }
+            }
+            .allowsHitTesting(false)
+
+            // Over the panel: its dark background hid the bottom line of the outline.
+            ScreenshotFlash(tick: appState.screenshotFlashTick)
+                .ignoresSafeArea()
 
             if appState.isStreaming && appState.settings.preferences.showVideoDiagnostics {
                 VStack {
@@ -209,6 +300,12 @@ public struct StreamStageView: View {
                 passcodeOverlay
             }
         }
+        .background(GeometryReader { geo in
+            Color.clear.onAppear { stageHeight = geo.size.height }.onValueChange(of: geo.size.height) { stageHeight = $0 }
+        })
+        .onValueChange(of: appState.isRemoteKeyboardOpen || appState.isMouseCaptured || appState.showPasscodePrompt) { busy in
+            if busy { hudPointer(over: false) }
+        }
         .background(
             StreamWindowReader { win in
                 streamWindow = win
@@ -218,7 +315,7 @@ public struct StreamStageView: View {
         .onContinuousHover { phase in
             switch phase {
             case .active(let location):
-                hudPointer(over: location.y <= Self.hudRevealHeight)
+                hudPointer(over: StreamPanel.isReached(y: location.y, height: stageHeight, isOpen: showHUD))
                 pointerMoved(to: location)
             case .ended:
                 hudPointer(over: false)
@@ -226,11 +323,9 @@ public struct StreamStageView: View {
                 PointerFadeOverlay.shared.cancel()
             }
         }
-        .onValueChange(of: showHUD) { visible in appState.setStreamHUDVisible(visible) }
+        .onValueChange(of: showHUD || keepsMeasurements) { visible in appState.setStreamHUDVisible(visible) }
         .onAppear {
-            appState.setStreamHUDVisible(showHUD)
-            // Shown when the stream opens, then it fades out unless the cursor goes over it.
-            scheduleHUDHide()
+            appState.setStreamHUDVisible(showHUD || keepsMeasurements)
             keyboardDraft = appState.remoteKeyboardText
             if appState.isStreaming {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { hidePointer(fade: false) }
@@ -262,8 +357,6 @@ public struct StreamStageView: View {
         }
         .onDisappear {
             appState.setStreamHUDVisible(true)
-            hideHUDWorkItem?.cancel()
-            hideHUDWorkItem = nil
             pointerIdleCheck?.cancel()
             pointerIdleCheck = nil
             PointerFadeOverlay.shared.cancel()
@@ -321,6 +414,8 @@ public struct StreamStageView: View {
         guard appState.isStreaming, !appState.isMouseCaptured, !appState.showPasscodePrompt,
               let window = streamWindow, window.isKeyWindow, NSApp.isActive,
               window.frame.contains(NSEvent.mouseLocation) else { return }
+        // A pointer left at the bottom does not keep the panel over the game; moving it brings both back.
+        hudPointer(over: false)
         if fade, pointerLocation != nil {
             PointerFadeOverlay.shared.fadeOut()
         } else {
@@ -328,108 +423,61 @@ public struct StreamStageView: View {
         }
     }
 
-    // MARK: - Floating Translucent HUD Pill
+    // MARK: - Panel over the game
 
-    private var floatingHUD: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(appState.isStreaming ? Color.green : Color.orange)
-                    .frame(width: 8, height: 8)
-                Text(appState.activeConsoleName.isEmpty ? "DualStream" : appState.activeConsoleName)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-            }
+    private var keepsMeasurements: Bool { appState.settings.preferences.keepHUDVisible && showsStats }
 
-            if appState.settings.preferences.showHUDStats && appState.isStreaming {
-                Divider().frame(height: 16).overlay(.white.opacity(0.25))
-                HStack(spacing: 10) {
-                    let streamFPS = Int(appState.videoStats.fps.rounded())
-                    if appState.usesEnhancedPresentation && appState.generatedFPS > 0 {
-                        // Frame generation: the game rate stays the console's; the rest is interpolated.
-                        statChip(L("%ld FPS jeu • %ld affichés", streamFPS, appState.displayedFPS), color: .green)
-                            .help(L("%ld images générées par seconde (interpolation) : elles ne sont pas des images du jeu.", appState.generatedFPS))
-                    } else {
-                        statChip("\(streamFPS) FPS", color: .green)
-                    }
-                    let quality = appState.settings.preferences.resolvedQuality
-                    if appState.usesEnhancedPresentation && quality.upscaler != .off {
-                        statChip(quality.upscaler == .fsr1 ? "FSR" : "MetalFX", color: .orange)
-                    }
-                    if appState.videoStats.width > 0 {
-                        statChip("\(appState.videoStats.width)×\(appState.videoStats.height)", color: .white.opacity(0.85))
-                    }
-                    statChip(appState.videoStats.codecName + (appState.videoStats.isHardwareAccelerated ? " HW" : ""), color: .cyan)
-                    statChip(String(format: "%.1f ms", appState.videoStats.decodeTimeMs), color: .white.opacity(0.85))
-                    if appState.streamBitrateMbps > 0 {
-                        statChip(String(format: "%.1f Mbps", appState.streamBitrateMbps), color: .white.opacity(0.85))
-                    }
-                    statChip(
-                        L("Perte %.1f%%", appState.packetLossPercent),
-                        color: appState.packetLossPercent < 1 ? .green : (appState.packetLossPercent < 3 ? .yellow : .orange)
-                    )
-                    if appState.fecRecoveredFrames > 0 {
-                        statChip(L("Réparées %ld", Int(appState.fecRecoveredFrames)), color: .mint)
-                    }
-                    if appState.framesLostTotal > 0 {
-                        statChip(L("Images perdues %ld", Int(appState.framesLostTotal)), color: .orange)
-                    }
-                }
-            }
-
-            Spacer(minLength: 12)
-
-            HStack(spacing: 6) {
-                hudButton(icon: appState.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", help: "Son") {
-                    appState.toggleAudioMute()
-                }
-                hudButton(icon: (appState.isMicEnabled && !appState.isMicMuted) ? "mic.fill" : "mic.slash.fill", help: "Microphone") {
-                    appState.toggleMicrophone()
-                }
-                hudButton(icon: "arrow.clockwise", help: "Image clé IDR") {
-                    appState.requestIDRKeyframe()
-                }
-                hudButton(icon: "camera.fill", help: "Capture d'écran") {
-                    appState.takeScreenshot()
-                }
-                hudButton(icon: "playstation.logo", help: "Bouton PS") {
-                    appState.sendPSButton()
-                }
-                hudButton(icon: "arrow.up.left.and.arrow.down.right", help: "Plein écran") {
+    private var streamPanel: StreamPanel {
+        StreamPanel(
+            console: appState.activeConsoleName.isEmpty ? "DualStream" : appState.activeConsoleName,
+            isStreaming: appState.isStreaming,
+            rate: showsStats ? barRate : nil,
+            rateHelp: appState.usesEnhancedPresentation && appState.generatedFPS > 0
+                ? L("%ld images générées par seconde (interpolation) : elles ne sont pas des images du jeu.", appState.generatedFPS) : "",
+            loss: appState.packetLossPercent,
+            details: showsStats ? barDetails : [],
+            buttons: [
+                .init(icon: appState.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: "Son", name: "Son") { appState.toggleAudioMute() },
+                .init(icon: (appState.isMicEnabled && !appState.isMicMuted) ? "mic.fill" : "mic.slash.fill", label: "Micro", name: "Microphone") { appState.toggleMicrophone() },
+                .init(icon: "arrow.clockwise", label: "Rafraîchir", name: "Rafraîchir l'image (Image clé IDR)") { appState.requestIDRKeyframe() },
+                .init(icon: "camera.fill", label: "Capture", name: "Capture d'écran") { appState.takeScreenshot() },
+                .init(icon: "playstation.logo", label: "PS", name: "Bouton PS") { appState.sendPSButton() },
+                .init(icon: "arrow.up.left.and.arrow.down.right", label: "Plein écran", name: "Plein écran") {
                     StreamFullScreenButton.shared.attach(streamWindow ?? NSApp.keyWindow)
                     StreamFullScreenButton.shared.toggle()
-                }
-
-                Divider().frame(height: 16).overlay(.white.opacity(0.25))
-
-                hudButton(icon: "moon.zzz.fill", help: "Mettre la console en repos et quitter") {
+                },
+                .init(icon: "moon.zzz.fill", label: "Repos", name: "Mettre la console en repos et quitter") {
                     appState.disconnect(enterStandby: true)
                     dismiss()
-                }
-                Button {
+                },
+                .init(icon: "xmark", label: "Quitter", name: "Quitter", isQuit: true) {
                     appState.disconnect(enterStandby: false)
                     dismiss()
-                } label: {
-                    Label("Quitter", systemImage: "xmark.circle.fill")
-                        .font(.callout.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(.red.opacity(0.85), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        // Plain translucent fill instead of a live blur: blurring the video costs GPU time every frame.
-        .background(Color.black.opacity(0.62), in: Capsule())
-        .environment(\.colorScheme, .dark)
-        .overlay(
-            Capsule()
-                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                },
+            ]
         )
-        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+    }
+
+    private var showsStats: Bool { appState.settings.preferences.showHUDStats && appState.isStreaming }
+
+    /// Frame generation: the game's own rate, then the one shown (the rest is interpolated).
+    private var barRate: String {
+        let game = Int(appState.videoStats.fps.rounded())
+        return appState.usesEnhancedPresentation && appState.generatedFPS > 0 ? "\(game) → \(appState.displayedFPS) FPS" : "\(game) FPS"
+    }
+
+    private var barDetails: [String] {
+        let video = appState.videoStats, quality = appState.settings.preferences.resolvedQuality
+        var out: [String] = []
+        if appState.usesEnhancedPresentation && quality.upscaler != .off { out.append(quality.upscaler == .fsr1 ? "FSR" : "MetalFX") }
+        if video.width > 0 { out.append("\(video.width)×\(video.height)") }
+        out.append(video.codecName + (video.isHardwareAccelerated ? " HW" : ""))
+        out.append(String(format: "%.1f ms", video.decodeTimeMs))
+        if appState.streamBitrateMbps > 0 { out.append(String(format: "%.1f Mbps", appState.streamBitrateMbps)) }
+        if !StreamPanel.warns(loss: appState.packetLossPercent) { out.append(L("Perte %.1f%%", appState.packetLossPercent)) }
+        if appState.fecRecoveredFrames > 0 { out.append(L("Réparées %ld", Int(appState.fecRecoveredFrames))) }
+        if appState.framesLostTotal > 0 { out.append(L("Images perdues %ld", Int(appState.framesLostTotal))) }
+        return out
     }
 
     /// Detailed measurements (enabled in Réglages › Vidéo › Qualité vidéo).
@@ -494,24 +542,6 @@ public struct StreamStageView: View {
         }
         .padding(10)
         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func statChip(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(.caption, design: .monospaced).weight(.semibold))
-            .foregroundStyle(color)
-    }
-
-    private func hudButton(icon: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .background(.white.opacity(0.12), in: Circle())
-                .foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
-        .help(L(help))
     }
 
     // MARK: - Overlays
@@ -617,32 +647,12 @@ public struct StreamStageView: View {
 
     // MARK: - HUD Auto-Hide & Keyboard Monitors
 
-    /// Height of the top strip that brings the bar back (the bar and a little margin under it).
-    private static let hudRevealHeight: CGFloat = 90
-
-    /// The bar shows while the cursor is over it and fades out 3 seconds after the cursor leaves it.
-    /// Moving the mouse elsewhere on the picture neither shows it nor keeps it on screen.
+    /// Open while the pointer is at the bottom, gone as soon as it leaves. Not over the console's keyboard,
+    /// which is at the same place, nor with the mouse locked in the game.
     private func hudPointer(over: Bool) {
-        guard over != pointerOverHUD else { return }
-        pointerOverHUD = over
-        if over {
-            hideHUDWorkItem?.cancel()
-            hideHUDWorkItem = nil
-            if !showHUD { withAnimation(.easeOut(duration: 0.2)) { showHUD = true } }
-        } else if showHUD {
-            scheduleHUDHide()
-        }
-    }
-
-    private func scheduleHUDHide() {
-        hideHUDWorkItem?.cancel()
-        let item = DispatchWorkItem {
-            hideHUDWorkItem = nil
-            guard !pointerOverHUD, appState.isStreaming, !appState.settings.preferences.keepHUDVisible else { return }
-            withAnimation(.easeInOut(duration: 0.6)) { showHUD = false }
-        }
-        hideHUDWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: item)
+        let open = over && !appState.isRemoteKeyboardOpen && !appState.isMouseCaptured && !appState.showPasscodePrompt
+        guard open != showHUD else { return }
+        showHUD = open // animated by SmoothPresence
     }
 }
 
@@ -719,14 +729,84 @@ struct StreamNoticePill: View {
     let notice: StreamNotice
 
     var body: some View {
-        Label(notice.text, systemImage: notice.systemImage)
-            .font(.callout.weight(.medium))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: Capsule())
+        ZStack {
+            // A newer message fades over the previous one, in the same pill.
+            Label(notice.text, systemImage: notice.systemImage).fixedSize().id(notice.id).transition(.opacity)
+        }
+        .font(.callout.weight(.medium))
+        .foregroundStyle(.white.opacity(0.95))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        // Plain translucent fill instead of a live blur: blurring the video costs GPU time every frame.
+        .background(Color.black.opacity(0.62), in: Capsule())
     }
 }
 
+/// Short message over the game (microphone, capture…): slides in from the top, and leaves the same way.
+struct StreamNoticeView: View {
+    let notice: StreamNotice?
+    /// Kept while the pill leaves: its words must not vanish before it does.
+    @State private var last: StreamNotice?
+
+    var body: some View {
+        SmoothPresence(isShown: notice != nil, from: -28) {
+            if let shown = notice ?? last { StreamNoticePill(notice: shown) }
+        }
+        .animation(.easeInOut(duration: 0.25), value: notice?.id)
+        .onAppear { last = notice }
+        .onValueChange(of: notice) { if let new = $0 { last = new } }
+    }
+}
+
+/// Shows and hides `content` with one smooth movement, the same both ways and free to turn back half-way.
+/// The content is taken out once it has left: nothing stays over the video.
+struct SmoothPresence<Content: View>: View {
+    let isShown: Bool
+    /// Where it comes from and goes back to, in points from its place (positive = below).
+    let from: CGFloat
+    @ViewBuilder var content: Content
+    @State private var isMounted = false
+    @State private var isVisible = false
+    @State private var change = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static var motion: Animation { .spring(response: 0.42, dampingFraction: 1) }
+
+    var body: some View {
+        ZStack {
+            if isMounted {
+                content
+                    .opacity(isVisible ? 1 : 0)
+                    .offset(y: isVisible || reduceMotion ? 0 : from)
+                    .allowsHitTesting(isVisible)
+                    .accessibilityHidden(!isVisible)
+                    .transition(.identity)
+            }
+        }
+        .onAppear { if isShown { show() } }
+        .onValueChange(of: isShown) { $0 ? show() : hide() }
+    }
+
+    private func show() {
+        change += 1
+        let current = change
+        isMounted = true
+        // Next pass: the content is laid out at its starting place first.
+        DispatchQueue.main.async {
+            guard change == current else { return }
+            withAnimation(Self.motion) { isVisible = true }
+        }
+    }
+
+    private func hide() {
+        change += 1
+        let current = change
+        withAnimation(Self.motion) { isVisible = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            if change == current { isMounted = false }
+        }
+    }
+}
 
 /// White outline on the edges of the picture after a screenshot, fading into the image.
 struct ScreenshotFlash: View {

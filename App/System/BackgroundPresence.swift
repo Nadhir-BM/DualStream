@@ -322,6 +322,7 @@ struct MenuBarContent: View {
 
     private func stateLabel(_ card: ConsoleCardModel) -> String {
         if streams(card) { return appState.isStreaming ? L("en jeu") : L("connexion…") }
+        if card.isOnRemotely { return L("allumée") }
         if !card.isAvailableOnLAN && !card.isCloudLinked { return L("introuvable") }
         switch card.state {
         case .ready: return L("allumée")

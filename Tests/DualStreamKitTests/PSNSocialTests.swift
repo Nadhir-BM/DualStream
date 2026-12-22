@@ -70,4 +70,62 @@ final class PSNSocialTests: XCTestCase {
         XCTAssertEqual(list.map(\.id), ["1", "2", "3"])
         XCTAssertEqual(list.map(\.kind), [.text, .image, .other])
     }
+
+    // MARK: Current game and figures
+
+    func testAnswersAreNeverKept() {
+        XCTAssertNil(DSPSNSocialService.session.configuration.urlCache)
+    }
+
+    func testCurrentGameNeedsAConsoleOnline() {
+        func answer(_ status: String, _ platform: String, games: [[String: Any]] = [["titleName": "Orbite Zéro", "npTitleId": "PPSA01234_00", "conceptIconUrl": "https://example.com/a.png"]]) -> [String: Any] {
+            ["basicPresence": ["primaryPlatformInfo": ["onlineStatus": status, "platform": platform], "gameTitleInfoList": games]]
+        }
+        XCTAssertEqual(DSPSNSocialService.parseCurrentGame(answer("online", "PS5")),
+                       DSPSNCurrentGame(name: "Orbite Zéro", titleID: "PPSA01234_00", isPS5: true, imageURL: URL(string: "https://example.com/a.png")))
+        XCTAssertEqual(DSPSNSocialService.parseCurrentGame(answer("online", "ps4"))?.isPS5, false)
+        XCTAssertNil(DSPSNSocialService.parseCurrentGame(answer("offline", "PS5")))
+        XCTAssertNil(DSPSNSocialService.parseCurrentGame(answer("online", "PSPC")))
+        XCTAssertNil(DSPSNSocialService.parseCurrentGame(answer("online", "PS5", games: [])))
+        XCTAssertNil(DSPSNSocialService.parseCurrentGame([:]))
+    }
+
+    func testPlayedGameIsFoundByVersionThenConceptThenName() {
+        func title(_ id: String, _ name: String, _ time: String, concept: [String] = []) -> [String: Any] {
+            ["titleId": id, "name": name, "playDuration": time, "lastPlayedDateTime": "2024-08-03T19:28:27Z", "concept": ["titleIds": concept]]
+        }
+        let json: [String: Any] = ["titles": [title("PPSA00001_00", "Orbite Zéro™", "PT1H"), title("CUSA00001_00", "Orbite Zéro", "PT2H", concept: ["CUSA00009_00"])]]
+        XCTAssertEqual(DSPSNSocialService.parsePlayed(json, name: "x", titleID: "CUSA00001")?.playTime, 7200)
+        XCTAssertEqual(DSPSNSocialService.parsePlayed(json, name: "x", titleID: "CUSA00009_00")?.playTime, 7200)
+        let byName = DSPSNSocialService.parsePlayed(json, name: "ORBITE ZERO", titleID: nil)
+        XCTAssertEqual(byName?.playTime, 3600)
+        XCTAssertNotNil(byName?.lastPlayed, "dates without fractions of a second are read")
+        XCTAssertNil(DSPSNSocialService.parsePlayed(json, name: "Autre", titleID: "CUSA77777"))
+        XCTAssertNil(DSPSNSocialService.parsePlayed(json, name: "", titleID: nil))
+    }
+
+    func testPlayTimeFormats() {
+        XCTAssertEqual(DSPSNSocialService.seconds("PT228H56M33S"), 228 * 3600 + 56 * 60 + 33)
+        XCTAssertEqual(DSPSNSocialService.seconds("P1DT2M"), 86_520)
+        XCTAssertNil(DSPSNSocialService.seconds("12"))
+        XCTAssertNil(DSPSNSocialService.seconds("PTxH"))
+    }
+
+    func testTrophiesGiveTheMostRecentOne() {
+        var stats = DSPSNGameStats()
+        let set = DSPSNSocialService.applyTrophySummary(["titles": [["trophyTitles": [["npCommunicationId": "NPWR1_00", "npServiceName": "trophy2", "progress": 33,
+            "earnedTrophies": ["bronze": 17, "silver": 0, "gold": 1, "platinum": 0]]]]]], to: &stats)
+        XCTAssertEqual(set?.id, "NPWR1_00")
+        XCTAssertEqual(set?.service, "trophy2")
+        XCTAssertEqual(stats.progress, 33)
+        XCTAssertEqual(stats.earned[.bronze], 17)
+        let earned: [String: Any] = ["trophies": [
+            ["trophyId": 1, "earned": true, "earnedDateTime": "2025-01-01T10:00:00Z", "trophyType": "bronze"],
+            ["trophyId": 2, "earned": true, "earnedDateTime": "2025-03-01T10:00:00Z", "trophyType": "gold"],
+            ["trophyId": 3, "earned": false, "trophyType": "silver"]]]
+        XCTAssertEqual(DSPSNSocialService.lastEarned(earned)?.id, 2)
+        XCTAssertEqual(DSPSNSocialService.lastEarned(earned)?.grade, .gold)
+        XCTAssertEqual(DSPSNSocialService.trophyName(2, in: ["trophies": [["trophyId": 2, "trophyName": "Fin"]]]), "Fin")
+        XCTAssertNil(DSPSNSocialService.applyTrophySummary(["titles": [["trophyTitles": []]]], to: &stats))
+    }
 }

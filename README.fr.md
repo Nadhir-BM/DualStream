@@ -233,7 +233,7 @@ Nécessite macOS 14+ et Xcode 15+ pour compiler. L'app fonctionne à partir de m
 swift test
 
 # Build Release, DMG et ZIP
-./Scripts/build_dmg.sh 1.0.7
+./Scripts/build_dmg.sh 1.0.8
 ```
 </details>
 

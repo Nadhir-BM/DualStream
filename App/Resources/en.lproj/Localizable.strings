@@ -313,6 +313,11 @@
 "Code à 4 chiffres" = "4-digit code";
 "Valider" = "Confirm";
 "Son" = "Sound";
+"Micro" = "Mic";
+"Rafraîchir" = "Refresh";
+"Capture" = "Capture";
+"PS" = "PS";
+"Repos" = "Rest mode";
 "Microphone" = "Microphone";
 "Image clé IDR" = "IDR keyframe";
 "Plein écran" = "Full screen";
@@ -445,7 +450,6 @@
 "Réveiller la console via Internet" = "Wake console over the Internet";
 
 /* Frame accounting (v1.0.6) */
-"%ld FPS jeu • %ld affichés" = "%ld FPS game • %ld shown";
 "%ld images générées par seconde (interpolation) : elles ne sont pas des images du jeu." = "%ld generated frames per second (interpolation): they are not game frames.";
 "Affichées : jeu %.0f + générées %.0f • abandonnées %ld" = "Shown: game %.0f + generated %.0f • dropped %ld";
 
@@ -1201,6 +1205,8 @@
 "À distance sur %@" = "Remote on %@";
 "Prête" = "Ready";
 "En veille" = "Asleep";
+"Allumée • À distance" = "On • Remote";
+"Allumée à distance : %@" = "On, remote: %@";
 "Hors du réseau" = "Not on this network";
 "À associer" = "Needs pairing";
 "Associer" = "Pair";
@@ -1232,3 +1238,14 @@
 "Les Sims 4" = "The Sims 4";
 "30 → 60 FPS" = "30 → 60 FPS";
 "DualStream ajoute des images pour afficher 60 FPS ; la manette répond un peu moins vite." = "DualStream adds frames to show 60 FPS; the controller responds a little slower.";
+
+/* Console running a game, on the home page */
+"Dernière partie" = "Last played";
+"Temps de jeu" = "Play time";
+"Progression" = "Progress";
+"Dernier trophée" = "Latest trophy";
+"Options de la console" = "Console options";
+"Trophées de bronze" = "Bronze trophies";
+"Trophées d'argent" = "Silver trophies";
+"Trophées d'or" = "Gold trophies";
+"Trophées de platine" = "Platinum trophies";

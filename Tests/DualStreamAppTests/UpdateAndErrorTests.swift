@@ -4,6 +4,7 @@ import XCTest
 final class UpdateBuildDetectionTests: XCTestCase {
     func testBuildParsedFromReleaseName() {
         XCTAssertEqual(UpdateManager.remoteBuild(fromReleaseName: "DualStream v1.0.6 (build 30)"), 30)
+        XCTAssertEqual(UpdateManager.remoteBuild(fromReleaseName: "DualStream v1.0.8 - Build 5"), 5)
         XCTAssertNil(UpdateManager.remoteBuild(fromReleaseName: "DualStream v1.0.6"))
         XCTAssertNil(UpdateManager.remoteBuild(fromReleaseName: nil))
     }
@@ -13,6 +14,13 @@ final class UpdateBuildDetectionTests: XCTestCase {
         XCTAssertTrue(UpdateManager.isRemoteBuildNewer(releaseName: "DualStream v1.0.6 (build 30)", than: 29))
         XCTAssertFalse(UpdateManager.isRemoteBuildNewer(releaseName: "DualStream v1.0.6 (build 30)", than: 30))
         XCTAssertFalse(UpdateManager.isRemoteBuildNewer(releaseName: "DualStream v1.0.6", than: 29))
+    }
+
+    /// Builds are counted 5, 6, 7… since 1.0.8; the last 1.0.7 was numbered 67 inside. The version decides first.
+    func testBuildCountRestartedWithVersion108() {
+        XCTAssertTrue(UpdateManager.isRemoteVersionNewer("1.0.8", than: "1.0.7"))
+        XCTAssertTrue(UpdateManager.isRemoteBuildNewer(releaseName: "DualStream v1.0.8 - Build 6", than: 5))
+        XCTAssertFalse(UpdateManager.isRemoteBuildNewer(releaseName: "DualStream v1.0.8 - Build 5", than: 5))
     }
 
     func testBuildUpdateIsLabelledWithItsBuild() {

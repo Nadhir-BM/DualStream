@@ -26,6 +26,7 @@
 		A11CE000000000000000001D /* SocialStore.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001E /* SocialStore.swift */; };
 		A11CE000000000000000001F /* SocialView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000020 /* SocialView.swift */; };
 		A11CE0000000000000000023 /* HomeView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000024 /* HomeView.swift */; };
+		A11CE00000000000000000F1 /* GameConsoleCard.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000F2 /* GameConsoleCard.swift */; };
 		A11CE0000000000000000019 /* DualSenseTriggerEffect.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001A /* DualSenseTriggerEffect.swift */; };
 		A11CE0000000000000000011 /* StreamBitrate.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000012 /* StreamBitrate.swift */; };
 		A11CE0000000000000000003 /* BackwardCompatibility.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000004 /* BackwardCompatibility.swift */; };
@@ -62,6 +63,7 @@
 		9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7195FE8462C9AF755678C4A3 /* TakionTransport.swift */; };
 		A11CE000000000000000001B /* HapticsRumble.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001C /* HapticsRumble.swift */; };
 		A11CE0000000000000000021 /* PSNSocialService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000022 /* PSNSocialService.swift */; };
+		A11CE00000000000000000F3 /* PSNGameStatsService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000F4 /* PSNGameStatsService.swift */; };
 		D61572E6356F7475163F741A /* TelemetryLogger.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 98B018191D1FF681CBFA838F /* TelemetryLogger.swift */; };
 		1A8024EC6A1611D27C93864B /* UnfairLock.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */; };
 		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
@@ -123,6 +125,7 @@
 		A11CE000000000000000001E /* SocialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SocialStore.swift"; path = "App/Network/SocialStore.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000020 /* SocialView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SocialView.swift"; path = "App/Views/SocialView.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000024 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeView.swift"; path = "App/Views/HomeView.swift"; sourceTree = "<group>"; };
+		A11CE00000000000000000F2 /* GameConsoleCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameConsoleCard.swift"; path = "App/Views/GameConsoleCard.swift"; sourceTree = "<group>"; };
 		A11CE000000000000000001A /* DualSenseTriggerEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseTriggerEffect.swift"; path = "App/Input/DualSenseTriggerEffect.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000012 /* StreamBitrate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamBitrate.swift"; path = "App/Network/StreamBitrate.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000004 /* BackwardCompatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackwardCompatibility.swift"; path = "App/Views/BackwardCompatibility.swift"; sourceTree = "<group>"; };
@@ -172,6 +175,7 @@
 		7195FE8462C9AF755678C4A3 /* TakionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionTransport.swift"; path = "Sources/DualStreamKit/TakionTransport.swift"; sourceTree = "<group>"; };
 		A11CE000000000000000001C /* HapticsRumble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HapticsRumble.swift"; path = "Sources/DualStreamKit/HapticsRumble.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000022 /* PSNSocialService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNSocialService.swift"; path = "Sources/DualStreamKit/PSNSocialService.swift"; sourceTree = "<group>"; };
+		A11CE00000000000000000F4 /* PSNGameStatsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNGameStatsService.swift"; path = "Sources/DualStreamKit/PSNGameStatsService.swift"; sourceTree = "<group>"; };
 		98B018191D1FF681CBFA838F /* TelemetryLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryLogger.swift"; path = "Sources/DualStreamKit/TelemetryLogger.swift"; sourceTree = "<group>"; };
 		5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnfairLock.swift"; path = "Sources/DualStreamKit/UnfairLock.swift"; sourceTree = "<group>"; };
 		6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoFrameAssembler.swift"; path = "Sources/DualStreamKit/VideoFrameAssembler.swift"; sourceTree = "<group>"; };
@@ -236,6 +240,7 @@
 				A11CE000000000000000001E /* SocialStore.swift */,
 				A11CE0000000000000000020 /* SocialView.swift */,
 				A11CE0000000000000000024 /* HomeView.swift */,
+				A11CE00000000000000000F2 /* GameConsoleCard.swift */,
 				A11CE000000000000000001A /* DualSenseTriggerEffect.swift */,
 				A11CE0000000000000000018 /* CapturesSettingsView.swift */,
 				A11CE0000000000000000016 /* BackgroundPresence.swift */,
@@ -295,6 +300,7 @@
 				7195FE8462C9AF755678C4A3 /* TakionTransport.swift */,
 				98B018191D1FF681CBFA838F /* TelemetryLogger.swift */,
 				A11CE0000000000000000022 /* PSNSocialService.swift */,
+				A11CE00000000000000000F4 /* PSNGameStatsService.swift */,
 				A11CE000000000000000001C /* HapticsRumble.swift */,
 				5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */,
 				6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */,
@@ -452,6 +458,7 @@
 				9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in Sources */,
 				D61572E6356F7475163F741A /* TelemetryLogger.swift in Sources */,
 				A11CE0000000000000000021 /* PSNSocialService.swift in Sources */,
+				A11CE00000000000000000F3 /* PSNGameStatsService.swift in Sources */,
 				A11CE000000000000000001B /* HapticsRumble.swift in Sources */,
 				1A8024EC6A1611D27C93864B /* UnfairLock.swift in Sources */,
 				4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in Sources */,
@@ -480,6 +487,7 @@
 				A11CE000000000000000001D /* SocialStore.swift in Sources */,
 				A11CE000000000000000001F /* SocialView.swift in Sources */,
 				A11CE0000000000000000023 /* HomeView.swift in Sources */,
+				A11CE00000000000000000F1 /* GameConsoleCard.swift in Sources */,
 				A11CE0000000000000000019 /* DualSenseTriggerEffect.swift in Sources */,
 				A11CE0000000000000000017 /* CapturesSettingsView.swift in Sources */,
 				A11CE0000000000000000015 /* BackgroundPresence.swift in Sources */,

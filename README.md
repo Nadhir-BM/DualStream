@@ -233,7 +233,7 @@ Requires macOS 14+ and Xcode 15+ to build. The app itself runs on macOS 13+, App
 swift test
 
 # Release build, DMG and ZIP
-./Scripts/build_dmg.sh 1.0.7
+./Scripts/build_dmg.sh 1.0.8
 ```
 </details>
 

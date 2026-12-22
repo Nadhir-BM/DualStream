@@ -345,10 +345,10 @@ private struct ControlsMappingScreen: View {
             }
         }
         // PS pressed to test it here must not start a game.
-        .onAppear { appState.isMappingControls = true }
+        .onAppear { appState.mappingScreenAppeared() }
         .onDisappear {
             stopListening()
-            appState.isMappingControls = false
+            appState.mappingScreenDisappeared()
         }
         .onValueChange(of: prefs.activeControlProfileID) { _ in
             undoStack.removeAll()

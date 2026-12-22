@@ -20,7 +20,7 @@ OUTPUT_ZIP="$DIST_DIR/DualStream-v${APP_VER}.zip"
 
 # version.json : réponse de secours de l'app quand l'API GitHub ne répond pas. Doit annoncer le build publié.
 BUILD_NUM="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PROJECT_DIR/App/Info.plist")"
-/usr/bin/sed -i '' -E "s/\"name\": \"DualStream v[^\"]*\"/\"name\": \"DualStream v${APP_VER} (build ${BUILD_NUM})\"/; s/\"tag_name\": \"[^\"]*\"/\"tag_name\": \"v${APP_VER}\"/; s/\"body\": \"[^\"]*\"/\"body\": \"See the release page for what is new in build ${BUILD_NUM}.\"/; s/DualStream-v[0-9.]+\.(dmg|zip)/DualStream-v${APP_VER}.\1/g" "$PROJECT_DIR/version.json"
+/usr/bin/sed -i '' -E "s/\"name\": \"DualStream v[^\"]*\"/\"name\": \"DualStream v${APP_VER} - Build ${BUILD_NUM}\"/; s/\"tag_name\": \"[^\"]*\"/\"tag_name\": \"v${APP_VER}\"/; s/\"body\": \"[^\"]*\"/\"body\": \"See the release page for what is new in Build ${BUILD_NUM}.\"/; s/DualStream-v[0-9.]+\.(dmg|zip)/DualStream-v${APP_VER}.\1/g" "$PROJECT_DIR/version.json"
 
 echo "1. Icônes : AppIcon.icns et AppIcon-<Couleur>.png sont déjà dans App/Resources"
 echo "   (pour les refaire depuis Scripts/icon-sources : swift Scripts/make_app_icons.swift)"

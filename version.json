@@ -1,16 +1,16 @@
 {
-  "tag_name": "v1.0.7",
-  "name": "DualStream v1.0.7 (build 67)",
-  "body": "See the release page for what is new in build 67.",
+  "tag_name": "v1.0.8",
+  "name": "DualStream v1.0.8 - Build 5",
+  "body": "See the release page for what is new in Build 5.",
   "html_url": "https://github.com/Nadhir-BM/DualStream/releases/latest",
   "assets": [
     {
-      "name": "DualStream-v1.0.7.dmg",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.7.dmg"
+      "name": "DualStream-v1.0.8.dmg",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.8.dmg"
     },
     {
-      "name": "DualStream-v1.0.7.zip",
-      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.7.zip"
+      "name": "DualStream-v1.0.8.zip",
+      "browser_download_url": "https://github.com/Nadhir-BM/DualStream/releases/latest/download/DualStream-v1.0.8.zip"
     }
   ]
 }

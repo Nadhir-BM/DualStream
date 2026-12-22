@@ -325,6 +325,16 @@ extension ControllerModel {
 
 // MARK: - Stage
 
+/// Slides a view as one picture: nothing inside is laid out or drawn again.
+private struct ArrivalShift: GeometryEffect {
+    var x: CGFloat
+    var animatableData: CGFloat {
+        get { x }
+        set { x = newValue }
+    }
+    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: x, y: 0)) }
+}
+
 /// The "Commandes" stage: floating controller, two glass panels and the animated links.
 struct SpatialBoard: View {
     let model: ControllerModel
@@ -443,6 +453,7 @@ struct SpatialBoard: View {
                 .animation(.easeInOut(duration: 0.5), value: tint)
                 .frame(width: artW * 1.45, height: artH * 1.6)
                 .offset(x: artOrigin.x + artW / 2 - artW * 1.45 / 2, y: artOrigin.y + artH / 2 - artH * 1.6 / 2 + artDY)
+                .compositingGroup()
                 .opacity(appeared ? (colorScheme == .dark ? 0.85 : 0.45) : 0)
                 .allowsHitTesting(false)
 
@@ -453,6 +464,8 @@ struct SpatialBoard: View {
                 .frame(width: artW, height: artH)
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.22), radius: 22, y: 16)
                 .offset(x: artOrigin.x, y: artOrigin.y + artDY)
+                // One picture while it settles in: the photo and its wide shadow are not drawn again at every step.
+                .compositingGroup()
                 .opacity(appeared ? 1 : 0)
                 .scaleEffect(appeared ? 1 : 0.97)
                 .allowsHitTesting(false)
@@ -496,12 +509,16 @@ struct SpatialBoard: View {
 
             panel(left, title: L("Touches gauches"), leading: false)
                 .frame(width: panelW, height: leftH)
-                .offset(x: leftOrigin.x + (appeared ? 0 : -14), y: leftOrigin.y + leftDY)
+                .offset(x: leftOrigin.x, y: leftOrigin.y + leftDY)
+                .compositingGroup()
+                .modifier(ArrivalShift(x: appeared ? 0 : -14).ignoredByLayout())
                 .opacity(appeared ? 1 : 0)
 
             panel(right, title: L("Touches droites"), leading: true)
                 .frame(width: panelW, height: rightH)
-                .offset(x: rightOrigin.x + (appeared ? 0 : 14), y: rightOrigin.y + rightDY)
+                .offset(x: rightOrigin.x, y: rightOrigin.y + rightDY)
+                .compositingGroup()
+                .modifier(ArrivalShift(x: appeared ? 0 : 14).ignoredByLayout())
                 .opacity(appeared ? 1 : 0)
 
             // Animated link, drawn above everything.

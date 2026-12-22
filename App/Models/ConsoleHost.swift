@@ -36,6 +36,7 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
     public var platform: DSConsolePlatform
     public var state: DSConsolePowerState
     public var runningAppTitle: String?
+    public var runningAppTitleID: String?
     public var hostID: String?
     public var macAddress: Data?
     public var pairedConsole: DSPairedConsole?
@@ -43,6 +44,8 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
     public var manualEntryID: UUID?
     public var isAvailableOnLAN: Bool
     public var isCloudLinked: Bool
+    /// Off this network, but it accepts Remote Play at its public address: it is on.
+    public var isOnRemotely = false
     /// Name chosen by the user, shown instead of `name` (which stays the console's own name, used
     /// to match it with PSN).
     public var customName: String?
@@ -55,6 +58,7 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
         platform: DSConsolePlatform,
         state: DSConsolePowerState,
         runningAppTitle: String? = nil,
+        runningAppTitleID: String? = nil,
         hostID: String? = nil,
         macAddress: Data? = nil,
         pairedConsole: DSPairedConsole? = nil,
@@ -70,6 +74,7 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
         self.platform = platform
         self.state = state
         self.runningAppTitle = runningAppTitle
+        self.runningAppTitleID = runningAppTitleID
         self.hostID = hostID
         self.macAddress = macAddress
         self.pairedConsole = pairedConsole
@@ -106,6 +111,7 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
         case .standby:
             return isAvailableOnLAN ? L("Mode repos (LAN)") : L("Mode repos • Compte PSN")
         case .unknown:
+            if isOnRemotely { return L("Allumée • À distance") }
             if isCloudLinked {
                 return L("Compte PSN • Jeu à distance")
             }

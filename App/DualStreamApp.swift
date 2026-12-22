@@ -20,6 +20,8 @@ final class DualStreamAppDelegate: NSObject, NSApplicationDelegate {
         let atLogin = LoginItem.launchedAtLogin
         LoginItem.applyDefaultOnce()
         if atLogin { DockPresence.shared.startHidden() }
+        // Once the window is up: nothing waits for it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MetalVideoPresenter.prepareShaders() }
     }
 
     /// Dock click or a second `open`: DualStream handles it itself. Left to SwiftUI, a reopen with

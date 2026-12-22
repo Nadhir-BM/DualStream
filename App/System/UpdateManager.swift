@@ -116,6 +116,8 @@ public final class UpdateManager: NSObject, ObservableObject {
     // MARK: - Notifications macOS
 
     private func setupNotifications() {
+        // Outside an app (tests), macOS refuses notifications with an exception.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let proxy = UpdateNotificationDelegateProxy { [weak self] in
             Task { @MainActor [weak self] in
                 self?.handleNotificationClick()

@@ -95,12 +95,19 @@ public enum DSPSNSocialService {
     private static let basicAuthorization = "Basic MDk1MTUxNTktNzIzNy00MzcwLTliNDAtMzgwNmU2N2MwODkxOnVjUGprYTV0bnRCMktxc1A="
     private static let scopes = "psn:mobile.v2.core psn:clientapp"
     private static let authBase = "https://ca.account.sony.com/api/authz/v3/oauth"
-    private static let users = "https://m.np.playstation.com/api/userProfile"
+    static let users = "https://m.np.playstation.com/api/userProfile"
     private static let groups = "https://m.np.playstation.com/api/gamingLoungeGroups/v1/members/me/groups"
     private static let timeout: TimeInterval = 15
 
     /// No cookies and no cache: friends and messages never reach the disk.
-    private static let session = URLSession(configuration: .ephemeral)
+    /// An ephemeral session still keeps answers in memory: a repeated question could get the previous
+    /// game back until the app was opened again.
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        return URLSession(configuration: configuration)
+    }()
 
     // MARK: Sign-in
 
@@ -190,9 +197,10 @@ public enum DSPSNSocialService {
         return parseMessages(json)
     }
 
-    private static func get(_ address: String, _ query: [String: String], _ accessToken: String) async throws -> [String: Any] {
+    static func get(_ address: String, _ query: [String: String], _ accessToken: String, language: String? = nil) async throws -> [String: Any] {
         var request = URLRequest(url: url(address, query), timeoutInterval: timeout)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        if let language { request.setValue(language, forHTTPHeaderField: "Accept-Language") }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -281,9 +289,12 @@ public enum DSPSNSocialService {
         return value.map { Date(timeIntervalSince1970: $0 / 1000) }
     }
 
-    private static func isoDate(_ text: String) -> Date? {
+    /// With or without fractions of a second: Sony sends both.
+    static func isoDate(_ text: String) -> Date? {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = f.date(from: text) { return date }
+        f.formatOptions = [.withInternetDateTime]
         return f.date(from: text)
     }
 
@@ -295,7 +306,7 @@ public enum DSPSNSocialService {
 
     private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
-    private static func pathSafe(_ text: String) -> String {
+    static func pathSafe(_ text: String) -> String {
         text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
     }
 

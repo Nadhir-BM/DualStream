@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 import DualStreamKit
 
 /// Side panel: friends and chats of the PlayStation account (read-only for now).
@@ -301,6 +302,8 @@ struct SocialAvatar: View {
     var url: URL?
     var isOnline = false
     var size: CGFloat = 36
+    /// The picture fades in over the initials instead of replacing them at once.
+    var fadesIn = false
 
     /// Same colour for the same name, on every launch.
     static func color(for name: String, brightness: Double = 0.6) -> Color {
@@ -308,14 +311,10 @@ struct SocialAvatar: View {
     }
 
     var body: some View {
-        AsyncImage(url: url) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                ZStack {
-                    Self.color(for: name)
-                    Text(name.prefix(2).uppercased()).font(.system(size: size * 0.31, weight: .semibold)).foregroundStyle(.white)
-                }
+        RemoteImage(url: url, fade: fadesIn ? 0.25 : nil) {
+            ZStack {
+                Self.color(for: name)
+                Text(name.prefix(2).uppercased()).font(.system(size: size * 0.31, weight: .semibold)).foregroundStyle(.white)
             }
         }
         .frame(width: size, height: size)
@@ -327,6 +326,72 @@ struct SocialAvatar: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// A picture from the network, kept in memory once loaded: a page shown again has it from its first frame,
+/// where `AsyncImage` starts over from the placeholder every time.
+struct RemoteImage<Placeholder: View>: View {
+    let url: URL?
+    /// Seconds to fade in when it had to be loaded; nil = at once.
+    var fade: Double?
+    @ViewBuilder var placeholder: Placeholder
+    @State private var loaded: (url: URL, image: NSImage)?
+
+    var body: some View {
+        ZStack {
+            if let url, let image = loaded?.url == url ? loaded?.image : RemoteImageMemory.image(for: url) {
+                Image(nsImage: image).resizable().scaledToFill().transition(.opacity)
+            } else {
+                placeholder
+            }
+        }
+        .task(id: url) {
+            guard let url, loaded?.url != url else { return }
+            if let known = RemoteImageMemory.image(for: url) { loaded = (url, known); return }
+            guard let image = await RemoteImageMemory.load(url), !Task.isCancelled else { return }
+            withAnimation(fade.map { .easeOut(duration: $0) }) { loaded = (url, image) }
+        }
+    }
+}
+
+/// Pictures already loaded since the app opened. The system empties it when memory runs short.
+@MainActor
+enum RemoteImageMemory {
+    private static let cache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 200
+        return cache
+    }()
+
+    static func image(for url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
+
+    static func load(_ url: URL) async -> NSImage? {
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse).map({ $0.statusCode == 200 }) ?? true,
+              let image = NSImage(data: data), image.isValid else { return nil }
+        let ready = await Task.detached(priority: .userInitiated) { decoded(data) }.value.map { NSImage(cgImage: $0, size: image.size) } ?? image
+        cache.setObject(ready, forKey: url as NSURL)
+        return ready
+    }
+
+    /// The same pixels, unpacked here instead of on the main thread at the first drawing (a late frame for a
+    /// 1024-pixel cover). nil for the files AppKit reads in its own way (several images, rotated or unusual
+    /// colours): those are used as they are.
+    nonisolated static func decoded(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) == 1 else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        guard (properties?[kCGImagePropertyOrientation] as? Int ?? 1) == 1,
+              let packed = CGImageSourceCreateImageAtIndex(source, 0, nil), packed.bitsPerComponent == 8,
+              let space = packed.colorSpace, space.model == .rgb else { return nil }
+        let opaque = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(packed.alphaInfo)
+        // The layout the screen uses: nothing is left to convert.
+        guard let context = CGContext(data: nil, width: packed.width, height: packed.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: (opaque ? CGImageAlphaInfo.noneSkipFirst : .premultipliedFirst).rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.setBlendMode(.copy)
+        context.interpolationQuality = .none
+        context.draw(packed, in: CGRect(x: 0, y: 0, width: packed.width, height: packed.height))
+        return context.makeImage()
     }
 }
 

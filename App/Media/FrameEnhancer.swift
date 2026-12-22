@@ -1989,6 +1989,12 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     private var interpolationJobs = 0
     /// Highest multiplier this Mac sustained for the current stream (lowered instead of switching off).
     private let generationQueue = DispatchQueue(label: "com.nadhir.dualstream.framegen", qos: .userInteractive)
+    private let generatorBuildQueue = DispatchQueue(label: "com.nadhir.dualstream.framegen.build", qos: .userInitiated)
+    /// Key of the generator being prepared ("" = none), and of the last one that could not be created.
+    private var generatorBeingBuilt = ""
+    private var failedGenerator: (key: String, at: CFTimeInterval) = ("", 0)
+    /// Tests only: makes the preparation of a generator slow, like the first compilation of its shaders.
+    static var generatorBuildDelay: TimeInterval = 0
     private var workingTexture: MTLTexture?
 
     private var presentedInWindow = 0
@@ -2165,6 +2171,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         var old = generator
         generator = nil
         generatorKey = ""
+        generatorBeingBuilt = ""
         needsRedraw = true
         os_unfair_lock_unlock(lock)
         // Release the generator off the lock and off the caller's thread.
@@ -2677,14 +2684,32 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         os_unfair_lock_unlock(lock)
     }
 
-    /// Only called on `generationQueue`.
+    /// Tests only: returns once the frames submitted so far have left the generation queue.
+    func waitForGenerationQueue() { generationQueue.sync {} }
+    /// Tests only.
+    var hasGenerator: Bool { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return generator != nil }
+
+    /// Only called on `generationQueue`. nil while the generator is being prepared: game frames go through this
+    /// same queue, and compiling the shaders for the first time (after an update of the app or of macOS) takes
+    /// about 0.4 s. They keep flowing without generated frames until it is ready.
     private func generator(for mode: FrameGenerationMode, width: Int, height: Int, count: Int) -> FrameGenerator? {
         let key = "\(mode.rawValue)-\(width)x\(height)-\(count)"
+        let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
-        let existing = key == generatorKey ? generator : nil
-        os_unfair_lock_unlock(lock)
-        if let existing { return existing }
+        defer { os_unfair_lock_unlock(lock) }
+        if key == generatorKey, let generator { return generator }
+        if key == generatorBeingBuilt { return nil }
+        // Not available for this size: asked again from time to time, not at every frame.
+        if key == failedGenerator.key, now - failedGenerator.at < 2 { return nil }
+        generatorBeingBuilt = key
+        generatorBuildQueue.async { [weak self] in
+            self?.buildGenerator(key: key, mode: mode, width: width, height: height, count: count)
+        }
+        return nil
+    }
 
+    private func buildGenerator(key: String, mode: FrameGenerationMode, width: Int, height: Int, count: Int) {
+        if Self.generatorBuildDelay > 0 { Thread.sleep(forTimeInterval: Self.generatorBuildDelay) }
         var created: FrameGenerator?
         switch mode {
         case .appleLowLatency:
@@ -2706,14 +2731,28 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             break
         }
         os_unfair_lock_lock(lock)
-        var old = generator
-        generator = created
-        generatorKey = key
+        var old: FrameGenerator?
+        // The stream ended or changed meanwhile: this one is no longer wanted.
+        if generatorBeingBuilt == key {
+            generatorBeingBuilt = ""
+            old = generator
+            generator = created
+            generatorKey = key
+            if created == nil { failedGenerator = (key, CACurrentMediaTime()) }
+        }
         os_unfair_lock_unlock(lock)
         // Released outside the lock: ending a VideoToolbox session waits for its pending callbacks.
         old = nil
         _ = old
-        return created
+    }
+
+    /// Compiles the shaders once in the background, so that macOS has them ready when a game starts (on the
+    /// first launch after an update, starting a game otherwise waits for them on the main thread).
+    static func prepareShaders() {
+        DispatchQueue.global(qos: .utility).async {
+            _ = MetalImagePipeline()
+            _ = MetalOpticalFlowFrameGenerator(width: 64, height: 64, count: 1)
+        }
     }
 }
 

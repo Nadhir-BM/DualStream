@@ -136,7 +136,7 @@ public struct StudioWorkspaceView: View {
                 .onTapGesture { chatOpen = false }
             VStack(spacing: 0) {
                 MainHeader(tab: $tab, chatOpen: $chatOpen, social: appState.social, hasUpdate: updateManager.state.hasUpdateAvailable)
-                page.frame(maxWidth: .infinity, maxHeight: .infinity)
+                PageSwitcher(tab: tab) { page($0) }
                     .overlay {
                         // A click anywhere else closes the chat, and does nothing more.
                         if chatOpen {
@@ -231,7 +231,7 @@ public struct StudioWorkspaceView: View {
         if tab == .settings { selectedSection = section }
     }
 
-    @ViewBuilder private var page: some View {
+    @ViewBuilder private func page(_ tab: MainTab) -> some View {
         switch tab {
         case .consoles, .chat: home
         case .controller: ControlsMappingView()
@@ -253,8 +253,8 @@ public struct StudioWorkspaceView: View {
         let inSession = appState.isStreaming || appState.isConnecting
         let playable = target.map { appState.canPlay($0) } ?? false
         return HomeView(
-            cards: appState.consoleCards,
-            target: target,
+            consoles: appState.consoleCards,
+            targetID: target?.id,
             specs: homeSpecs(isPS5: target?.isPS5 ?? true),
             playTitle: inSession ? L("Reprendre") : (target == nil || playable ? L("Jouer") : L("Associer")),
             playDisabled: !inSession && (target == nil || appState.wakingConsoleID != nil),
@@ -277,6 +277,15 @@ public struct StudioWorkspaceView: View {
             consoleMenu: { AnyView(consoleMenu($0)) },
             addMenu: AnyView(addConsoleMenu)
         )
+        .task {
+            while !Task.isCancelled {
+                // Nobody looks at the page behind other windows or in a closed one: nothing is asked.
+                if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain && $0.occlusionState.contains(.visible) }) {
+                    await appState.checkRemoteConsoles()
+                }
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
     }
 
     /// Stream quality that will really be used on this Mac.
@@ -745,7 +754,7 @@ public struct StudioWorkspaceView: View {
                         .foregroundStyle(.secondary)
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(stateColor(card.state))
+                            .fill(stateColor(card.isOnRemotely && card.state == .unknown ? .ready : card.state))
                             .frame(width: 7, height: 7)
                         Text(card.statusLabel)
                             .font(.caption)
@@ -2344,8 +2353,7 @@ public struct StudioWorkspaceView: View {
                         } label: {
                             VStack(spacing: 12) {
                                 ZStack(alignment: .topTrailing) {
-                                    if let url = Bundle.main.url(forResource: style.resourceName, withExtension: "png"),
-                                       let nsImg = NSImage(contentsOf: url) {
+                                    if let nsImg = AppIconStyle.picture(style) {
                                         Image(nsImage: nsImg)
                                             .resizable()
                                             .interpolation(.high)
@@ -3174,5 +3182,18 @@ struct CenteredCardsLayout: Layout {
             }
             y += height + spacing
         }
+    }
+}
+
+extension AppIconStyle {
+    /// Pictures on screen right now. A new `NSImage` at every redraw of the settings made macOS unpack the five
+    /// 1024-pixel files again each time; nothing is kept once the section is left.
+    @MainActor private static let shown = NSMapTable<NSString, NSImage>.strongToWeakObjects()
+
+    @MainActor static func picture(_ style: AppIconStyle) -> NSImage? {
+        if let known = shown.object(forKey: style.resourceName as NSString) { return known }
+        guard let url = Bundle.main.url(forResource: style.resourceName, withExtension: "png"), let image = NSImage(contentsOf: url) else { return nil }
+        shown.setObject(image, forKey: style.resourceName as NSString)
+        return image
     }
 }

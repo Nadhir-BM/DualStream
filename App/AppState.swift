@@ -720,6 +720,34 @@ public final class AppState: ObservableObject {
         answers.first { $0.state == .ready }?.host
     }
 
+    /// Consoles (by MAC) seen on at their public address, and how many checks in a row they missed.
+    private var remotelyOn: Set<Data> = []
+    private var remoteMisses: [Data: Int] = [:]
+
+    /// Paired PS4s away from this network, with the public address saved for them. A PS4 does not tell its
+    /// state from outside, but its Remote Play port is open only while it is on.
+    static func remoteChecks(cards: [ConsoleCardModel], entries: [ManualConsoleEntry]) -> [(mac: Data, host: String)] {
+        cards.compactMap { card in
+            guard !card.isPS5, !card.isAvailableOnLAN, let mac = card.pairedConsole?.serverMAC,
+                  let host = entries.first(where: { $0.registeredMAC == mac && !$0.hostAddress.isEmpty && !isPrivateIPv4($0.hostAddress) })?.hostAddress
+            else { return nil }
+            return (mac, host)
+        }
+    }
+
+    /// Called by the home page every 30 s while it is on screen. Never during a game.
+    func checkRemoteConsoles() async {
+        guard !isStreaming, !isConnecting, wakingConsoleID == nil else { return }
+        for (mac, host) in Self.remoteChecks(cards: consoleCards, entries: settings.preferences.manualEntries) {
+            let on = await Task.detached(priority: .utility) { DSConsoleBeaconScanner.acceptsConnections(hostAddress: host, timeout: 3) }.value
+            guard !Task.isCancelled else { return }
+            // One lost check is not a console switched off.
+            remoteMisses[mac] = on ? 0 : (remoteMisses[mac] ?? 0) + 1
+            if on { remotelyOn.insert(mac) } else if remoteMisses[mac, default: 0] >= 2 { remotelyOn.remove(mac) }
+        }
+        rebuildConsoleCards()
+    }
+
     /// Looks at the console first: one that is already on never gets a wake signal. Otherwise sends the signal
     /// every 3 s, to every address it has, until it is ready. Returns the address to connect to.
     private func wakeAndWait(_ card: ConsoleCardModel, paired: DSPairedConsole) async
@@ -892,6 +920,7 @@ public final class AppState: ObservableObject {
                 platform: beacon.platform,
                 state: beacon.state,
                 runningAppTitle: beacon.runningAppName.isEmpty ? nil : beacon.runningAppName,
+                runningAppTitleID: beacon.runningAppTitleID.isEmpty ? nil : beacon.runningAppTitleID,
                 hostID: beacon.hostID.isEmpty ? nil : beacon.hostID,
                 macAddress: effectiveMAC,
                 pairedConsole: paired,
@@ -977,7 +1006,10 @@ public final class AppState: ObservableObject {
             ))
         }
 
-        for i in cards.indices { cards[i].customName = prefs.consoleNames[cards[i].nameKey] }
+        for i in cards.indices {
+            cards[i].customName = prefs.consoleNames[cards[i].nameKey]
+            cards[i].isOnRemotely = !cards[i].isAvailableOnLAN && cards[i].pairedConsole.map { remotelyOn.contains($0.serverMAC) } ?? false
+        }
 
         // Last played console first, then consoles ready to play.
         let lastMAC = prefs.lastConsoleMAC
@@ -1967,6 +1999,17 @@ public final class AppState: ObservableObject {
 
     /// Settings sections showing the live audio / network measurements currently on screen.
     private var liveStatsViewers = 0
+
+    /// Counted: while the pages change, a new controls page can appear before the previous one is gone.
+    private var mappingScreens = 0
+    func mappingScreenAppeared() {
+        mappingScreens += 1
+        isMappingControls = true
+    }
+    func mappingScreenDisappeared() {
+        mappingScreens = max(0, mappingScreens - 1)
+        isMappingControls = mappingScreens > 0
+    }
 
     public func liveStatsViewerAppeared() {
         liveStatsViewers += 1

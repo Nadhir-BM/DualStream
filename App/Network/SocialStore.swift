@@ -18,10 +18,25 @@ final class SocialStore: ObservableObject {
     @Published private(set) var chatsError: String?
     @Published private(set) var messagesError: String?
     @Published private(set) var myID = ""
+    /// Game this account is playing now, on any console.
+    @Published private(set) var myGame: DSPSNCurrentGame?
+    /// The first answer about that game has come (or has been waited for long enough). Until then the home page
+    /// does not show its consoles: they would change places a moment later.
+    @Published private(set) var knowsMyGame = false
+    /// Play time and trophies, by `RunningGame.key`.
+    @Published private(set) var gameStats: [String: DSPSNGameStats] = [:]
+
+    /// Friends already shown on the home page since the app opened: they arrive with an animation only once.
+    var greetedFriends: Set<String> = []
+    /// Consoles whose game card is on the home page now: a card opens by itself only when it is new.
+    var shownGameCards: Set<String> = []
 
     private var token: DSPSNSocialToken?
     private var renewal: Task<DSPSNSocialToken, Error>?
     private var profilesLoadedAt: Date?
+    private var myGameReadAt = Date.distantPast
+    private var isReadingMyGame = false
+    private var statsLoadedAt: [String: Date] = [:]
     private let file: URL
     private let log: (String) -> Void
 
@@ -33,7 +48,9 @@ final class SocialStore: ObservableObject {
     }
 
     /// Development only: a filled page without an account (snapshots).
-    init(previewFriends: [DSPSNFriend], chats: [DSPSNChat], messages: [DSPSNMessage], openChatID: String?, myID: String) {
+    init(previewFriends: [DSPSNFriend], chats: [DSPSNChat], messages: [DSPSNMessage], openChatID: String?, myID: String,
+         myGame: DSPSNCurrentGame? = nil, gameStats: [String: DSPSNGameStats] = [:], knowsMyGame: Bool = true) {
+        self.knowsMyGame = knowsMyGame
         file = URL(fileURLWithPath: "/dev/null")
         log = { _ in }
         isSignedIn = true
@@ -42,6 +59,8 @@ final class SocialStore: ObservableObject {
         self.messages = messages
         self.openChatID = openChatID
         self.myID = myID
+        self.myGame = myGame
+        self.gameStats = gameStats
     }
 
     // MARK: Account
@@ -64,10 +83,14 @@ final class SocialStore: ObservableObject {
         token = nil
         isSignedIn = false
         friends = []
+        greetedFriends = []
         chats = []
         messages = []
         openChatID = nil
         myID = ""
+        myGame = nil
+        gameStats = [:]
+        statsLoadedAt = [:]
         profilesLoadedAt = nil
         friendsError = nil
         chatsError = nil
@@ -111,17 +134,67 @@ final class SocialStore: ObservableObject {
         defer { isRefreshing = false }
         do {
             let access = try await accessToken()
-            if myID.isEmpty {
-                let id = try? await DSPSNSocialService.myAccountID(accessToken: access)
-                guard token?.accessToken == access else { return }
-                myID = id ?? ""
-            }
+            guard await loadMyID(access) else { return }
             await refreshFriends(access)
             await refreshChats(access)
         } catch is CancellationError {
         } catch {
             friendsError = error.localizedDescription
             chatsError = error.localizedDescription
+        }
+    }
+
+    /// False when the account changed meanwhile.
+    private func loadMyID(_ access: String) async -> Bool {
+        guard myID.isEmpty else { return true }
+        let id = try? await DSPSNSocialService.myAccountID(accessToken: access)
+        guard token?.accessToken == access else { return false }
+        if let id { myID = id }
+        return true
+    }
+
+    func stopWaitingForMyGame() {
+        if !knowsMyGame { knowsMyGame = true }
+    }
+
+    /// The account's current game. Apart from friends and chats, which take longer, so a change of game shows fast.
+    func refreshMyGame() async {
+        guard isSignedIn, token != nil, !isReadingMyGame else { return }
+        isReadingMyGame = true
+        defer {
+            isReadingMyGame = false
+            if !knowsMyGame { knowsMyGame = true }
+        }
+        guard let access = try? await accessToken(), await loadMyID(access), !myID.isEmpty else { return }
+        do {
+            let game = try await DSPSNSocialService.currentGame(accountID: myID, accessToken: access)
+            guard token?.accessToken == access else { return }
+            myGameReadAt = Date()
+            if myGame != game {
+                myGame = game
+                log("Jeu en cours du compte PlayStation : \(game == nil ? "aucun" : "changé")")
+            }
+        } catch {
+            guard token?.accessToken == access, !Self.isCancellation(error) else { return }
+            // One failed read changes nothing; an old answer is not shown as the current game.
+            if myGame != nil, Date().timeIntervalSince(myGameReadAt) > 180 { myGame = nil }
+            log("Jeu en cours du compte PlayStation : \(error.localizedDescription)")
+        }
+    }
+
+    /// Reads the figures of a game shown on the home page, at most every 5 minutes.
+    func loadStats(for game: RunningGame) async {
+        guard isSignedIn, statsLoadedAt[game.key].map({ Date().timeIntervalSince($0) > 300 }) ?? true else { return }
+        do {
+            let access = try await accessToken()
+            let stats = try await DSPSNSocialService.gameStats(name: game.name, titleID: game.titleID,
+                                                               language: LocalizationTable.code, accessToken: access)
+            guard token?.accessToken == access, !Task.isCancelled else { return }
+            statsLoadedAt[game.key] = Date()
+            gameStats[game.key] = stats
+        } catch {
+            guard !Self.isCancellation(error) else { return }
+            log("Statistiques de jeu PlayStation : \(error.localizedDescription)")
         }
     }
 
