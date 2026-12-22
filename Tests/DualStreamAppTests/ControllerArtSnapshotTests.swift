@@ -16,7 +16,7 @@ final class ControllerArtSnapshotTests: XCTestCase {
                 let profile = ControlProfile.keyboardMouse()
                 let ambient = model.hasColorableLight ? light : .xboxGreen
                 let board = ZStack(alignment: .top) {
-                    SpatialBackdrop(tint: ambient)
+                    Color(nsColor: .windowBackgroundColor)
                     VStack(spacing: 6) {
                         SpatialTabBar(tab: .constant(.commands), tint: ambient)
                             .padding(.top, 14)

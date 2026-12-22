@@ -9,13 +9,10 @@ import AppKit
 enum Spatial {
     /// #0C0811, deep plum black.
     static let base = Color(red: 12 / 255, green: 8 / 255, blue: 17 / 255)
-    /// #261030, plum used at the edge of the halo.
-    static let plum = ArtRGB(r: 38 / 255, g: 16 / 255, b: 48 / 255)
     /// #D946EF, magenta end of the links.
     static let magenta = ArtRGB(r: 217 / 255, g: 70 / 255, b: 239 / 255)
     /// #9CA3AF, secondary labels.
     static let secondary = Color(red: 156 / 255, green: 163 / 255, blue: 175 / 255)
-    static let hairline = Color.white.opacity(0.1)
     /// Soft start and a long gentle landing: the link glides from the button to the panel.
     static let traceCurve = Animation.timingCurve(0.3, 0, 0.12, 1, duration: 0.55)
 }
@@ -46,27 +43,7 @@ extension View {
     func glassSurface(cornerRadius: CGFloat = 12) -> some View { modifier(GlassSurface(cornerRadius: cornerRadius)) }
 }
 
-// MARK: - Backdrop
-
-/// #0C0811 with a soft radial halo behind the controller, tinted by the light colour (PlayStation)
-/// or the system colour (Xbox), going out through magenta to plum.
-struct SpatialBackdrop: View, Animatable {
-    var tint: ArtRGB
-
-    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
-        get { AnimatablePair(tint.r, AnimatablePair(tint.g, tint.b)) }
-        set { tint = ArtRGB(r: newValue.first, g: newValue.second.first, b: newValue.second.second) }
-    }
-
-    var body: some View {
-        // Same grey as the rest of the app: renders as #2A2F2D on screen in dark mode.
-        Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 32 / 255, green: 36 / 255, blue: 34 / 255, alpha: 1)
-                : .windowBackgroundColor
-        })
-    }
-}
+// MARK: - Halo
 
 /// Soft light halo centred on the controller, in the light colour (PlayStation) or system colour (Xbox).
 struct ControllerHalo: View, Animatable {
