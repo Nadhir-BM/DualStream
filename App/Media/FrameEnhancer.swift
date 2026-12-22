@@ -3304,6 +3304,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 cc = dsFlowCost(prevL, curL, origin, p.blockSize, v) + p.lambda * length(v - anchor);
             }
             DS_PICK(cc, v);
+            // Skipped where the match is already close.
+            if (bestCost < 0.008) { if (lane == 0) outFlow.write(float4(best, bestCost, 0.0), block); return; }
             // Quarter-pixel step: slow pans, zooms and rotations rarely move by whole half-pixels.
             center = best;
             v = center;
@@ -3407,6 +3409,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 c += (k < 5 ? 1.7 : 0.56) * abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r);
             }
             if (c < bestCost) { bestCost = c; best = cand[i]; }
+            // The most trusted vector already matches to within the codec's noise: nothing better to find.
+            if (i == 0 && bestCost < 0.10) break;
         }
         float side = 0.5;
         // Leaving or entering the screen: only one of the two frames has it.
@@ -3427,13 +3431,14 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         int2 maxC = int2(src.get_width() - 1, src.get_height() - 1);
         float4 n[9];
-        bool same = true;
+        int same = 0;
         for (int i = 0; i < 9; i++) {
             n[i] = src.read(uint2(clamp(int2(gid) + int2(i % 3 - 1, i / 3 - 1), int2(0), maxC)));
-            same = same && all(n[i].xyz == n[0].xyz);
         }
+        // Shared by most of the 9 pixels: it is the median, no need to compute it.
+        for (int i = 0; i < 9; i++) same += all(n[i].xyz == n[4].xyz) ? 1 : 0;
         float4 best = n[4];
-        if (!same) {
+        if (same < 5) {
             float bestD = 1e9;
             for (int i = 0; i < 9; i++) {
                 float d = i == 4 ? -0.01 : 0.0;
