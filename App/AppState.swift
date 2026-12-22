@@ -246,6 +246,10 @@ public final class AppState: ObservableObject {
         keyboardMapper.onCaptureChanged = { [weak self] captured in
             Self.runOnMainNow { self?.isMouseCaptured = captured }
         }
+        // The key monitor sees the shortcut before the menu does, and keeps it from the console.
+        keyboardMapper.onCaptureShortcut = { [weak self] in
+            Self.runOnMainNow { self?.takeScreenshot() }
+        }
         keyboardMapper.onEscapePressed = {
             Self.runOnMainNow {
                 if let fsWindow = NSApp.windows.first(where: { $0.styleMask.contains(.fullScreen) }) {

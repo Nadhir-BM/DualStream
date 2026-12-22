@@ -648,23 +648,14 @@ public final class DSStreamCipher: @unchecked Sendable {
         base: [UInt8],
         increment: UInt64
     ) {
-        var rem = increment
-        var carry: UInt16 = 0
-        var i = 0
-        while i < 16 {
-            let addByte = UInt16(rem & 0xFF)
-            rem >>= 8
-            let sum = UInt16(base[i]) &+ addByte &+ carry
-            dst[i] = UInt8(truncatingIfNeeded: sum)
-            carry = sum >> 8
-            i += 1
-            if rem == 0 && carry == 0 {
-                break
-            }
-        }
-        while i < 16 {
-            dst[i] = base[i]
-            i += 1
+        precondition(base.count >= 16)
+        base.withUnsafeBytes { raw in
+            let low = UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt64.self))
+            let high = UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt64.self))
+            let (sum, carry) = low.addingReportingOverflow(increment)
+            let out = UnsafeMutableRawPointer(dst)
+            out.storeBytes(of: sum.littleEndian, as: UInt64.self)
+            out.storeBytes(of: (high &+ (carry ? 1 : 0)).littleEndian, toByteOffset: 8, as: UInt64.self)
         }
     }
 

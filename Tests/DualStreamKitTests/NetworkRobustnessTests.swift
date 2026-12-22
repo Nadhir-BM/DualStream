@@ -64,6 +64,51 @@ final class NetworkRobustnessTests: XCTestCase {
         }
     }
 
+    /// Frames skipped before a frame that cannot be repaired are lost once, not twice.
+    func testSkippedFramesBeforeAFailedRepairCountOnce() {
+        let assembler = DSVideoFrameAssembler(codec: .avc)
+        assembler.configureProfiles([DSVideoStreamProfile(width: 1280, height: 720, parameterSetHeader: Data([0, 0, 0, 1]))])
+        assembler.onVideoFrame = { _, _ in true }
+        var ranges: [(UInt16, UInt16)] = []
+        assembler.onCorruptFrameRange = { ranges.append(($0, $1)) }
+        func send(frame: UInt16, unit: UInt16, total: UInt16, fec: UInt16, _ payload: [UInt8]) {
+            payload.withUnsafeBufferPointer { p in
+                assembler.ingestMediaUnit(DSTakionMediaUnit(
+                    frameIndex: frame, unitIndex: unit, unitsInFrameTotal: total, unitsInFrameFEC: fec, codec: 3, isVideo: true,
+                    isHaptics: false, adaptiveStreamIndex: 0, payloadPtr: p.baseAddress!, payloadCount: p.count))
+            }
+        }
+        let picture: [UInt8] = [0, 0, 0, 0, 0, 1, 0x65, 0x88] + [UInt8](repeating: 0x5A, count: 56)
+        send(frame: 1, unit: 0, total: 1, fec: 0, picture)
+        XCTAssertEqual(assembler.telemetrySnapshot().framesLost, 0)
+        // Frames 2 and 3 never arrive; frame 4 misses a unit and its repair data is nonsense.
+        send(frame: 4, unit: 0, total: 3, fec: 1, picture)
+        send(frame: 4, unit: 2, total: 3, fec: 1, [UInt8](repeating: 0xC3, count: 64))
+        send(frame: 5, unit: 0, total: 1, fec: 0, picture)
+        XCTAssertEqual(assembler.telemetrySnapshot().framesLost, 3)
+        XCTAssertEqual(ranges.map { [$0.0, $0.1] }, [[2, 4]])
+    }
+
+    /// The cipher's 128-bit counter: same result as a byte-by-byte addition, carries included.
+    func testCipherCounterCarries() {
+        var rng = SeededGenerator(state: 3)
+        for round in 0..<2_000 {
+            var base = bytes(16, &rng)
+            if round % 3 == 0 { for i in 0..<Int.random(in: 1...16, using: &rng) { base[i] = 0xFF } }
+            let increment = round % 2 == 0 ? UInt64.random(in: 0...70_000, using: &rng) : .random(in: 0...(.max), using: &rng)
+            var expected = base, rest = increment, carry = 0
+            for i in 0..<16 {
+                let sum = Int(base[i]) + Int(rest & 0xFF) + carry
+                rest >>= 8
+                expected[i] = UInt8(sum & 0xFF)
+                carry = sum >> 8
+            }
+            var out = [UInt8](repeating: 0, count: 16)
+            out.withUnsafeMutableBufferPointer { DSStreamCipher.addLittleEndianCounter(into: $0.baseAddress!, base: base, increment: increment) }
+            XCTAssertEqual(out, expected)
+        }
+    }
+
     /// A console that is not here must not keep the Mac searching the whole network every few seconds.
     func testNetworkSearchSlowsDown() {
         XCTAssertEqual(DSConsoleBeaconScanner.sweepInterval(after: 0), 2)

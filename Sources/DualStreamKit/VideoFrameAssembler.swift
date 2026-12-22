@@ -373,19 +373,6 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
         slot.flushed = true
         var usedFEC = false
 
-        if hasCompletedAnyFrame {
-            let expectedNext = lastCompletedFrameIndex &+ 1
-            if DSSeq16.greaterThan(slot.frameIndex, expectedNext) {
-                let endMissing = slot.frameIndex &- 1
-                let skipped = Int(slot.frameIndex &- expectedNext)
-                pendingLostFramesCount += skipped
-                stateLock.withLock {
-                    totalFramesLost &+= UInt64(skipped)
-                }
-                onCorruptFrameRange?(expectedNext, endMissing)
-            }
-        }
-
         if slot.sourceReceived < slot.sourceExpected {
             let totalShards = slot.sourceExpected + slot.fecExpected
             guard totalShards <= 256 else {
@@ -438,6 +425,21 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             usedFEC = true
             stateLock.withLock {
                 totalFramesRecoveredByFEC &+= 1
+            }
+        }
+
+        // Frames skipped before this one. Reported only now: when the repair above fails,
+        // `retireFailedFECSlotLocked` already reports them together with this frame.
+        if hasCompletedAnyFrame {
+            let expectedNext = lastCompletedFrameIndex &+ 1
+            if DSSeq16.greaterThan(slot.frameIndex, expectedNext) {
+                let endMissing = slot.frameIndex &- 1
+                let skipped = Int(slot.frameIndex &- expectedNext)
+                pendingLostFramesCount += skipped
+                stateLock.withLock {
+                    totalFramesLost &+= UInt64(skipped)
+                }
+                onCorruptFrameRange?(expectedNext, endMissing)
             }
         }
 
