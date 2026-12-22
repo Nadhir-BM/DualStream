@@ -175,8 +175,9 @@ final class FusedPassTests: XCTestCase {
         return pb
     }
 
-    private func readRGBA16F(_ tex: MTLTexture, pipeline: MetalImagePipeline) -> [Float] {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: tex.width, height: tex.height, mipmapped: false)
+    /// A 10-bit working texture as RGBA floats.
+    private func read(_ tex: MTLTexture, pipeline: MetalImagePipeline) -> [Float] {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: tex.pixelFormat, width: tex.width, height: tex.height, mipmapped: false)
         d.storageMode = .shared
         let out = pipeline.device.makeTexture(descriptor: d)!
         let cb = pipeline.queue.makeCommandBuffer()!
@@ -184,9 +185,9 @@ final class FusedPassTests: XCTestCase {
         blit.copy(from: tex, to: out)
         blit.endEncoding()
         cb.commit(); cb.waitUntilCompleted()
-        var v = [UInt16](repeating: 0, count: tex.width * tex.height * 4)
-        v.withUnsafeMutableBytes { out.getBytes($0.baseAddress!, bytesPerRow: tex.width * 8, from: MTLRegionMake2D(0, 0, tex.width, tex.height), mipmapLevel: 0) }
-        return HalfFloat.decode(v)
+        var v = [UInt32](repeating: 0, count: tex.width * tex.height)
+        v.withUnsafeMutableBytes { out.getBytes($0.baseAddress!, bytesPerRow: tex.width * 4, from: MTLRegionMake2D(0, 0, tex.width, tex.height), mipmapLevel: 0) }
+        return v.flatMap { p in [Float(p & 0x3FF) / 1023, Float((p >> 10) & 0x3FF) / 1023, Float((p >> 20) & 0x3FF) / 1023, 1] }
     }
 
     /// Conversion + filters in one tiled kernel == conversion, then the separate filter pass (tile edges included).
@@ -209,14 +210,14 @@ final class FusedPassTests: XCTestCase {
             _ = pipeline.encodeConversion(pb, into: plain, commandBuffer: cb)
             pipeline.encodeSeparateFilter(plain, into: separate, artifacts: artifacts, denoise: denoise, commandBuffer: cb)
             cb.commit(); cb.waitUntilCompleted()
-            let a = readRGBA16F(fused, pipeline: pipeline), b = readRGBA16F(separate, pipeline: pipeline), raw = readRGBA16F(plain, pipeline: pipeline)
+            let a = read(fused, pipeline: pipeline), b = read(separate, pipeline: pipeline), raw = read(plain, pipeline: pipeline)
             var maxDiff: Float = 0, changed: Float = 0
             for i in a.indices where i % 4 != 3 {
                 maxDiff = max(maxDiff, abs(a[i] - b[i]))
                 changed = max(changed, abs(a[i] - raw[i]))
             }
-            // Both store rgba16Float (exp() rounding may differ by one half-float step).
-            XCTAssertLessThan(maxDiff, 2e-3, "\(artifacts) \(denoise)")
+            // Both store 10 bits per channel; the separate pass also starts from rounded values: two steps at most.
+            XCTAssertLessThan(maxDiff, 2.1 / 1023, "\(artifacts) \(denoise)")
             XCTAssertGreaterThan(changed, 3e-3, "the filter must act on the noisy flat areas")
         }
     }

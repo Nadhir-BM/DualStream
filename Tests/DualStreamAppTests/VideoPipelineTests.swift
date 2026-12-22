@@ -78,7 +78,7 @@ final class MetalPipelineMemoryTests: XCTestCase {
         }
         let held = pipeline.intermediateTextureBytes
         let inUse = device.currentAllocatedSize
-        XCTAssertGreaterThan(held, 100_000_000, "FSR (EASU) and MetalFX at 4K each keep a 66 MB rgba16Float target")
+        XCTAssertGreaterThan(held, 50_000_000, "FSR (EASU) and MetalFX at 4K each keep a 33 MB 10-bit target")
 
         pipeline.releaseIntermediateTextures()
         let after = device.currentAllocatedSize

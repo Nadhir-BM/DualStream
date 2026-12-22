@@ -507,7 +507,11 @@ public final class MetalImagePipeline: @unchecked Sendable {
         return (tex, cvTex)
     }
 
-    public func makeTexture(width: Int, height: Int, format: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) -> MTLTexture? {
+    /// Working textures: 10 bits per channel, gamma-encoded like the picture itself. That is what the final draw
+    /// writes (then dithers), with half the memory traffic of 16-bit floats.
+    public static let workingFormat = MTLPixelFormat.rgb10a2Unorm
+
+    public func makeTexture(width: Int, height: Int, format: MTLPixelFormat = MetalImagePipeline.workingFormat, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         d.usage = usage
         d.storageMode = .private
@@ -515,7 +519,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
     }
 
     /// Reused intermediate texture (allocated only when the size changes; no per-frame allocation).
-    private func scratch(_ slot: Slot, width: Int, height: Int, format: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) -> MTLTexture? {
+    private func scratch(_ slot: Slot, width: Int, height: Int, format: MTLPixelFormat = MetalImagePipeline.workingFormat, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) -> MTLTexture? {
         let key = ScratchKey(slot: slot.rawValue, width: width, height: height, format: format.rawValue, usage: usage.rawValue)
         if let t = scratchTextures[key] { return t }
         for k in scratchTextures.keys where k.slot == slot.rawValue { scratchTextures[k] = nil }
@@ -697,8 +701,8 @@ public final class MetalImagePipeline: @unchecked Sendable {
         let key = (source.width, source.height, width, height)
         if spatialScaler == nil || spatialKey != key {
             let d = MTLFXSpatialScalerDescriptor()
-            d.colorTextureFormat = .rgba16Float
-            d.outputTextureFormat = .rgba16Float
+            d.colorTextureFormat = source.pixelFormat
+            d.outputTextureFormat = Self.workingFormat
             d.inputWidth = source.width
             d.inputHeight = source.height
             d.outputWidth = width
@@ -887,6 +891,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
     // acts where codec noise is what we see: a flat neighbourhood, or a flat side next to a strong edge
     // (ringing / mosquito noise). Textured areas are left untouched.
     // f.x: range sigma, f.y: amount next to strong edges (artifacts), f.z: amount in flat areas (denoise).
+    constant float dsSpatial[5] = { 0.41116, 0.80074, 1.0, 0.80074, 0.41116 }; // exp(-0.2222 d²)
     #define DS_FILTER_BODY(FETCH) \
         float inv2s2 = 1.0 / (2.0 * f.x * f.x); \
         float3 acc = float3(0.0); float wsum = 0.0; \
@@ -899,7 +904,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
                 if (abs(dx) <= 1 && abs(dy) <= 1) { mn3 = min(mn3, l); mx3 = max(mx3, l); } \
                 float3 d = sv - c; \
                 float dr = dot(d * d, float3(0.3, 0.55, 0.15)); \
-                float w = exp(-float(dx * dx + dy * dy) * 0.2222) * exp(-dr * inv2s2); \
+                float w = dsSpatial[dy + 2] * dsSpatial[dx + 2] * exp(-dr * inv2s2); \
                 acc += sv * w; wsum += w; \
             } \
         } \
@@ -988,117 +993,120 @@ public final class MetalImagePipeline: @unchecked Sendable {
     }
 
     // ---- AMD FidelityFX Super Resolution 1.0 (MIT licence) — EASU, ported to Metal ----
-    static float3 fsrTap(texture2d<float, access::read> t, int2 p, int2 maxP) {
+    // Half precision, as AMD's own FsrEasuH (the picture has 10 bits at most; positions stay in float).
+    static half3 fsrTap(texture2d<half, access::read> t, int2 p, int2 maxP) {
         return t.read(uint2(clamp(p, int2(0), maxP))).rgb;
     }
-    static float fsrLuma(float3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
+    static half fsrLuma(half3 c) { return c.b * 0.5h + (c.r * 0.5h + c.g); }
 
-    static void fsrEasuSet(thread float2 &dir, thread float &len, float w,
-                           float lA, float lB, float lC, float lD, float lE) {
-        float dc = lD - lC;
-        float cb = lC - lB;
-        float lenX = max(abs(dc), abs(cb));
-        lenX = 1.0 / max(lenX, 1e-5);
-        float dirX = lD - lB;
+    static void fsrEasuSet(thread half2 &dir, thread half &len, half w,
+                           half lA, half lB, half lC, half lD, half lE) {
+        half dc = lD - lC;
+        half cb = lC - lB;
+        half lenX = max(abs(dc), abs(cb));
+        lenX = 1.0h / max(lenX, 1e-4h);
+        half dirX = lD - lB;
         dir.x += dirX * w;
         lenX = saturate(abs(dirX) * lenX);
         lenX *= lenX;
         len += lenX * w;
-        float ec = lE - lC;
-        float ca = lC - lA;
-        float lenY = max(abs(ec), abs(ca));
-        lenY = 1.0 / max(lenY, 1e-5);
-        float dirY = lE - lA;
+        half ec = lE - lC;
+        half ca = lC - lA;
+        half lenY = max(abs(ec), abs(ca));
+        lenY = 1.0h / max(lenY, 1e-4h);
+        half dirY = lE - lA;
         dir.y += dirY * w;
         lenY = saturate(abs(dirY) * lenY);
         lenY *= lenY;
         len += lenY * w;
     }
 
-    static void fsrEasuTap(thread float3 &aC, thread float &aW, float2 off, float2 dir,
-                           float2 len2, float lob, float clp, float3 c) {
-        float2 v;
+    static void fsrEasuTap(thread half3 &aC, thread half &aW, half2 off, half2 dir,
+                           half2 len2, half lob, half clp, half3 c) {
+        half2 v;
         v.x = off.x * dir.x + off.y * dir.y;
         v.y = off.x * (-dir.y) + off.y * dir.x;
         v *= len2;
-        float d2 = min(v.x * v.x + v.y * v.y, clp);
-        float wB = (2.0 / 5.0) * d2 - 1.0;
-        float wA = lob * d2 - 1.0;
+        half d2 = min(v.x * v.x + v.y * v.y, clp);
+        half wB = (2.0h / 5.0h) * d2 - 1.0h;
+        half wA = lob * d2 - 1.0h;
         wB *= wB;
         wA *= wA;
-        wB = (25.0 / 16.0) * wB - (25.0 / 16.0 - 1.0);
-        float w = wB * wA;
+        wB = (25.0h / 16.0h) * wB - (25.0h / 16.0h - 1.0h);
+        half w = wB * wA;
         aC += c * w;
         aW += w;
     }
 
-    kernel void dsFsrEasu(texture2d<float, access::read> src [[texture(0)]],
-                          texture2d<float, access::write> dst [[texture(1)]],
+    kernel void dsFsrEasu(texture2d<half, access::read> src [[texture(0)]],
+                          texture2d<half, access::write> dst [[texture(1)]],
                           constant float4 &p [[buffer(0)]],
                           uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= uint(p.z) || gid.y >= uint(p.w)) return;
-        float2 pp = (float2(gid) + 0.5) * (p.xy / p.zw) - 0.5;
-        float2 fp = floor(pp);
-        pp -= fp;
+        float2 at = (float2(gid) + 0.5) * (p.xy / p.zw) - 0.5;
+        float2 fp = floor(at);
+        at -= fp;
         int2 o = int2(fp);
         int2 m = int2(p.xy) - 1;
-        float3 b = fsrTap(src, o + int2(0, -1), m), c = fsrTap(src, o + int2(1, -1), m);
-        float3 e = fsrTap(src, o + int2(-1, 0), m), f = fsrTap(src, o, m);
-        float3 g = fsrTap(src, o + int2(1, 0), m), h = fsrTap(src, o + int2(2, 0), m);
-        float3 i = fsrTap(src, o + int2(-1, 1), m), j = fsrTap(src, o + int2(0, 1), m);
-        float3 k = fsrTap(src, o + int2(1, 1), m), l = fsrTap(src, o + int2(2, 1), m);
-        float3 n = fsrTap(src, o + int2(0, 2), m), oo = fsrTap(src, o + int2(1, 2), m);
-        float bL = fsrLuma(b), cL = fsrLuma(c), eL = fsrLuma(e), fL = fsrLuma(f);
-        float gL = fsrLuma(g), hL = fsrLuma(h), iL = fsrLuma(i), jL = fsrLuma(j);
-        float kL = fsrLuma(k), lL = fsrLuma(l), nL = fsrLuma(n), oL = fsrLuma(oo);
+        half2 pp = half2(at);
+        half3 b = fsrTap(src, o + int2(0, -1), m), c = fsrTap(src, o + int2(1, -1), m);
+        half3 e = fsrTap(src, o + int2(-1, 0), m), f = fsrTap(src, o, m);
+        half3 g = fsrTap(src, o + int2(1, 0), m), h = fsrTap(src, o + int2(2, 0), m);
+        half3 i = fsrTap(src, o + int2(-1, 1), m), j = fsrTap(src, o + int2(0, 1), m);
+        half3 k = fsrTap(src, o + int2(1, 1), m), l = fsrTap(src, o + int2(2, 1), m);
+        half3 n = fsrTap(src, o + int2(0, 2), m), oo = fsrTap(src, o + int2(1, 2), m);
+        half bL = fsrLuma(b), cL = fsrLuma(c), eL = fsrLuma(e), fL = fsrLuma(f);
+        half gL = fsrLuma(g), hL = fsrLuma(h), iL = fsrLuma(i), jL = fsrLuma(j);
+        half kL = fsrLuma(k), lL = fsrLuma(l), nL = fsrLuma(n), oL = fsrLuma(oo);
 
-        float2 dir = float2(0.0);
-        float len = 0.0;
-        fsrEasuSet(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);
-        fsrEasuSet(dir, len, pp.x * (1.0 - pp.y),         cL, fL, gL, hL, kL);
-        fsrEasuSet(dir, len, (1.0 - pp.x) * pp.y,         fL, iL, jL, kL, nL);
+        half2 dir = half2(0.0h);
+        half len = 0.0h;
+        fsrEasuSet(dir, len, (1.0h - pp.x) * (1.0h - pp.y), bL, eL, fL, gL, jL);
+        fsrEasuSet(dir, len, pp.x * (1.0h - pp.y),         cL, fL, gL, hL, kL);
+        fsrEasuSet(dir, len, (1.0h - pp.x) * pp.y,         fL, iL, jL, kL, nL);
         fsrEasuSet(dir, len, pp.x * pp.y,                 gL, jL, kL, lL, oL);
 
-        float2 dir2 = dir * dir;
-        float dirR = dir2.x + dir2.y;
-        bool zro = dirR < (1.0 / 32768.0);
-        dirR = rsqrt(max(dirR, 1e-8));
-        dirR = zro ? 1.0 : dirR;
-        dir.x = zro ? 1.0 : dir.x;
+        half2 dir2 = dir * dir;
+        half dirR = dir2.x + dir2.y;
+        bool zro = dirR < (1.0h / 32768.0h);
+        dirR = rsqrt(max(dirR, 1.0h / 32768.0h));
+        dirR = zro ? 1.0h : dirR;
+        dir.x = zro ? 1.0h : dir.x;
         dir *= dirR;
-        len = len * 0.5;
+        len = len * 0.5h;
         len *= len;
-        float stretch = (dir.x * dir.x + dir.y * dir.y) / max(max(abs(dir.x), abs(dir.y)), 1e-5);
-        float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
-        float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
-        float clp = 1.0 / lob;
+        half stretch = (dir.x * dir.x + dir.y * dir.y) / max(max(abs(dir.x), abs(dir.y)), 1e-4h);
+        half2 len2 = half2(1.0h + (stretch - 1.0h) * len, 1.0h - 0.5h * len);
+        half lob = 0.5h + ((1.0h / 4.0h - 0.04h) - 0.5h) * len;
+        half clp = 1.0h / lob;
 
-        float3 mn4 = min(min(f, g), min(j, k));
-        float3 mx4 = max(max(f, g), max(j, k));
-        float3 aC = float3(0.0);
-        float aW = 0.0;
-        fsrEasuTap(aC, aW, float2( 0.0, -1.0) - pp, dir, len2, lob, clp, b);
-        fsrEasuTap(aC, aW, float2( 1.0, -1.0) - pp, dir, len2, lob, clp, c);
-        fsrEasuTap(aC, aW, float2(-1.0,  1.0) - pp, dir, len2, lob, clp, i);
-        fsrEasuTap(aC, aW, float2( 0.0,  1.0) - pp, dir, len2, lob, clp, j);
-        fsrEasuTap(aC, aW, float2( 0.0,  0.0) - pp, dir, len2, lob, clp, f);
-        fsrEasuTap(aC, aW, float2(-1.0,  0.0) - pp, dir, len2, lob, clp, e);
-        fsrEasuTap(aC, aW, float2( 1.0,  1.0) - pp, dir, len2, lob, clp, k);
-        fsrEasuTap(aC, aW, float2( 2.0,  1.0) - pp, dir, len2, lob, clp, l);
-        fsrEasuTap(aC, aW, float2( 2.0,  0.0) - pp, dir, len2, lob, clp, h);
-        fsrEasuTap(aC, aW, float2( 1.0,  0.0) - pp, dir, len2, lob, clp, g);
-        fsrEasuTap(aC, aW, float2( 1.0,  2.0) - pp, dir, len2, lob, clp, oo);
-        fsrEasuTap(aC, aW, float2( 0.0,  2.0) - pp, dir, len2, lob, clp, n);
-        float3 pix = min(mx4, max(mn4, aC / aW));
-        dst.write(float4(pix, 1.0), gid);
+        half3 mn4 = min(min(f, g), min(j, k));
+        half3 mx4 = max(max(f, g), max(j, k));
+        half3 aC = half3(0.0h);
+        half aW = 0.0h;
+        fsrEasuTap(aC, aW, half2( 0.0h, -1.0h) - pp, dir, len2, lob, clp, b);
+        fsrEasuTap(aC, aW, half2( 1.0h, -1.0h) - pp, dir, len2, lob, clp, c);
+        fsrEasuTap(aC, aW, half2(-1.0h,  1.0h) - pp, dir, len2, lob, clp, i);
+        fsrEasuTap(aC, aW, half2( 0.0h,  1.0h) - pp, dir, len2, lob, clp, j);
+        fsrEasuTap(aC, aW, half2( 0.0h,  0.0h) - pp, dir, len2, lob, clp, f);
+        fsrEasuTap(aC, aW, half2(-1.0h,  0.0h) - pp, dir, len2, lob, clp, e);
+        fsrEasuTap(aC, aW, half2( 1.0h,  1.0h) - pp, dir, len2, lob, clp, k);
+        fsrEasuTap(aC, aW, half2( 2.0h,  1.0h) - pp, dir, len2, lob, clp, l);
+        fsrEasuTap(aC, aW, half2( 2.0h,  0.0h) - pp, dir, len2, lob, clp, h);
+        fsrEasuTap(aC, aW, half2( 1.0h,  0.0h) - pp, dir, len2, lob, clp, g);
+        fsrEasuTap(aC, aW, half2( 1.0h,  2.0h) - pp, dir, len2, lob, clp, oo);
+        fsrEasuTap(aC, aW, half2( 0.0h,  2.0h) - pp, dir, len2, lob, clp, n);
+        half3 pix = min(mx4, max(mn4, aC / aW));
+        dst.write(half4(pix, 1.0h), gid);
     }
 
     // ---- AMD FSR 1.0 — RCAS (robust contrast-adaptive sharpening) with FSR_RCAS_DENOISE ----
     // Used inside the final draw. b/d/f/h: up/left/right/down neighbours, e: centre. The result is clamped to
     // the range of those five taps (no halo, no overshoot); the denoise term lowers sharpening where the centre
     // is noise rather than an edge, so macroblocks and mosquito noise are not amplified.
+    static float rcasLuma(float3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
     static float3 dsRcas(float3 b, float3 d, float3 e, float3 f, float3 h, float sharpness) {
-        float bL = fsrLuma(b), dL = fsrLuma(d), eL = fsrLuma(e), fL = fsrLuma(f), hL = fsrLuma(h);
+        float bL = rcasLuma(b), dL = rcasLuma(d), eL = rcasLuma(e), fL = rcasLuma(f), hL = rcasLuma(h);
         float nz = 0.25 * (bL + dL + fL + hL) - eL;
         float range = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
         nz = saturate(abs(nz) / max(range, 1e-5));
