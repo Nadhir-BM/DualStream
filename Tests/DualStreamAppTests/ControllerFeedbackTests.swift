@@ -112,4 +112,11 @@ final class ControllerFeedbackTests: XCTestCase {
         let c = DSHapticsRumbleConverter()
         XCTAssertNil(withHapticUnit(frameIndex: 1, frames: [(30000, 30000)], haptics: false) { c.ingest($0, now: 0) })
     }
+
+    func testTriggerAtRestIsSentAsFullyReleased() {
+        XCTAssertEqual(GameControllerManager.triggerByte(0), 0)
+        XCTAssertEqual(GameControllerManager.triggerByte(0.01), 0)
+        XCTAssertEqual(GameControllerManager.triggerByte(0.05), 12)
+        XCTAssertEqual(GameControllerManager.triggerByte(1), 255)
+    }
 }

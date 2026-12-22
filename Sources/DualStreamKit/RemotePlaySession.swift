@@ -908,8 +908,107 @@ internal final class DSControlChannel: @unchecked Sendable {
 
 // MARK: - High-Precision 125 Hz Gamepad Feedback Loop + Release Tail Burst
 
+/// Controls whose last value is sent again for a while after they change: the history packets are
+/// plain UDP and the periodic state packets carry no button or trigger, so a lost release would
+/// otherwise leave the control held on the console until its next change.
+internal struct DSInputReassertSchedule {
+    enum Control: Equatable {
+        case button(DSGamepadButtons)
+        case l2, r2
+    }
+
+    static let delaysNs: [UInt64] = [
+        20_000_000, 50_000_000, 100_000_000, 200_000_000, 500_000_000, 1_000_000_000
+    ]
+
+    private struct Entry {
+        var control: Control
+        var changedAtNs: UInt64
+        var step = 0
+        var deadlineNs: UInt64 { changedAtNs &+ DSInputReassertSchedule.delaysNs[step] }
+    }
+
+    private var entries: [Entry] = []
+
+    /// Each control has its own delays: a trigger that keeps moving must not hold back the others.
+    /// Buttons are sent again only after a release, triggers after any change (they may stop just above 0).
+    mutating func track(from prev: DSGamepadState, to new: DSGamepadState, nowNs: UInt64) {
+        if prev.buttons != new.buttons {
+            for button in DSFeedbackLoopSender.orderedButtons {
+                let isDown = new.buttons.contains(button)
+                guard prev.buttons.contains(button) != isDown else { continue }
+                entries.removeAll { $0.control == .button(button) }
+                if !isDown { entries.append(Entry(control: .button(button), changedAtNs: nowNs)) }
+            }
+        }
+        if prev.l2Analog != new.l2Analog { restart(.l2, nowNs: nowNs) }
+        if prev.r2Analog != new.r2Analog { restart(.r2, nowNs: nowNs) }
+    }
+
+    private mutating func restart(_ control: Control, nowNs: UInt64) {
+        entries.removeAll { $0.control == control }
+        entries.append(Entry(control: control, changedAtNs: nowNs))
+    }
+
+    var nextDeadlineNs: UInt64? { entries.lazy.map(\.deadlineNs).min() }
+
+    /// Fresh events, with the current values, for every control whose delay has passed.
+    mutating func takeDue(nowNs: UInt64, state: DSGamepadState,
+                          _ push: (DSGamepadWireFormatter.HistoryEvent) -> Void) {
+        guard let next = nextDeadlineNs, nowNs >= next else { return }
+        for i in entries.indices where nowNs >= entries[i].deadlineNs {
+            switch entries[i].control {
+            case .button(let button):
+                if let ev = DSGamepadWireFormatter.HistoryEvent.button(button, value: 0x00) { push(ev) }
+            case .l2: push(.trigger(isRight: false, value: state.l2Analog))
+            case .r2: push(.trigger(isRight: true, value: state.r2Analog))
+            }
+            entries[i].step += 1
+        }
+        entries.removeAll { $0.step >= Self.delaysNs.count }
+    }
+}
+
+/// The last button / trigger / touch events, newest first, as every history packet repeats them.
+/// Each event has its own number and a packet carries the number of its newest one: the console applies
+/// as many events as that number moved. Counting packets instead made it skip every change but the
+/// newest when one controller report held several (a release got lost and the button stayed held).
+internal struct DSInputHistory {
+    static let capacity = 16
+    static let maxEventBytes = 5
+
+    private var events: [DSGamepadWireFormatter.HistoryEvent] = []
+    private var nextNumber: UInt16 = 0
+
+    init() { events.reserveCapacity(Self.capacity + 1) }
+
+    var count: Int { events.count }
+    /// Number of the newest event (the first one ever is 0).
+    var newestNumber: UInt16 { nextNumber &- 1 }
+
+    mutating func push(_ event: DSGamepadWireFormatter.HistoryEvent) {
+        events.insert(event, at: 0)
+        if events.count > Self.capacity { events.removeLast() }
+        nextNumber &+= 1
+    }
+
+    /// Writes the events, newest first, and returns the length (at most `capacity` × `maxEventBytes`).
+    func write(to out: UnsafeMutablePointer<UInt8>) -> Int {
+        var length = 0
+        for ev in events {
+            let n = min(ev.length, Self.maxEventBytes)
+            if n >= 1 { out[length] = ev.bytes.0 }
+            if n >= 2 { out[length + 1] = ev.bytes.1 }
+            if n >= 3 { out[length + 2] = ev.bytes.2 }
+            if n >= 4 { out[length + 3] = ev.bytes.3 }
+            if n >= 5 { out[length + 4] = ev.bytes.4 }
+            length += n
+        }
+        return length
+    }
+}
+
 internal final class DSFeedbackLoopSender: @unchecked Sendable {
-    private static let historyCapacity = 16
     private static let stateIntervalNs: UInt64 = 8_000_000 // 8 ms = 125 Hz continuous motion/sticks
     private static let minStateSpacingNs: UInt64 = 1_000_000
 
@@ -920,14 +1019,12 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private var previousState = DSGamepadState()
     private var latestState = DSGamepadState()
     private var stateSeq: UInt16 = 0
-    private var historySeq: UInt16 = 0
-    private var historyRing: [DSGamepadWireFormatter.HistoryEvent] = []
-    private var releaseResendDeadlinesNs: [UInt64] = []
+    private var history = DSInputHistory()
+    private var reassert = DSInputReassertSchedule()
     private let wake = DispatchSemaphore(value: 0)
 
     init(transport: DSTakionTransport) {
         self.transport = transport
-        self.historyRing.reserveCapacity(Self.historyCapacity)
     }
 
     func start() {
@@ -958,7 +1055,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     }
 
     /// Buttons in the order the console expects their history events (presses after releases).
-    private static let orderedButtons: [DSGamepadButtons] = [
+    static let orderedButtons: [DSGamepadButtons] = [
         .cross, .circle, .square, .triangle,
         .dpadLeft, .dpadRight, .dpadUp, .dpadDown,
         .l1, .r1, .l3, .r3, .options, .share, .touchpad, .psHome
@@ -973,17 +1070,14 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private var stats = DSInputPathStats()
 
     /// History events for every change between two controller states: releases first, then presses,
-    /// then analog triggers and touches. Returns whether a button or trigger went back to rest.
-    @discardableResult
+    /// then analog triggers and touches.
     static func appendHistoryEvents(from prev: DSGamepadState, to new: DSGamepadState,
-                                    _ push: (DSGamepadWireFormatter.HistoryEvent) -> Void) -> Bool {
-        var hadRelease = false
+                                    _ push: (DSGamepadWireFormatter.HistoryEvent) -> Void) {
         let changed = prev.buttons.symmetricDifference(new.buttons)
         if !changed.isEmpty {
             for btn in orderedButtons where changed.contains(btn) && !new.buttons.contains(btn) {
                 if let ev = DSGamepadWireFormatter.HistoryEvent.button(btn, value: 0x00) {
                     push(ev)
-                    hadRelease = true
                 }
             }
             for btn in orderedButtons where changed.contains(btn) && new.buttons.contains(btn) {
@@ -992,11 +1086,9 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         }
         if prev.l2Analog != new.l2Analog {
             push(.trigger(isRight: false, value: new.l2Analog))
-            if new.l2Analog == 0 { hadRelease = true }
         }
         if prev.r2Analog != new.r2Analog {
             push(.trigger(isRight: true, value: new.r2Analog))
-            if new.r2Analog == 0 { hadRelease = true }
         }
         if prev.touch0 != new.touch0 {
             let t = new.touch0.isActive ? new.touch0 : prev.touch0
@@ -1006,7 +1098,6 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             let t = new.touch1.isActive ? new.touch1 : prev.touch1
             push(.touch(active: new.touch1.isActive, pointerID: UInt8(max(0, t.id)), x: new.touch1.x, y: new.touch1.y))
         }
-        return hadRelease
     }
 
     func updateGamepadState(_ newState: DSGamepadState) {
@@ -1017,19 +1108,11 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
         latestState = newState
         inputEventsInWindow += 1
         var pushed = false
-        let hadButtonRelease = Self.appendHistoryEvents(from: prev, to: newState) { ev in
-            pushHistoryLocked(ev)
+        Self.appendHistoryEvents(from: prev, to: newState) { ev in
+            history.push(ev)
             pushed = true
         }
-        if hadButtonRelease {
-            // Re-send the history a few times after a release: a lost UDP datagram must not leave a key held.
-            releaseResendDeadlinesNs = [
-                nowNs &+ 20_000_000,
-                nowNs &+ 50_000_000,
-                nowNs &+ 100_000_000,
-                nowNs &+ 200_000_000
-            ]
-        }
+        reassert.track(from: prev, to: newState, nowNs: nowNs)
         let changed = newState != prev
         lock.unlock()
 
@@ -1042,13 +1125,6 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
 
     func inputStats() -> DSInputPathStats {
         lock.withLock { stats }
-    }
-
-    private func pushHistoryLocked(_ event: DSGamepadWireFormatter.HistoryEvent) {
-        historyRing.insert(event, at: 0)
-        if historyRing.count > Self.historyCapacity {
-            historyRing.removeLast()
-        }
     }
 
     /// Rolls the one-second measurement window (lock held).
@@ -1079,20 +1155,9 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             var seq: UInt16 = 0
 
             lock.lock()
-            if !historyRing.isEmpty {
-                for ev in historyRing {
-                    let n = min(ev.length, 5)
-                    if n >= 1 { out[length] = ev.bytes.0 }
-                    if n >= 2 { out[length + 1] = ev.bytes.1 }
-                    if n >= 3 { out[length + 2] = ev.bytes.2 }
-                    if n >= 4 { out[length + 3] = ev.bytes.3 }
-                    if n >= 5 { out[length + 4] = ev.bytes.4 }
-                    length += n
-                }
-                count = UInt8(historyRing.count)
-                seq = historySeq
-                historySeq &+= 1
-            }
+            length = history.write(to: out)
+            count = UInt8(history.count)
+            seq = history.newestNumber
             lock.unlock()
 
             guard count > 0 else { return }
@@ -1125,8 +1190,8 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             let curState = latestState
             var dueHistoryTail = false
             let nowNs = DispatchTime.now().uptimeNanoseconds
-            if let firstDeadline = releaseResendDeadlinesNs.first, nowNs >= firstDeadline {
-                releaseResendDeadlinesNs.removeFirst()
+            reassert.takeDue(nowNs: nowNs, state: curState) { ev in
+                history.push(ev)
                 dueHistoryTail = true
             }
             let sSeq: UInt16
@@ -1141,12 +1206,12 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             } else {
                 sSeq = 0
             }
-            // Next wake-up: the next 125 Hz tick, the next release re-send, or a state change (signal).
+            // Next wake-up: the next 125 Hz tick, the next re-send, or a state change (signal).
             var waitNs = shouldSendState ? Self.stateIntervalNs : Self.stateIntervalNs - min(sinceLast, Self.stateIntervalNs)
             if !shouldSendState && curState != previousState {
                 waitNs = min(waitNs, Self.minStateSpacingNs - min(sinceLast, Self.minStateSpacingNs))
             }
-            if let next = releaseResendDeadlinesNs.first {
+            if let next = reassert.nextDeadlineNs {
                 waitNs = min(waitNs, next > nowNs ? next - nowNs : 0)
             }
             lock.unlock()

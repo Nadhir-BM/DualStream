@@ -324,6 +324,7 @@ public final class AppState: ObservableObject {
                 if SettingsStore.StoredPreferences.networkIsWired != wired {
                     // Wi-Fi ⇄ Ethernet: the jitter buffer follows the connection (Performances › Automatique).
                     SettingsStore.StoredPreferences.networkIsWired = wired
+                    self.updateLayerPacing(self.settings.preferences.frameEnhancement)
                     if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
                         presenter.configure(self.settings.preferences.frameEnhancement)
                     }
@@ -407,11 +408,17 @@ public final class AppState: ObservableObject {
             powerManager.setPreventDisplaySleep(prefs.preventMacSleepDuringStream)
         }
         // Image options apply live: no reconnection needed (stream resolution / bitrate excepted).
+        if changes.presentation { updateLayerPacing(prefs.frameEnhancement) }
         if changes.presentation, usesEnhancedPresentation, let presenter = enhancedPresenter {
             presenter.displayMode = prefs.displayMode
             presenter.configure(prefs.frameEnhancement)
             presenter.setNeedsRedraw()
         }
+    }
+
+    /// HDR10 frames do not go through the Metal presenter: their jitter buffer is set on the renderer.
+    private func updateLayerPacing(_ enhancement: FrameEnhancementSettings) {
+        videoRenderer.updateLayerPacing(lowLatency: enhancement.lowLatency, strongPacing: enhancement.strongPacing)
     }
 
     private static func syncPortMap(from entries: [ManualConsoleEntry]) {
@@ -2041,6 +2048,8 @@ public final class AppState: ObservableObject {
     /// HDR10 keeps the native AVSampleBufferDisplayLayer path (EDR tone mapping).
     private func configureEnhancedPresentation(profile: DSVideoEncodingProfile) {
         let enhancement = settings.preferences.frameEnhancement
+        videoRenderer.configureLayerPacing(streamFPS: profile.frameRate.rawValue, lowLatency: enhancement.lowLatency,
+                                           strongPacing: enhancement.strongPacing)
         guard profile.codec != .hevcHDR10 else {
             videoRenderer.metalPresenter = nil
             usesEnhancedPresentation = false

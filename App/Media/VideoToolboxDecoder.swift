@@ -22,6 +22,52 @@ public struct VideoStreamStats: Sendable, Equatable {
     public var colorDescription: String = ""
 }
 
+/// Presentation times for the frames given to `AVSampleBufferDisplayLayer` (HDR10): evenly spaced, one
+/// stream period apart, and just far enough ahead to absorb the arrival jitter measured on this network.
+struct SampleBufferTimeline {
+    /// Same smoothed clock and jitter buffer as the Metal path. The layer picks the refresh by itself, so
+    /// times are not snapped to a refresh grid here (1 ms grid).
+    private var pacer: FramePacer<Void>
+    private var appliedDelay: CFTimeInterval?
+    private var lastTime: CFTimeInterval?
+
+    /// Time the layer needs between receiving a frame and showing it.
+    static let layerLead: CFTimeInterval = 0.004
+    /// Most the delay goes down per frame, so that spacing stays even while it does.
+    static let delayStepDown: CFTimeInterval = 0.0005
+
+    init(streamFPS: Int = 60, lowLatency: Bool = false, strongPacing: Bool = true) {
+        pacer = FramePacer(nominalInterval: 1.0 / Double(max(streamFPS, 1)))
+        pacer.refreshPeriod = 0.001
+        pacer.leadTime = Self.layerLead
+        setLimits(lowLatency: lowLatency, strongPacing: strongPacing)
+    }
+
+    mutating func setLimits(lowLatency: Bool, strongPacing: Bool) {
+        pacer.applyLimits(lowLatency: lowLatency, strongPacing: strongPacing)
+    }
+
+    mutating func reset() {
+        pacer.reset()
+        appliedDelay = nil
+        lastTime = nil
+    }
+
+    /// Time to show the frame arriving `now`. `slots` = 1 + frames missing just before it.
+    mutating func presentationTime(arrival now: CFTimeInterval, slots: Int) -> CFTimeInterval {
+        let (previous, current) = pacer.slot(forArrival: now, slots: slots)
+        pacer.enqueue([()], previous: previous, current: current, now: now)
+        // Only the times are used: the layer holds the frames.
+        _ = pacer.select(target: .greatestFiniteMagnitude)
+        let delay = max(pacer.delay, (appliedDelay ?? 0) - Self.delayStepDown)
+        appliedDelay = delay
+        // Later than planned: show it at once. Times always go forward.
+        let time = max(current + delay, now + 0.001, (lastTime ?? 0) + 0.001)
+        lastTime = time
+        return time
+    }
+}
+
 /// Parses Annex-B H.264/HEVC byte streams with a zero-allocation C/memchr scanner,
 /// decodes frames on a dedicated hardware VTDecompressionSession (Apple Silicon Media Engine),
 /// and presents zero-copy IOSurface buffers via AVSampleBufferDisplayLayer.
@@ -29,8 +75,41 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private weak var _displayLayer: AVSampleBufferDisplayLayer?
     public var displayLayer: AVSampleBufferDisplayLayer? {
         get { presenterLock.lock(); defer { presenterLock.unlock() }; return _displayLayer }
-        set { presenterLock.lock(); _displayLayer = newValue; presenterLock.unlock() }
+        set {
+            if let newValue { Self.runOnHostClock(newValue) }
+            presenterLock.lock(); _displayLayer = newValue; presenterLock.unlock()
+        }
     }
+
+    /// Presentation times of the layer path (guarded by `lock`).
+    private var timeline = SampleBufferTimeline()
+
+    /// Call before a stream starts: received FPS and jitter-buffer settings for the layer path (HDR10).
+    func configureLayerPacing(streamFPS: Int, lowLatency: Bool, strongPacing: Bool) {
+        lock.lock()
+        timeline = SampleBufferTimeline(streamFPS: streamFPS, lowLatency: lowLatency, strongPacing: strongPacing)
+        lock.unlock()
+    }
+
+    /// Same settings, changed during a stream.
+    func updateLayerPacing(lowLatency: Bool, strongPacing: Bool) {
+        lock.lock()
+        timeline.setLimits(lowLatency: lowLatency, strongPacing: strongPacing)
+        lock.unlock()
+    }
+
+    /// The layer shows each frame at its presentation time, read on the Mac's host clock.
+    static func runOnHostClock(_ layer: AVSampleBufferDisplayLayer) {
+        guard layer.controlTimebase == nil else { return }
+        let clock = CMClockGetHostTimeClock()
+        var timebase: CMTimebase?
+        guard CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault, sourceClock: clock, timebaseOut: &timebase) == noErr,
+              let timebase else { return }
+        let now = CMClockGetTime(clock)
+        guard CMTimebaseSetRateAndAnchorTime(timebase, rate: 1, anchorTime: now, immediateSourceTime: now) == noErr else { return }
+        layer.controlTimebase = timebase
+    }
+
     public var onStatsUpdated: ((VideoStreamStats) -> Void)?
     public var onRequestIDR: (() -> Void)?
 
@@ -146,6 +225,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         lastColorDescription = nil
         fpsWindowStart = CFAbsoluteTimeGetCurrent()
         emaDecodeMs = 0
+        timeline.reset()
         lock.unlock()
 
         decodeQueue.async { [weak self] in
@@ -484,7 +564,14 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             outFormat = created
         }
 
-        let pts = CMClockGetTime(CMClockGetHostTimeClock())
+        // Showing frames as they arrive puts all the network jitter on screen: space them evenly instead.
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        lock.lock()
+        let showAt = timeline.presentationTime(arrival: now.seconds, slots: slots)
+        lock.unlock()
+        let pts = CMTime(seconds: showAt, preferredTimescale: 1_000_000_000)
+        let layer = displayLayer
+        let isTimed = layer?.controlTimebase != nil
         var timing = CMSampleTimingInfo(
             duration: .invalid,
             presentationTimeStamp: pts,
@@ -503,12 +590,12 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         )
         guard sbStatus == noErr, let outSampleBuffer else { return }
 
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(outSampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
+        if !isTimed, let attachments = CMSampleBufferGetSampleAttachmentsArray(outSampleBuffer, createIfNecessary: true) as? [NSMutableDictionary],
            let dict = attachments.first {
             dict[kCMSampleAttachmentKey_DisplayImmediately as String] = kCFBooleanTrue
         }
 
-        enqueueSampleBuffer(outSampleBuffer)
+        if let layer { enqueueSampleBuffer(outSampleBuffer, on: layer) }
     }
 
     private func ensureVTSession(
@@ -785,8 +872,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         return sampleBuffer
     }
 
-    private func enqueueSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
-        guard let layer = displayLayer else { return }
+    private func enqueueSampleBuffer(_ sampleBuffer: CMSampleBuffer, on layer: AVSampleBufferDisplayLayer) {
         if #available(macOS 14.0, *) {
             let renderer = layer.sampleBufferRenderer
             if renderer.status == .failed {

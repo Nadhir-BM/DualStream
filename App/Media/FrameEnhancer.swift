@@ -278,7 +278,7 @@ public enum OutputResolution: String, Codable, CaseIterable, Identifiable, Senda
 public struct FrameEnhancementSettings: Equatable, Sendable {
     public var upscaler: VideoUpscaler = .off
     public var frameGeneration: FrameGenerationMode = .off
-    /// Desired displayed FPS (0 = as many as the screen allows).
+    /// Desired displayed FPS (0 = automatic: the received FPS, or as many as the screen allows with frame generation).
     public var targetDisplayFPS: Int = 0
     public var sharpness: Float = 0.8
     /// Jitter buffer: true = ~99.5 % of frames perfectly on time (a little more latency), false = lower latency.
@@ -325,6 +325,19 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
         // ones (×4 at 30 FPS: 25 ms, ×2: 17 ms). Predicted frames add no wait: low latency keeps their count.
         let techCap = (streamFPS >= 50 || (lowLatency && !predicts)) ? 2 : frameGeneration.maxMultiplier
         return max(1, min(wanted, techCap))
+    }
+
+    /// Refresh rate asked for the video. Automatic follows the pictures there are to show: asking a 120 Hz
+    /// screen for 120 Hz with 60 received pictures leaves each one two refreshes to hit exactly.
+    /// Never under 60 Hz: with 30 received pictures, a slower clock would only make each one wait longer.
+    /// A screen that cannot divide down to that rate (75, 100, 144 Hz…) keeps its own: macOS would pick a slower one.
+    func displayRate(streamFPS: Int, screenMaxFPS: Int) -> Int {
+        let screen = max(screenMaxFPS, 30)
+        if targetDisplayFPS > 0 { return min(targetDisplayFPS, screen) }
+        let shown = max(60, streamFPS * frameMultiplier(streamFPS: streamFPS, screenMaxFPS: screen))
+        guard shown < screen else { return screen }
+        let ratio = Double(screen) / Double(shown)
+        return abs(ratio - ratio.rounded()) < 0.03 ? shown : screen
     }
 
     /// Size the upscaler renders at, for a `source` stream shown in a `viewport` (both in pixels).
@@ -1416,6 +1429,17 @@ struct FramePacer<Payload> {
         groupsSinceEvaluation = 0
     }
 
+    /// Jitter-buffer limits for the chosen latency / smoothness settings.
+    mutating func applyLimits(lowLatency: Bool, strongPacing: Bool) {
+        if lowLatency {
+            coverage = MetalVideoPresenter.lowLatencyCoverage
+            maxDelay = MetalVideoPresenter.lowLatencyMaxDelay(nominalInterval: nominalInterval)
+        } else {
+            coverage = strongPacing ? 0.995 : 0.97
+            maxDelay = 0.12
+        }
+    }
+
     /// First presentation time at or after `t`.
     private func vsync(after t: CFTimeInterval) -> CFTimeInterval {
         let p = max(refreshPeriod, 0.001)
@@ -2011,6 +2035,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             pacer.nominalInterval = 1.0 / Double(max(newValue, 1))
             applyPacingLimitsLocked()
             os_unfair_lock_unlock(lock)
+            updateDisplayLinkRate()
         }
     }
 
@@ -2021,13 +2046,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     static func lowLatencyMaxDelay(nominalInterval: CFTimeInterval) -> CFTimeInterval { 0.03 + 1.5 * nominalInterval }
 
     private func applyPacingLimitsLocked() {
-        if _settings.lowLatency {
-            pacer.coverage = Self.lowLatencyCoverage
-            pacer.maxDelay = Self.lowLatencyMaxDelay(nominalInterval: pacer.nominalInterval)
-        } else {
-            pacer.coverage = _settings.strongPacing ? 0.995 : 0.97
-            pacer.maxDelay = 0.12
-        }
+        pacer.applyLimits(lowLatency: _settings.lowLatency, strongPacing: _settings.strongPacing)
     }
 
     private var _screenMaxFPS: Int = 60
@@ -2238,9 +2257,9 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         let link = displayLink
         let s = _settings
         let maxFPS = Float(max(_screenMaxFPS, 30))
+        let target = Float(s.displayRate(streamFPS: _streamFPS, screenMaxFPS: _screenMaxFPS))
         os_unfair_lock_unlock(lock)
         guard let link else { return }
-        let target = Float(s.targetDisplayFPS > 0 ? min(Float(s.targetDisplayFPS), maxFPS) : maxFPS)
         link.setRate(target, maxFPS)
     }
 
@@ -2257,6 +2276,10 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         }
         lastTarget = linkTarget
         scheduler.updatePeriod(linkTarget - timestamp)
+        // The rate itself changed (120 → 60 Hz): the measurement above takes that for skipped callbacks.
+        if abs(scheduler.period - pacer.refreshPeriod) > pacer.refreshPeriod * 0.25 {
+            pacer.refreshPeriod = scheduler.period
+        }
         let leadUsed = Self.forcedLead ?? scheduler.lead
         if scheduler.takeDrainRequest() {
             // Leave this refresh without a new picture: drains a standing queue (see the scheduler).

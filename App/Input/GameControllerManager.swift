@@ -330,6 +330,13 @@ public final class GameControllerManager: ObservableObject {
         DualSenseTriggerEffect(mode: type, data: data).apply(to: trigger)
     }
 
+    /// Trigger travel (0…1) as sent to the console. A released trigger can rest slightly above 0:
+    /// under 3 % of the travel it counts as fully released.
+    nonisolated static func triggerByte(_ value: Float) -> UInt8 {
+        let byte = UInt8(max(0, min(255, value * 255.0)))
+        return byte < 8 ? 0 : byte
+    }
+
     nonisolated static func readState(from controller: GCController) -> DSGamepadState {
         var state = DSGamepadState()
 
@@ -373,8 +380,8 @@ public final class GameControllerManager: ObservableObject {
         }
 
         state.buttons = buttons
-        state.l2Analog = UInt8(max(0, min(255, gp.leftTrigger.value * 255.0)))
-        state.r2Analog = UInt8(max(0, min(255, gp.rightTrigger.value * 255.0)))
+        state.l2Analog = triggerByte(gp.leftTrigger.value)
+        state.r2Analog = triggerByte(gp.rightTrigger.value)
 
         state.leftStickX = Int16(max(-32767, min(32767, gp.leftThumbstick.xAxis.value * 32767.0)))
         state.leftStickY = Int16(max(-32767, min(32767, -gp.leftThumbstick.yAxis.value * 32767.0)))

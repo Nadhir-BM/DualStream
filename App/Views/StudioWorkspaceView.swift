@@ -1999,9 +1999,10 @@ public struct StudioWorkspaceView: View {
 
             Picker("FPS affichés sur le Mac", selection: $appState.settings.preferences.targetDisplayFPS) {
                 ForEach(displayFPSChoices, id: \.self) { value in
-                    Text(value == 0 ? L("Maximum de l'écran (%ld Hz)", maxHz) : "\(value) FPS").tag(value)
+                    Text(value == 0 ? L("Automatique (recommandé)") : "\(value) FPS").tag(value)
                 }
             }
+            caption(L("Automatique : s'accorde aux FPS reçus. Avec la génération d'images, monte jusqu'au maximum de l'écran (%ld Hz).", maxHz))
 
             Picker("Génération d'images", selection: $appState.settings.preferences.frameGeneration) {
                 ForEach(FrameGenerationMode.allCases) { mode in

@@ -158,7 +158,7 @@
 "Câble Ethernet" = "Ethernet cable";
 "30 FPS (moins de débit, idéal en Wi-Fi)" = "30 FPS (less bandwidth, ideal on Wi-Fi)";
 "60 FPS (recommandé)" = "60 FPS (recommended)";
-"Maximum de l'écran (%ld Hz)" = "Display maximum (%ld Hz)";
+"Automatique : s'accorde aux FPS reçus. Avec la génération d'images, monte jusqu'au maximum de l'écran (%ld Hz)." = "Automatic: matches the received FPS. With frame generation, goes up to the display maximum (%ld Hz).";
 "Apple Frame Generation nécessite macOS 26 sur un Mac Apple Silicon. Choisissez DualStream Motion Flow, qui fonctionne sur tous les Mac." = "Apple Frame Generation needs macOS 26 on an Apple silicon Mac. Choose DualStream Motion Flow, which works on every Mac.";
 "Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus)." = "Keeps a small buffer to absorb Wi-Fi and frame generation variations: perfectly even picture (≈ 10 to 20 ms more latency).";
 "Latence minimale : quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs." = "Lowest latency: some frames may stay on screen a little longer when the Wi-Fi varies. Ideal for competitive games.";
