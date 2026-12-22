@@ -2716,9 +2716,10 @@ private final class GenerationResult: @unchecked Sendable {
 /// 1. luma pyramid (1/2 → 1/16) of both frames,
 /// 2. global camera motion search, then coarse-to-fine *bilateral* block matching: the motion vector is searched through the in-between
 ///    position (prev at x − v/2, cur at x + v/2), so the interpolated frame has no holes,
-/// 3. 3×3 vector median, then a per-pixel choice among neighbouring vectors (sharp motion edges),
-/// 4. per-pixel motion-compensated blend with occlusion fallback (zero motion is one of the
-///    per-pixel candidates, so the game's HUD and still areas are reproduced exactly).
+/// 3. 3×3 vector median, then a per-pixel choice among neighbouring vectors, the camera motion and no motion
+///    (sharp motion edges, HUD and still areas reproduced exactly), then a vector median of that choice,
+/// 4. per-pixel motion-compensated blend, resampled with a sharp filter. Parts entering or leaving the screen come
+///    from the one frame that shows them; across a scene change the old scene is repeated, never mixed.
 final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private let images: MetalImagePipeline
     private let device: MTLDevice
@@ -2729,6 +2730,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private let medianPipeline: MTLComputePipelineState
     private let compositePipeline: MTLComputePipelineState
     private let selectPipeline: MTLComputePipelineState
+    private let cleanPipeline: MTLComputePipelineState
+    /// Per-pixel motion, half resolution: as chosen, then without its stray vectors.
+    private let rawPixelFlow: MTLTexture
     private let pixelFlow: MTLTexture
     private let width: Int
     private let height: Int
@@ -2755,6 +2759,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private let globalCosts: MTLBuffer
     private let globalVector: MTLBuffer
     private let globalCoarseVector: MTLBuffer
+    private let sceneCutPipeline: MTLComputePipelineState
+    /// Share of the coarse blocks that match nothing in the other frame (0…1).
+    private let sceneCut: MTLBuffer
 
     /// Motion Predict (beta): frames are extrapolated past `current` instead of interpolated before it.
     let predictive: Bool
@@ -2793,6 +2800,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         guard let luma = make("dsFlowLumaFromRGB"), let down = make("dsFlowDown2"), let search = make("dsFlowSearch"),
               let median = make("dsFlowMedian"), let composite = make("dsFlowComposite"), let select = make("dsFlowSelect"),
               let gCost = make("dsFlowGlobalCost"), let gPick = make("dsFlowGlobalPick"),
+              let cutPipeline = make("dsFlowSceneCut"), let clean = make("dsFlowClean"),
+              let cutBuffer = device.makeBuffer(length: 16, options: .storageModePrivate),
               let predict = make("dsPredictComposite"), let predError = make("dsPredictError"),
               let gCosts = device.makeBuffer(length: 4 * 64 * 64, options: .storageModePrivate),
               let gVec = device.makeBuffer(length: 8, options: .storageModeShared),
@@ -2814,6 +2823,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         self.globalCosts = gCosts
         self.globalVector = gVec
         self.globalCoarseVector = gCoarse
+        self.sceneCutPipeline = cutPipeline
+        self.cleanPipeline = clean
+        self.sceneCut = cutBuffer
         self.predictive = predictive
         self.predictPipeline = predict
         self.errorPipeline = predError
@@ -2838,7 +2850,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         func tex(_ w: Int, _ h: Int, _ f: MTLPixelFormat) -> MTLTexture? {
             images.makeTexture(width: w, height: h, format: f, usage: [.shaderRead, .shaderWrite])
         }
-        guard let pr = tex(width, height, .rgba16Float), let cr = tex(width, height, .rgba16Float) else { return nil }
+        // 10 bits per channel: more than the stream has, half the memory traffic of 16-bit floats.
+        guard let pr = tex(width, height, .rgb10a2Unorm), let cr = tex(width, height, .rgb10a2Unorm) else { return nil }
         prevRGB = pr
         curRGB = cr
         var pl: [MTLTexture] = [], cl: [MTLTexture] = [], fl: [MTLTexture] = []
@@ -2851,8 +2864,10 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         curLuma = cl
         flows = fl
         guard let sm = tex(fl[0].width, fl[0].height, .rgba16Float),
-              let pf = tex(lv[0].width, lv[0].height, .rg16Float) else { return nil }
+              let rf = tex(lv[0].width, lv[0].height, .rgba16Float),
+              let pf = tex(lv[0].width, lv[0].height, .rgba16Float) else { return nil }
         smoothedFlow = sm
+        rawPixelFlow = rf
         pixelFlow = pf
 
         let attrs: [String: Any] = [
@@ -2949,6 +2964,13 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             enc.dispatchThreadgroups(MTLSize(width: flow.width, height: flow.height, depth: 1),
                                      threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
         }
+        // Scene change between the two frames (read by the composite of the same command buffer).
+        if !predictive {
+            enc.setComputePipelineState(sceneCutPipeline)
+            enc.setTexture(flows[levels.count - 1], index: 0)
+            enc.setBuffer(sceneCut, offset: 0, index: 0)
+            enc.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+        }
         // 4. Vector median.
         enc.setComputePipelineState(medianPipeline)
         enc.setTexture(flows[0], index: 0)
@@ -2961,9 +2983,17 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         enc.setTexture(curLuma[0], index: 1)
         enc.setTexture(flows[0], index: 2)
         enc.setTexture(smoothedFlow, index: 3)
-        enc.setTexture(pixelFlow, index: 4)
+        enc.setTexture(rawPixelFlow, index: 4)
         enc.setBytes(&bs, length: 4, index: 0)
+        var cameraScale = exp2(Float(globalLevel))
+        enc.setBuffer(globalVector, offset: 0, index: 1)
+        enc.setBytes(&cameraScale, length: 4, index: 2)
         dispatch(enc, selectPipeline, pixelFlow.width, pixelFlow.height)
+
+        enc.setComputePipelineState(cleanPipeline)
+        enc.setTexture(rawPixelFlow, index: 0)
+        enc.setTexture(pixelFlow, index: 1)
+        dispatch(enc, cleanPipeline, pixelFlow.width, pixelFlow.height)
 
         hasFlow = true
         // 6. One composite per in-between (or, predicting, per following) frame.
@@ -2996,6 +3026,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 enc.setTexture(pixelFlow, index: 2)
                 enc.setTexture(outTex, index: 3)
                 enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+                enc.setBuffer(sceneCut, offset: 0, index: 1)
                 dispatch(enc, compositePipeline, width, height)
             }
             outputs.append(pb)
@@ -3233,6 +3264,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         float2 best = float2(0.0);
         DS_PICK(c, cand);
 
+        // Already matching to within the codec's noise (still picture, plain area): nothing to refine.
+        if (bestCost < 0.002) { if (lane == 0) outFlow.write(float4(best, bestCost, 0.0), block); return; }
+
         // Stage 2: integer refinement around the winner (up to 81 offsets, 32 per pass).
         float2 center = best;
         int side = 2 * p.radius + 1;
@@ -3259,6 +3293,15 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             float cc = INF;
             if (lane < 9 && lane != 4) {
                 v = center + 0.5 * float2(float(lane % 3) - 1.0, float(lane / 3) - 1.0);
+                cc = dsFlowCost(prevL, curL, origin, p.blockSize, v) + p.lambda * length(v - anchor);
+            }
+            DS_PICK(cc, v);
+            // Quarter-pixel step: slow pans, zooms and rotations rarely move by whole half-pixels.
+            center = best;
+            v = center;
+            cc = INF;
+            if (lane < 9 && lane != 4) {
+                v = center + 0.25 * float2(float(lane % 3) - 1.0, float(lane / 3) - 1.0);
                 cc = dsFlowCost(prevL, curL, origin, p.blockSize, v) + p.lambda * length(v - anchor);
             }
             DS_PICK(cc, v);
@@ -3291,46 +3334,106 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         dst.write(float4(xs[4], ys[4], 0.0, 0.0), gid);
     }
 
+    // Scene change: on the coarsest level, most blocks find no match anywhere near. One thread reads the
+    // few hundred blocks. cut[0] = 1 when the two frames do not belong to the same scene.
+    kernel void dsFlowSceneCut(texture2d<float, access::read> coarse [[texture(0)]],
+                               device float *cut [[buffer(0)]],
+                               uint tid [[thread_position_in_grid]]) {
+        if (tid != 0) return;
+        uint w = coarse.get_width(), h = coarse.get_height();
+        uint bad = 0;
+        for (uint y = 0; y < h; y++) {
+            for (uint x = 0; x < w; x++) { bad += coarse.read(uint2(x, y)).z > 0.045 ? 1 : 0; }
+        }
+        cut[0] = float(bad) / float(max(w * h, 1u));
+    }
+
     // Per-pixel vector choice (half resolution): each pixel keeps, among the 4 nearest block vectors,
-    // the median vector and zero motion, the one that best matches prev/cur around it.
+    // the median vector, the camera motion and zero motion, the one that best matches prev/cur around it.
     // Block vectors are unreliable in flat areas; this stops them from bleeding onto edges and text.
+    // z: which frame has this part of the picture. 0.5: both, 0: only the previous one (it leaves the screen),
+    // 1: only the current one (it enters the screen).
     kernel void dsFlowSelect(texture2d<float, access::sample> prevL [[texture(0)]],
                              texture2d<float, access::sample> curL [[texture(1)]],
                              texture2d<float, access::read> blockFlow [[texture(2)]],
                              texture2d<float, access::read> medianFlow [[texture(3)]],
                              texture2d<float, access::write> outFlow [[texture(4)]],
                              constant int &blockSize [[buffer(0)]],
+                             device const float2 *global [[buffer(1)]],
+                             constant float &globalScale [[buffer(2)]],
                              uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= outFlow.get_width() || gid.y >= outFlow.get_height()) return;
         constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        float2 size = float2(prevL.get_width(), prevL.get_height());
         float2 pos = float2(gid) + 0.5;
         // The 4 blocks whose centres surround this pixel.
         float2 bf = pos / float(blockSize) - 0.5;
         int2 b0 = int2(floor(bf));
         int2 maxB = int2(blockFlow.get_width() - 1, blockFlow.get_height() - 1);
-        float2 cand[6];
-        cand[0] = float2(0.0);
-        cand[1] = medianFlow.read(uint2(clamp(int2(round(bf)), int2(0), maxB))).xy;
-        cand[2] = blockFlow.read(uint2(clamp(b0, int2(0), maxB))).xy;
-        cand[3] = blockFlow.read(uint2(clamp(b0 + int2(1, 0), int2(0), maxB))).xy;
-        cand[4] = blockFlow.read(uint2(clamp(b0 + int2(0, 1), int2(0), maxB))).xy;
-        cand[5] = blockFlow.read(uint2(clamp(b0 + int2(1, 1), int2(0), maxB))).xy;
+        float2 camera = global[0] * globalScale;
+        // From the most to the least trusted: a flat area looks the same under any vector, a real match must
+        // beat the more trusted ones clearly. Otherwise letters and thin lines vanish between two flat samples.
+        float2 cand[7];
+        cand[0] = medianFlow.read(uint2(clamp(int2(round(bf)), int2(0), maxB))).xy;
+        cand[1] = camera;
+        cand[2] = float2(0.0);
+        cand[3] = blockFlow.read(uint2(clamp(b0, int2(0), maxB))).xy;
+        cand[4] = blockFlow.read(uint2(clamp(b0 + int2(1, 0), int2(0), maxB))).xy;
+        cand[5] = blockFlow.read(uint2(clamp(b0 + int2(0, 1), int2(0), maxB))).xy;
+        cand[6] = blockFlow.read(uint2(clamp(b0 + int2(1, 1), int2(0), maxB))).xy;
+        // A 5-tap cross and, lighter, a ring 4.5 pixels around it.
+        const float2 taps[13] = { float2(0, 0), float2(-1.5, 0), float2(1.5, 0), float2(0, -1.5), float2(0, 1.5),
+                                  float2(4.5, 0), float2(-4.5, 0), float2(0, 4.5), float2(0, -4.5),
+                                  float2(3.15, 3.15), float2(-3.15, 3.15), float2(3.15, -3.15), float2(-3.15, -3.15) };
         float bestCost = 1e9;
-        float2 best = cand[1];
-        for (int i = 0; i < 6; i++) {
+        float2 best = cand[0];
+        for (int i = 0; i < 7; i++) {
+            // Neighbouring blocks mostly share their vector: each one is tried once.
+            bool seen = false;
+            for (int j = 0; j < i; j++) seen = seen || all(cand[i] == cand[j]);
+            if (seen) continue;
             float2 h = 0.5 * cand[i];
-            float c = 0.0;
-            // 5-tap cross window.
-            const float2 taps[5] = { float2(0, 0), float2(-1.5, 0), float2(1.5, 0), float2(0, -1.5), float2(0, 1.5) };
-            for (int k = 0; k < 5; k++) {
+            float c = i == 0 ? 0.0 : (i == 1 ? 0.004 : 0.02);
+            for (int k = 0; k < 13 && c < bestCost; k++) {
                 float2 q = pos + taps[k];
-                c += abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r);
+                c += (k < 5 ? 1.7 : 0.56) * abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r);
             }
-            // Ties (flat areas) go to the smooth median vector, then to zero motion.
-            c += (i == 1) ? 0.0 : 0.0012;
             if (c < bestCost) { bestCost = c; best = cand[i]; }
         }
-        outFlow.write(float4(best, 0.0, 0.0), gid);
+        float side = 0.5;
+        // Leaving or entering the screen: only one of the two frames has it.
+        float2 a = pos - 0.5 * best, b = pos + 0.5 * best;
+        bool inA = all(a >= 0.0) && all(a <= size), inB = all(b >= 0.0) && all(b <= size);
+        float2 ga = pos - 0.5 * camera, gb = pos + 0.5 * camera;
+        bool gInA = all(ga >= 0.0) && all(ga <= size), gInB = all(gb >= 0.0) && all(gb <= size);
+        if (bestCost > 0.3 && gInA != gInB) { best = camera; side = gInA ? 0.0 : 1.0; }
+        else if (inA != inB) side = inA ? 0.0 : 1.0;
+        outFlow.write(float4(best, side, 0.0), gid);
+    }
+
+    // Vector median (3x3) of the per-pixel field: a stray pixel takes the motion of its neighbourhood, real
+    // motion edges stay where they are.
+    kernel void dsFlowClean(texture2d<float, access::read> src [[texture(0)]],
+                            texture2d<float, access::write> dst [[texture(1)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+        int2 maxC = int2(src.get_width() - 1, src.get_height() - 1);
+        float4 n[9];
+        bool same = true;
+        for (int i = 0; i < 9; i++) {
+            n[i] = src.read(uint2(clamp(int2(gid) + int2(i % 3 - 1, i / 3 - 1), int2(0), maxC)));
+            same = same && all(n[i].xyz == n[0].xyz);
+        }
+        float4 best = n[4];
+        if (!same) {
+            float bestD = 1e9;
+            for (int i = 0; i < 9; i++) {
+                float d = i == 4 ? -0.01 : 0.0;
+                for (int j = 0; j < 9; j++) d += min(distance(n[i].xy, n[j].xy), 4.0);
+                if (d < bestD) { bestD = d; best = n[i]; }
+            }
+        }
+        dst.write(best, gid);
     }
 
     // Motion Predict: the frame `t` source intervals past the current one, the current frame's content moved
@@ -3403,29 +3506,60 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         }
     }
 
+    // Catmull-Rom in 5 bilinear taps (corners left out), clamped to the 4 nearest texels: generated frames stay
+    // as sharp as the game's, a soft frame between two sharp ones would flicker.
+    static float3 dsFlowSharp(texture2d<float, access::sample> tex, float2 p) {
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        float2 c = floor(p - 0.5) + 0.5;
+        float2 f = p - c;
+        float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+        float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+        float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+        float2 w3 = f * f * (-0.5 + 0.5 * f);
+        float2 w12 = w1 + w2;
+        float2 t12 = c + w2 / w12;
+        float3 centre = tex.sample(ps, t12).rgb;
+        float4 sum = float4(centre, 1.0) * (w12.x * w12.y);
+        sum += float4(tex.sample(ps, float2(t12.x, c.y - 1.0)).rgb, 1.0) * (w12.x * w0.y);
+        sum += float4(tex.sample(ps, float2(t12.x, c.y + 2.0)).rgb, 1.0) * (w12.x * w3.y);
+        sum += float4(tex.sample(ps, float2(c.x - 1.0, t12.y)).rgb, 1.0) * (w0.x * w12.y);
+        sum += float4(tex.sample(ps, float2(c.x + 2.0, t12.y)).rgb, 1.0) * (w3.x * w12.y);
+        return saturate(sum.rgb / sum.w);
+    }
+
     // Motion-compensated in-between frame at phase t.
     kernel void dsFlowComposite(texture2d<float, access::sample> prevRGB [[texture(0)]],
                                 texture2d<float, access::sample> curRGB [[texture(1)]],
                                 texture2d<float, access::sample> flow [[texture(2)]],
                                 texture2d<float, access::write> outTex [[texture(3)]],
                                 constant float4 &params [[buffer(0)]],
+                                device const float *cut [[buffer(1)]],
                                 uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
-        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        // Scene change: the old scene stays until the new one arrives, nothing is mixed.
+        if (cut[0] > 0.5) { outTex.write(float4(prevRGB.read(gid).rgb, 1.0), gid); return; }
         constexpr sampler nn(coord::normalized, filter::nearest, address::clamp_to_edge);
         float2 size = float2(outTex.get_width(), outTex.get_height());
         float2 pos = float2(gid) + 0.5;
         float t = params.x;
-        // Per-pixel vectors (zero motion included, so the HUD and still areas stay sharp).
-        float2 v = flow.sample(nn, pos / size).xy * params.y;
+        // Per-pixel vectors (zero motion included, so the HUD and still areas stay sharp). They are measured
+        // halfway between the frames: at another phase, look for the halfway point this pixel passes through.
+        float3 f = flow.sample(nn, pos / size).xyz;
+        if (abs(t - 0.5) > 0.01) {
+            float3 g = flow.sample(nn, (pos - (t - 0.5) * f.xy * params.y) / size).xyz;
+            f = flow.sample(nn, (pos - (t - 0.5) * g.xy * params.y) / size).xyz;
+        }
+        float2 v = f.xy * params.y;
 
-        float4 a = prevRGB.sample(ps, pos - t * v);
-        float4 b = curRGB.sample(ps, pos + (1.0 - t) * v);
-        float dm = abs(dot(a.rgb - b.rgb, kLuma));
+        float3 a = dsFlowSharp(prevRGB, pos - t * v);
+        float3 b = dsFlowSharp(curRGB, pos + (1.0 - t) * v);
+        float dm = abs(dot(a - b, kLuma));
         // The two motion samples disagree (occlusion / unreliable vector): use the nearest frame.
-        float4 nearest = t < 0.5 ? a : b;
-        float4 outC = mix(mix(a, b, t), nearest, smoothstep(0.08, 0.25, dm));
-        outTex.write(float4(saturate(outC.rgb), 1.0), gid);
+        float3 nearest = t < 0.5 ? a : b;
+        float3 outC = mix(mix(a, b, t), nearest, smoothstep(0.08, 0.25, dm));
+        if (f.z < 0.25) outC = a;
+        else if (f.z > 0.75) outC = b;
+        outTex.write(float4(saturate(outC), 1.0), gid);
     }
     """
 }
