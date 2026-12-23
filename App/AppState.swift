@@ -61,6 +61,10 @@ public final class AppState: ObservableObject {
     @Published public var generatedFPS: Int = 0
     /// Metal path measurements (GPU time, latency, render / output size), refreshed twice a second.
     @Published public var presenterDiagnostics = PresenterDiagnostics()
+    /// Time game frames spend in each stage, over the last ten seconds (see `LatencyProbe`).
+    @Published public var latencyReport = LatencyReport()
+    /// HDR10 only: frames the layer did not show (nil = macOS does not tell).
+    @Published public var layerDroppedFrames: Int?
     /// Controller, audio and network figures shown with the video diagnostics.
     @Published public var audioDiagnostics = AudioDiagnostics()
     @Published public var inputPathStats = DSInputPathStats()
@@ -1788,6 +1792,8 @@ public final class AppState: ObservableObject {
 
         videoRenderer.updateCodec(profile.codec)
         videoRenderer.reset()
+        latencyReport = LatencyReport()
+        layerDroppedFrames = nil
         configureEnhancedPresentation(profile: profile)
 
         let session = DSRemotePlaySession(configuration: config, logger: telemetryLogger)
@@ -1809,7 +1815,8 @@ public final class AppState: ObservableObject {
             return self.videoRenderer.pushAnnexBFrame(
                 buffer: base,
                 size: frameSlice.count,
-                framesLost: Int32(meta.missingFramesBefore)
+                framesLost: Int32(meta.missingFramesBefore),
+                firstPacketNs: meta.firstPacketNs
             )
         }
 
@@ -1878,6 +1885,40 @@ public final class AppState: ObservableObject {
         return "débit automatique, appris sur ce réseau"
     }
 
+    /// The probe of the path the current stream takes.
+    private var latencyProbe: LatencyProbe? {
+        usesEnhancedPresentation ? enhancedPresenter?.latencyProbe : videoRenderer.layerProbe
+    }
+
+    /// Writes the latency of the whole session, stage by stage, in the log.
+    private func recordLatency() {
+        guard let report = latencyProbe?.sessionReport(), report.frames > 0 else { return }
+        let stages = LatencyStage.allCases.compactMap { stage in
+            report[stage].map { String(format: "%@ %.1f / %.1f / %.1f", stage.logName, $0.mean, $0.p95, $0.p99) }
+        }
+        let end = usesEnhancedPresentation ? "" : ", HDR10 : jusqu'à l'heure d'affichage prévue"
+        let counts = usesEnhancedPresentation ? enhancedPresenter?.diagnostics : nil
+        telemetryLogger.info("Bilan de latence (\(report.frames) images, ms, moyenne / p95 / p99\(end)) : "
+                                + stages.joined(separator: " • ")
+                                + (counts.map { " • décodées \($0.decodedFrames), jetées par le tampon (générées comprises) \($0.droppedFrames)" } ?? ""),
+                              subsystem: "Session")
+    }
+
+    private func publishLatency() {
+        let report = latencyProbe?.recentReport() ?? LatencyReport()
+        if report != latencyReport { latencyReport = report }
+        guard !usesEnhancedPresentation else {
+            if layerDroppedFrames != nil { layerDroppedFrames = nil }
+            return
+        }
+        videoRenderer.readLayerDroppedFrames { [weak self] dropped in
+            Task { @MainActor [weak self] in
+                guard let self, self.layerDroppedFrames != dropped else { return }
+                self.layerDroppedFrames = dropped
+            }
+        }
+    }
+
     /// End of a stream: writes what really arrived to the log and adjusts the automatic bitrate.
     private func recordStreamQuality(of session: DSRemotePlaySession) {
         let q = session.streamQualitySummary()
@@ -1918,7 +1959,10 @@ public final class AppState: ObservableObject {
         dualSenseMuteButton.stop()
         if let session = activeSession {
             activeSession = nil
-            if isStreaming { recordStreamQuality(of: session) }
+            if isStreaming {
+                recordStreamQuality(of: session)
+                recordLatency()
+            }
             session.stop(enterConsoleStandby: enterStandby, synchronous: waitUntilClosed)
         }
 
@@ -2072,6 +2116,7 @@ public final class AppState: ObservableObject {
                     self.publishLiveStats()
                 }
                 if self.settings.preferences.showVideoDiagnostics {
+                    self.publishLatency()
                     if let input = session.inputPathStats(), input != self.inputPathStats { self.inputPathStats = input }
                     let report = self.controllerManager.inputProbe.snapshot()
                     if report != self.controllerReport { self.controllerReport = report }

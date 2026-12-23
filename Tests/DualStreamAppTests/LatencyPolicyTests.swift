@@ -106,6 +106,43 @@ final class LatencyPolicyTests: XCTestCase {
         XCTAssertEqual(s.targetOffset, 1, "the later refresh is not adopted yet")
     }
 
+    /// Measured in a window: the system sometimes shows every picture one refresh after the time it was given.
+    /// The scheduler took that for lateness and asked later and later, up to 5 refreshes: the drawables ran out
+    /// and a third of the pictures were lost.
+    func testAPathThatAlwaysAddsARefreshDoesNotRunAway() {
+        var s = PresentationScheduler(period: 1.0 / 60)
+        var target = 1.0, shown = 0
+        func run(_ refreshes: Int, addsOne: Bool) {
+            for _ in 0..<refreshes {
+                shown = addsOne ? max(2, s.requestOffset + 1) : max(1, s.requestOffset)
+                s.record(presentedTime: target + Double(shown) * s.period, linkTarget: target, leadUsed: s.lead,
+                         gpuTime: 0.002, requestedOffset: s.expectedOffset)
+                target += s.period
+            }
+        }
+        run(60 * 60, addsOne: true)
+        XCTAssertEqual(s.targetOffset, 2)
+        XCTAssertEqual(shown, 2, "pictures come at the soonest refresh this path allows")
+        // Back on the normal path: the sooner refresh is found again, and pictures are asked for exactly.
+        run(60 * 60, addsOne: false)
+        XCTAssertEqual(s.targetOffset, 1)
+        XCTAssertFalse(s.asksOneSooner)
+        XCTAssertEqual(shown, 1)
+    }
+
+    func testADisplayThatIsAlwaysLateStopsAtTheLimit() {
+        var s = PresentationScheduler(period: 1.0 / 60)
+        var drains = 0
+        for i in 0..<3600 {
+            let target = 1 + Double(i) * s.period
+            s.record(presentedTime: target + Double(s.expectedOffset + 1) * s.period, linkTarget: target, leadUsed: s.maxLead,
+                     gpuTime: 0.002, requestedOffset: s.expectedOffset)
+            if s.takeDrainRequest() { drains += 1 }
+        }
+        XCTAssertEqual(s.targetOffset, PresentationScheduler.maxOffset)
+        XCTAssertLessThanOrEqual(drains, 6, "and does not keep skipping refreshes")
+    }
+
     func testSchedulerRestartsOnAnotherRefreshRate() {
         var s = PresentationScheduler(period: 1.0 / 60)
         _ = simulate(&s, latch: 0.008, refreshes: 600)

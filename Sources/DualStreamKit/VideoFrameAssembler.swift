@@ -22,6 +22,8 @@ public struct DSAssembledVideoFrame {
     public var isKeyframe: Bool
     public var recoveredViaFEC: Bool
     public var missingFramesBefore: Int
+    /// When its first packet was received (`DispatchTime` uptime, nanoseconds).
+    public var firstPacketNs: UInt64 = 0
 }
 
 // MARK: - 4-Slot Concurrent Frame Ring + Zero-Wait NEON FEC Assembler
@@ -488,7 +490,8 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
             frameIndex: slot.frameIndex,
             isKeyframe: isKeyframe,
             recoveredViaFEC: usedFEC,
-            missingFramesBefore: pendingLostFramesCount
+            missingFramesBefore: pendingLostFramesCount,
+            firstPacketNs: slot.firstSeenNs
         )
 
         let decodedOK = slot.contiguousOutput.withUnsafeBufferPointer { outBuf in

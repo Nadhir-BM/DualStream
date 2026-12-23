@@ -19,6 +19,7 @@
 		BE0126DEACA41A433708033B /* GameProfileMatcher.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */; };
 		2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in DualStream */ = {isa = PBXBuildFile; fileRef = DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */; };
 		7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */; };
+		A11CE00000000000000000E1 /* LatencyProbe.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000E2 /* LatencyProbe.swift */; };
 		A11CE0000000000000000001 /* VSyncClock.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000002 /* VSyncClock.swift */; };
 		A11CE0000000000000000013 /* ScreenshotWriter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000014 /* ScreenshotWriter.swift */; };
 		A11CE0000000000000000015 /* BackgroundPresence.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000016 /* BackgroundPresence.swift */; };
@@ -118,6 +119,7 @@
 		0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameProfileMatcher.swift"; path = "App/Input/GameProfileMatcher.swift"; sourceTree = "<group>"; };
 		DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseMuteButton.swift"; path = "App/Input/DualSenseMuteButton.swift"; sourceTree = "<group>"; };
 		F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccessibilityColorFilter.swift"; path = "App/Media/AccessibilityColorFilter.swift"; sourceTree = "<group>"; };
+		A11CE00000000000000000E2 /* LatencyProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LatencyProbe.swift"; path = "App/Media/LatencyProbe.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000002 /* VSyncClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VSyncClock.swift"; path = "App/Media/VSyncClock.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000014 /* ScreenshotWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ScreenshotWriter.swift"; path = "App/Media/ScreenshotWriter.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000016 /* BackgroundPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackgroundPresence.swift"; path = "App/System/BackgroundPresence.swift"; sourceTree = "<group>"; };
@@ -235,6 +237,7 @@
 				0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */,
 				DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */,
 				F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */,
+				A11CE00000000000000000E2 /* LatencyProbe.swift */,
 				A11CE0000000000000000002 /* VSyncClock.swift */,
 				A11CE0000000000000000012 /* StreamBitrate.swift */,
 				A11CE000000000000000001E /* SocialStore.swift */,
@@ -482,6 +485,7 @@
 				BE0126DEACA41A433708033B /* GameProfileMatcher.swift in Sources */,
 				2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in Sources */,
 				7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in Sources */,
+				A11CE00000000000000000E1 /* LatencyProbe.swift in Sources */,
 				A11CE0000000000000000001 /* VSyncClock.swift in Sources */,
 				A11CE0000000000000000011 /* StreamBitrate.swift in Sources */,
 				A11CE000000000000000001D /* SocialStore.swift in Sources */,

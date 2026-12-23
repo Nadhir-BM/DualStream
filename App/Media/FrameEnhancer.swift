@@ -1325,6 +1325,18 @@ struct PacedFrame {
     let isSource: Bool
     /// When the frame entered the jitter buffer (after generation, if any).
     var readyAt: CFTimeInterval = 0
+    /// When its first packet was received and when it was decoded (0 = unknown).
+    var firstPacketAt: CFTimeInterval = 0
+    var decodedAt: CFTimeInterval = 0
+}
+
+/// End of the GPU work of one picture: known on a Metal thread, read on a Core Animation one.
+private final class DrawnAt: Sendable {
+    private let time = OSAllocatedUnfairLock<CFTimeInterval>(initialState: 0)
+    var value: CFTimeInterval {
+        get { time.withLock { $0 } }
+        set { time.withLock { $0 = newValue } }
+    }
 }
 
 /// Measurements of the Metal presentation path.
@@ -1337,6 +1349,8 @@ public struct PresenterDiagnostics: Sendable {
     public var generatedFPS: Double = 0
     /// Frames dropped by the jitter buffer since the session started (too late, or superseded by newer content).
     public var droppedFrames = 0
+    /// Game frames decoded since the session started.
+    public var decodedFrames = 0
     /// GPU time of one presented frame (conversion, filters, upscaling, draw), smoothed.
     public var gpuMs: Double = 0
     /// Complete frame received → frame on screen, smoothed.
@@ -1412,6 +1426,9 @@ struct FramePacer<Payload> {
     private var lastSlot: CFTimeInterval?
     /// Recent margins (time to spare before the refresh a group is shown at).
     private var margins: [CFTimeInterval] = []
+    /// Groups the delay is judged on (20 s at 30 FPS). With fewer, the share left uncovered rounds down to
+    /// nothing: one late frame in the window was enough to delay all the others.
+    static var marginWindow: Int { 600 }
     private var groupsSinceReset = 0
     private var groupsSinceEvaluation = 0
 
@@ -1435,7 +1452,7 @@ struct FramePacer<Payload> {
             coverage = MetalVideoPresenter.lowLatencyCoverage
             maxDelay = MetalVideoPresenter.lowLatencyMaxDelay(nominalInterval: nominalInterval)
         } else {
-            coverage = strongPacing ? 0.995 : 0.97
+            coverage = strongPacing ? 0.99 : 0.97
             maxDelay = 0.12
         }
     }
@@ -1482,9 +1499,9 @@ struct FramePacer<Payload> {
                 delay = min(maxDelay, delay + (0.001 - margin))
             }
         } else {
-            // Sliding window of the last ~120 groups, re-evaluated every 30 groups.
+            // Sliding window, re-evaluated every 30 groups.
             margins.append(margin)
-            if margins.count > 120 { margins.removeFirst(margins.count - 120) }
+            if margins.count > Self.marginWindow { margins.removeFirst(margins.count - Self.marginWindow) }
             groupsSinceEvaluation += 1
             if margins.count >= 45, groupsSinceEvaluation >= 30 {
                 groupsSinceEvaluation = 0
@@ -1493,7 +1510,10 @@ struct FramePacer<Payload> {
                 let low = sorted[min(sorted.count - 1, Int(Double(sorted.count) * (1 - coverage)))]
                 var change: CFTimeInterval = 0
                 if low < 0.0005 {
-                    change = min(maxDelay, delay + (0.001 - low)) - delay
+                    // Whole refreshes: a smaller step leaves due times at the edge of a refresh, where `select`
+                    // pulls them back to the middle and the frames hop from one refresh to the other.
+                    let step = ((0.001 - low) / refreshPeriod).rounded(.up) * refreshPeriod
+                    change = delay + step <= maxDelay ? step : max(0, min(maxDelay, delay + (0.001 - low)) - delay)
                 } else if low > refreshPeriod + 0.002 {
                     // Whole refreshes to spare: show everything that many refreshes earlier, at once.
                     let spare = ((low - 0.002) / refreshPeriod).rounded(.down) * refreshPeriod
@@ -1733,6 +1753,13 @@ struct PresentationScheduler {
     /// picture until that time, so a picture can never be seen sooner than asked: an earlier refresh is only
     /// discovered by asking for it, which `probe` does from time to time.
     private(set) var targetOffset = 1
+    /// Set when the window is on a path that shows a picture one refresh after the time given to
+    /// `present(atTime:)`, however early it is. Asking for a later refresh there only makes it later still
+    /// (measured: from 1 to 5 refreshes in six seconds, with every drawable waiting for the screen). The time
+    /// given is then one refresh before the one expected.
+    private(set) var asksOneSooner = false
+    /// With three drawables, waiting longer than this holds them all and the renderer stalls.
+    static let maxOffset = 3
     private(set) var period: CFTimeInterval
     private(set) var latePictures = 0
     /// True while a few pictures are asked one refresh sooner, to see whether they make it.
@@ -1763,6 +1790,8 @@ struct PresentationScheduler {
     var maxLead: CFTimeInterval { period * 0.9 }
     /// Refreshes after the link's target at which the next picture is asked to reach the screen.
     var expectedOffset: Int { probing ? targetOffset - 1 : targetOffset }
+    /// The refresh to give to `present(atTime:)` to be seen at `expectedOffset`.
+    var requestOffset: Int { expectedOffset - (asksOneSooner ? 1 : 0) }
     /// Set when pictures keep missing their refresh even rendered right after the callback: one refresh is
     /// then left without a new picture, which drains a queue standing in front of the display (presenting
     /// on every refresh can leave one there for good). Costs one repeated picture.
@@ -1802,6 +1831,7 @@ struct PresentationScheduler {
             if probeSeen >= Self.probeLength {
                 if probeHits * 10 >= probeSeen * 9 {
                     targetOffset = requestedOffset
+                    asksOneSooner = false
                     probeInterval = Self.firstProbeInterval
                 } else {
                     probeInterval = min(Self.maxProbeInterval, probeInterval * 2)
@@ -1828,7 +1858,12 @@ struct PresentationScheduler {
                 // ask for the later refresh instead of calling every picture late (probes ask again later).
                 lateStreakAtMax += 1
                 if lateStreakAtMax == 20 || lateStreakAtMax == 40 { drainRequested = true }
-                if lateStreakAtMax >= 60 { targetOffset += 1; lateStreakAtMax = 0; probeInterval = Self.firstProbeInterval }
+                if lateStreakAtMax >= 60, targetOffset < Self.maxOffset {
+                    targetOffset += 1
+                    asksOneSooner = true
+                    lateStreakAtMax = 0
+                    probeInterval = Self.firstProbeInterval
+                }
             }
             return true
         }
@@ -1971,6 +2006,9 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     /// Measurement hook (benchmarks): (frame received, frame on screen) for every decoded frame shown.
     /// Set before frames are submitted; called on a Core Animation thread.
     var onSourcePresented: ((CFTimeInterval, CFTimeInterval) -> Void)?
+    private var decodedFrames = 0
+    /// Time every game frame spends in each stage (always on: see `LatencyProbe`).
+    let latencyProbe = LatencyProbe()
     private var needsRedraw = false
     private var lastTarget: CFTimeInterval = 0
 
@@ -2163,6 +2201,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         sourcePresentedInWindow = 0
         generatedPresentedInWindow = 0
         diagnosticsState = PresenterDiagnostics()
+        latencyProbe.reset()
+        decodedFrames = 0
         pipeline.resetTemporalHistory()
         previousSource = nil
         governor = FrameGenerationGovernor()
@@ -2295,6 +2335,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         }
         let offsetAsked = scheduler.expectedOffset
         let glass = linkTarget + Double(offsetAsked) * scheduler.period
+        let presentAt = linkTarget + Double(scheduler.requestOffset) * scheduler.period
         os_unfair_lock_unlock(lock)
 
         // Late latch: everything that arrives before this point can still make this refresh.
@@ -2302,7 +2343,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         let wait = wake - CACurrentMediaTime()
         if wait > 0.0002 { Thread.sleep(forTimeInterval: wait) }
 
-        presentNext(glass: glass, timed: true, drawable: { [weak self] in self?.currentLayer?.nextDrawable() }) { [weak self] presentedTime in
+        presentNext(glass: glass, presentAt: presentAt, drawable: { [weak self] in self?.currentLayer?.nextDrawable() }) { [weak self] presentedTime in
             guard let self else { return }
             // Lock held by the caller.
             self.scheduler.record(presentedTime: presentedTime, linkTarget: linkTarget, leadUsed: leadUsed, gpuTime: self.emaGPUms / 1000,
@@ -2323,7 +2364,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         }
         lastTarget = target
         os_unfair_lock_unlock(lock)
-        presentNext(glass: target, timed: false, drawable: { update.drawable }, feedback: nil)
+        presentNext(glass: target, presentAt: nil, drawable: { update.drawable }, feedback: nil)
     }
 
     private var currentLayer: CAMetalLayer? {
@@ -2332,8 +2373,9 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     }
 
     /// Picks the newest picture due at `glass` (the refresh the render can still reach), renders and presents it.
+    /// `presentAt` is the time given to the system (nil = as soon as possible).
     /// `feedback` gets the time it actually reached the screen (called with the lock held).
-    private func presentNext(glass: CFTimeInterval, timed: Bool, drawable getDrawable: () -> CAMetalDrawable?,
+    private func presentNext(glass: CFTimeInterval, presentAt: CFTimeInterval?, drawable getDrawable: () -> CAMetalDrawable?,
                              feedback: ((CFTimeInterval) -> Void)?) {
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
@@ -2359,6 +2401,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             Self.smooth(&emaQueueMs, (now - frame.readyAt) * 1000)
             os_unfair_lock_unlock(lock)
         }
+        let drawnAt = measureLatency ? DrawnAt() : nil
         drawable.addPresentedHandler { [weak self] drawable in
             guard let self, drawable.presentedTime > 0 else { return }
             os_unfair_lock_lock(self.lock)
@@ -2374,10 +2417,14 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             }
             feedback?(drawable.presentedTime)
             os_unfair_lock_unlock(self.lock)
+            if let drawnAt {
+                self.latencyProbe.record(FrameTimes(firstPacket: frame.firstPacketAt, complete: receivedAt, decoded: frame.decodedAt,
+                                                    ready: frame.readyAt, picked: now, drawn: drawnAt.value, shown: drawable.presentedTime))
+            }
             hook?(receivedAt, drawable.presentedTime)
         }
         renderLock.lock()
-        render(frame, drawable: drawable, presentAt: timed ? glass : nil, settings: s, mode: mode)
+        render(frame, drawable: drawable, presentAt: presentAt, settings: s, mode: mode, drawnAt: drawnAt)
         renderLock.unlock()
 
         os_unfair_lock_lock(lock)
@@ -2398,7 +2445,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         os_unfair_lock_unlock(lock)
     }
 
-    private func render(_ paced: PacedFrame, drawable: CAMetalDrawable, presentAt: CFTimeInterval?, settings s: FrameEnhancementSettings, mode: VideoDisplayMode) {
+    private func render(_ paced: PacedFrame, drawable: CAMetalDrawable, presentAt: CFTimeInterval?, settings s: FrameEnhancementSettings, mode: VideoDisplayMode,
+                        drawnAt: DrawnAt?) {
         guard let cb = pipeline.queue.makeCommandBuffer() else { return }
         var keep: [AnyObject] = []
         let target = drawable.texture
@@ -2453,6 +2501,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             _ = keep
             guard let self, buffer.status == .completed else { return }
             let ms = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+            drawnAt?.value = buffer.gpuEndTime
             os_unfair_lock_lock(self.lock)
             if ms > 0 && ms < 200 {
                 self.emaGPUms = self.emaGPUms == 0 ? ms : self.emaGPUms * 0.9 + ms * 0.1
@@ -2494,6 +2543,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         d.sourcePresentedFPS = _sourcePresentedFPS
         d.generatedFPS = _generatedFPS
         d.droppedFrames = pacer.droppedFrames
+        d.decodedFrames = decodedFrames
         d.gpuMs = emaGPUms
         d.latencyMs = emaLatencyMs
         d.jitterBufferMs = pacer.delay * 1000
@@ -2536,10 +2586,11 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     // MARK: Frame intake (decode thread)
 
     /// Called for every decoded frame. `slots` = 1 + frames the console sent but that never reached us.
-    public func submit(_ pixelBuffer: CVPixelBuffer, slots: Int = 1, receivedAt: CFTimeInterval? = nil) {
+    public func submit(_ pixelBuffer: CVPixelBuffer, slots: Int = 1, receivedAt: CFTimeInterval? = nil, firstPacketAt: CFTimeInterval = 0) {
         let arrival = receivedAt ?? CACurrentMediaTime()
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
+        decodedFrames += 1
         let (previousSlot, currentSlot) = pacer.slot(forArrival: now, slots: slots)
         let s = _settings
         let previous = previousSource
@@ -2562,7 +2613,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
                 && CVPixelBufferGetHeight($0) == CVPixelBufferGetHeight(pixelBuffer)
         } == true
         if predicts {
-            submitPredicted(pixelBuffer, previous: sameSize ? previous : nil, arrival: arrival, now: now,
+            submitPredicted(pixelBuffer, previous: sameSize ? previous : nil, arrival: arrival, firstPacketAt: firstPacketAt, now: now,
                             previousSlot: previousSlot, currentSlot: currentSlot, slots: slots,
                             multiplier: multiplier, interval: interval, epoch: jobEpoch)
             return
@@ -2573,7 +2624,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         // queue hop. Frames still queued keep the path until they are out, so the order never changes.
         let throughQueue = s.frameGeneration != .off && (multiplier > 1 || pendingJobs > 0)
         if !throughQueue {
-            pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: now)], previous: previousSlot, current: currentSlot, now: now)
+            pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: now,
+                                       firstPacketAt: firstPacketAt, decodedAt: now)], previous: previousSlot, current: currentSlot, now: now)
             os_unfair_lock_unlock(lock)
             return
         }
@@ -2609,7 +2661,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             }
             let readyAt = CACurrentMediaTime()
             var paced = interpolated.map { PacedFrame(pixelBuffer: $0, receivedAt: arrival, isSource: false, readyAt: readyAt) }
-            paced.append(PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: readyAt))
+            paced.append(PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: readyAt,
+                                    firstPacketAt: firstPacketAt, decodedAt: now))
             os_unfair_lock_lock(self.lock)
             self.pendingJobs -= 1
             self.interpolationJobs -= 1
@@ -2624,10 +2677,11 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     /// Motion Predict (beta). Called with the lock held; releases it. The game frame goes straight to the
     /// jitter buffer, exactly as without frame generation; the frames that follow it are predicted from it and
     /// the one before, and join the buffer only if they are ready before their own refresh.
-    private func submitPredicted(_ pixelBuffer: CVPixelBuffer, previous: CVPixelBuffer?, arrival: CFTimeInterval, now: CFTimeInterval,
+    private func submitPredicted(_ pixelBuffer: CVPixelBuffer, previous: CVPixelBuffer?, arrival: CFTimeInterval, firstPacketAt: CFTimeInterval, now: CFTimeInterval,
                                  previousSlot: CFTimeInterval, currentSlot: CFTimeInterval, slots: Int,
                                  multiplier: Int, interval: CFTimeInterval, epoch jobEpoch: UInt64) {
-        pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: now)],
+        pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: now,
+                                       firstPacketAt: firstPacketAt, decodedAt: now)],
                       previous: previousSlot, current: currentSlot, now: now)
         // One prediction at a time (a later frame makes a waiting one pointless); none across a gap in the
         // stream (the motion between the two frames would be wrong).

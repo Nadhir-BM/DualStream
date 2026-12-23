@@ -83,6 +83,66 @@ final class FramePacingSimulationTests: XCTestCase {
         XCTAssertLessThan(strong.meanLatencyMs - low.meanLatencyMs, 15)
     }
 
+    /// 30 FPS doubled by frame generation on a clean wired network, on a 60 Hz screen whose clock is slightly off:
+    /// the delay must settle on a refresh. It used to sit between two, and lost dozens of frames a minute.
+    func testDelaySettlesOnARefreshWithFrameGeneration() {
+        let period = 1.0 / 60, interval = 1.0 / 30, lead = period + 0.008
+        for seed: UInt64 in [1, 7, 42, 1234] {
+            var state = seed
+            func rnd() -> Double {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return Double(state >> 11) / Double(1 << 53)
+            }
+            var pacer = FramePacer<Int>(nominalInterval: interval)
+            pacer.refreshPeriod = period
+            pacer.leadTime = lead
+            pacer.vsyncReference = 0.0031
+            pacer.applyLimits(lowLatency: false, strongPacing: true)
+            var vsync = 0.9, i = 0, missed = 0, seen = 0
+            var arrival = 1.0, slot = (previous: 0.0, current: 0.0), ready = 1.0
+            var isPlaced = false
+            func schedule() {
+                arrival = 1 + Double(i) * interval * 1.00003 + 0.003 + rnd() * 0.002 + (rnd() > 0.995 ? 0.006 : 0)
+                ready = arrival + 0.005 + rnd() * 0.006
+            }
+            schedule()
+            while i < 30 * 120 {
+                while min(isPlaced ? .infinity : arrival, ready) <= vsync - lead {
+                    if !isPlaced { slot = pacer.slot(forArrival: arrival, slots: 1); isPlaced = true; continue }
+                    pacer.enqueue(i == 0 ? [i] : [i, i], previous: slot.previous, current: slot.current, now: ready)
+                    i += 1
+                    isPlaced = false
+                    schedule()
+                }
+                pacer.vsyncReference = vsync
+                // After ten seconds of settling, every refresh must have its frame.
+                if pacer.select(target: vsync) == nil, vsync > 11 { missed += 1 }
+                if vsync > 11 { seen += 1 }
+                vsync += period
+            }
+            XCTAssertGreaterThan(seen, 6000)
+            XCTAssertLessThan(missed, 6, "seed \(seed)")
+        }
+    }
+
+    /// One frame in two hundred comes very late: it is left out rather than making every other frame wait.
+    func testARareLateFrameDoesNotDelayTheOthers() {
+        let period = 1.0 / 60
+        var calm = FramePacer<Int>(nominalInterval: period), spiky = calm
+        for (spikes, pacer) in [(false, 0), (true, 1)] {
+            var p = FramePacer<Int>(nominalInterval: period)
+            p.applyLimits(lowLatency: false, strongPacing: true)
+            for i in 0..<3000 {
+                let now = 1 + Double(i) * period + (spikes && i % 200 == 150 ? 0.045 : 0.004)
+                let s = p.slot(forArrival: now, slots: 1)
+                p.enqueue([i], previous: s.previous, current: s.current, now: now)
+                _ = p.select(target: now + p.leadTime)
+            }
+            if pacer == 0 { calm = p } else { spiky = p }
+        }
+        XCTAssertLessThan(spiky.delay - calm.delay, period)
+    }
+
     func testLowLatencyFollowsNetwork() {
         let saved = SettingsStore.StoredPreferences.networkIsWired
         defer { SettingsStore.StoredPreferences.networkIsWired = saved }

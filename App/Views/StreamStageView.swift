@@ -510,6 +510,8 @@ public struct StreamStageView: View {
         } else {
             lines.append(L("Affichage AVSampleBufferDisplayLayer (HDR10) : traitements Metal inactifs"))
         }
+        lines += LatencyTable.lines(appState.latencyReport, metal: metal, layerDropped: appState.layerDroppedFrames,
+                                    roundTripMs: appState.roundTripIfMeasured?.smoothedMs, inputMs: appState.inputPathStats.processingMicros / 1000)
         lines.append(L("Débit %.1f Mbps • perte %.1f%% • images perdues %ld • réparées FEC %ld", appState.streamBitrateMbps, appState.packetLossPercent, Int(appState.framesLostTotal), Int(appState.fecRecoveredFrames)))
         let rtt = appState.roundTrip
         if rtt.samples > 0 {

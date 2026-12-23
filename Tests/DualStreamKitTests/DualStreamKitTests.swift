@@ -191,7 +191,10 @@ final class DualStreamKitTests: XCTestCase {
 
         // Deliver shard 0, shard 2 (out of order / missing shard 1), and parity shard 3 -> MUST reconstruct immediately!
         let arrivals: [(Int, Int)] = [(2, 54), (0, 64), (3, 64)]
+        let before = DispatchTime.now().uptimeNanoseconds
+        var afterFirst: UInt64 = 0
         for (uIdx, dataLen) in arrivals {
+            if uIdx == 0 { afterFirst = DispatchTime.now().uptimeNanoseconds; usleep(3000) }
             slab.withUnsafeBufferPointer { buf in
                 let unit = DSTakionMediaUnit(
                     frameIndex: 1,
@@ -212,6 +215,9 @@ final class DualStreamKitTests: XCTestCase {
         XCTAssertNotNil(deliveredPayload)
         XCTAssertEqual(deliveredMeta?.recoveredViaFEC, true)
         XCTAssertEqual(deliveredMeta?.isKeyframe, true)
+        // The time given is the first packet's, not the one that completed the frame 3 ms later.
+        let first = deliveredMeta?.firstPacketNs ?? 0
+        XCTAssertTrue(first >= before && first <= afterFirst)
         // Expected assembled payload: 62 + 62 + 52 = 176 bytes
         XCTAssertEqual(deliveredPayload?.count, 176)
         // Check recovered byte from dropped shard 1 (offset 62 in assembled frame)

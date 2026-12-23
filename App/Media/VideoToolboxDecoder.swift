@@ -110,6 +110,17 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         layer.controlTimebase = timebase
     }
 
+    /// Time every frame of the layer path (HDR10) spends in each stage, up to its planned display time.
+    let layerProbe = LatencyProbe()
+
+    /// Frames the layer (HDR10) did not show since the stream started; nil when macOS does not tell (before 14.4).
+    /// Its other counter, the accumulated delay, is not used: it stays at zero on a 60 Hz screen, where a frame
+    /// planned between two refreshes cannot be on time.
+    func readLayerDroppedFrames(_ completion: @escaping @Sendable (Int?) -> Void) {
+        guard #available(macOS 14.4, *), let layer = displayLayer else { completion(nil); return }
+        layer.sampleBufferRenderer.loadVideoPerformanceMetrics { completion($0?.numberOfDroppedFrames) }
+    }
+
     public var onStatsUpdated: ((VideoStreamStats) -> Void)?
     public var onRequestIDR: (() -> Void)?
 
@@ -227,6 +238,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         emaDecodeMs = 0
         timeline.reset()
         lock.unlock()
+        layerProbe.reset()
 
         decodeQueue.async { [weak self] in
             self?.teardownVTSession()
@@ -245,7 +257,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     public func pushAnnexBFrame(
         buffer: UnsafePointer<UInt8>,
         size: Int,
-        framesLost: Int32
+        framesLost: Int32,
+        firstPacketNs: UInt64 = 0
     ) -> Bool {
         guard size >= 3 else { return true }
 
@@ -257,7 +270,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 return processScannedNALUs(
                     buffer: buffer,
                     spans: UnsafeBufferPointer(start: initialSpans.baseAddress, count: Int(found)),
-                    framesLost: framesLost
+                    framesLost: framesLost,
+                    firstPacketNs: firstPacketNs
                 )
             }
 
@@ -267,7 +281,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 return processScannedNALUs(
                     buffer: buffer,
                     spans: UnsafeBufferPointer(start: expandedSpans.baseAddress, count: count),
-                    framesLost: framesLost
+                    framesLost: framesLost,
+                    firstPacketNs: firstPacketNs
                 )
             }
         }
@@ -276,8 +291,11 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     private func processScannedNALUs(
         buffer: UnsafePointer<UInt8>,
         spans: UnsafeBufferPointer<DSNALUnitSpan>,
-        framesLost: Int32
+        framesLost: Int32,
+        firstPacketNs: UInt64
     ) -> Bool {
+        // Both clocks count the same host time.
+        let firstPacketAt = Double(firstPacketNs) / 1_000_000_000
         let receivedAt = CACurrentMediaTime()
         lock.lock()
         let activeCodec = codec
@@ -450,7 +468,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
                 codec: activeCodec,
                 resetGeneration: generation,
                 slots: slots,
-                receivedAt: receivedAt
+                receivedAt: receivedAt,
+                firstPacketAt: firstPacketAt
             )
         }
         return true
@@ -463,7 +482,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         codec: DSVideoCodec,
         resetGeneration: UInt64,
         slots: Int,
-        receivedAt: CFTimeInterval
+        receivedAt: CFTimeInterval,
+        firstPacketAt: CFTimeInterval
     ) {
         defer { decrementInFlight(generation: resetGeneration) }
 
@@ -543,7 +563,7 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         }
 
         if codec != .hevcHDR10, let presenter = metalPresenter {
-            presenter.submit(pixelBuffer, slots: slots, receivedAt: receivedAt)
+            presenter.submit(pixelBuffer, slots: slots, receivedAt: receivedAt, firstPacketAt: firstPacketAt)
             return
         }
 
@@ -595,7 +615,14 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
             dict[kCMSampleAttachmentKey_DisplayImmediately as String] = kCFBooleanTrue
         }
 
-        if let layer { enqueueSampleBuffer(outSampleBuffer, on: layer) }
+        if let layer {
+            enqueueSampleBuffer(outSampleBuffer, on: layer)
+            if isTimed {
+                // macOS does not tell when each frame reached the screen: up to the planned time only.
+                layerProbe.record(FrameTimes(firstPacket: firstPacketAt, complete: receivedAt, decoded: now.seconds,
+                                             ready: now.seconds, picked: showAt, shown: showAt))
+            }
+        }
     }
 
     private func ensureVTSession(
