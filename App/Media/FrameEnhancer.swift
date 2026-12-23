@@ -1753,11 +1753,12 @@ struct PresentationScheduler {
     /// picture until that time, so a picture can never be seen sooner than asked: an earlier refresh is only
     /// discovered by asking for it, which `probe` does from time to time.
     private(set) var targetOffset = 1
-    /// Set when the window is on a path that shows a picture one refresh after the time given to
+    /// Beyond the first refresh, the window may be on a path that shows a picture one refresh after the time given to
     /// `present(atTime:)`, however early it is. Asking for a later refresh there only makes it later still
     /// (measured: from 1 to 5 refreshes in six seconds, with every drawable waiting for the screen). The time
-    /// given is then one refresh before the one expected.
-    private(set) var asksOneSooner = false
+    /// given is then one refresh before the one expected; harmless on the other paths, where a picture that
+    /// comes sooner is adopted by the next probe.
+    var asksOneSooner: Bool { targetOffset > 1 }
     /// With three drawables, waiting longer than this holds them all and the renderer stalls.
     static let maxOffset = 3
     private(set) var period: CFTimeInterval
@@ -1831,7 +1832,6 @@ struct PresentationScheduler {
             if probeSeen >= Self.probeLength {
                 if probeHits * 10 >= probeSeen * 9 {
                     targetOffset = requestedOffset
-                    asksOneSooner = false
                     probeInterval = Self.firstProbeInterval
                 } else {
                     probeInterval = min(Self.maxProbeInterval, probeInterval * 2)
@@ -1860,7 +1860,6 @@ struct PresentationScheduler {
                 if lateStreakAtMax == 20 || lateStreakAtMax == 40 { drainRequested = true }
                 if lateStreakAtMax >= 60, targetOffset < Self.maxOffset {
                     targetOffset += 1
-                    asksOneSooner = true
                     lateStreakAtMax = 0
                     probeInterval = Self.firstProbeInterval
                 }

@@ -39,6 +39,7 @@ public enum TakionWireProtobuf {
     }
 
     public struct ConnectionQualityData: Sendable {
+        /// Bits per second.
         public var targetBitrate: UInt32 = 0
         public var upstreamLoss: Float = 0
         public var rtt: Double = 0

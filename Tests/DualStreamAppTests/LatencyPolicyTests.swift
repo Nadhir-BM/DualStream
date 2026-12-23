@@ -126,8 +126,31 @@ final class LatencyPolicyTests: XCTestCase {
         // Back on the normal path: the sooner refresh is found again, and pictures are asked for exactly.
         run(60 * 60, addsOne: false)
         XCTAssertEqual(s.targetOffset, 1)
-        XCTAssertFalse(s.asksOneSooner)
+        XCTAssertEqual(s.requestOffset, s.expectedOffset)
         XCTAssertEqual(shown, 1)
+    }
+
+    /// The GPU was busy for a while on that same path (offset 3), then free again: back to 2, and it stays there
+    /// instead of falling behind again every few seconds.
+    func testAfterABusySpellThePathThatAddsARefreshStaysSteady() {
+        var s = PresentationScheduler(period: 1.0 / 60)
+        var target = 1.0, late = 0
+        func run(_ refreshes: Int, soonest: Int) {
+            late = 0
+            for _ in 0..<refreshes {
+                let shown = max(soonest, s.requestOffset + 1)
+                if s.record(presentedTime: target + Double(shown) * s.period, linkTarget: target, leadUsed: s.lead,
+                            gpuTime: 0.002, requestedOffset: s.expectedOffset) { late += 1 }
+                target += s.period
+            }
+        }
+        run(60 * 20, soonest: 3)
+        XCTAssertEqual(s.targetOffset, 3)
+        run(60 * 60, soonest: 2)
+        XCTAssertEqual(s.targetOffset, 2)
+        run(60 * 60, soonest: 2)
+        XCTAssertEqual(s.targetOffset, 2)
+        XCTAssertEqual(late, 0)
     }
 
     func testADisplayThatIsAlwaysLateStopsAtTheLimit() {

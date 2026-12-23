@@ -2275,11 +2275,11 @@ public final class DSRemotePlaySession: @unchecked Sendable {
 
         case .activeStreaming:
             if decoded.type == .connectionQuality, let q = decoded.connectionQuality {
-                networkStatsLock.withLock { consoleTargetKbps = q.targetBitrate }
+                networkStatsLock.withLock { consoleTargetKbps = q.targetBitrate / 1000 }
                 logger.log(
                     .debug,
                     category: "QoS",
-                    "Console target=\(q.targetBitrate) kbps, rtt=\(q.rtt) ms, loss=\(q.upstreamLoss)"
+                    "Console target=\(q.targetBitrate / 1000) kbps, rtt=\(q.rtt) ms, loss=\(q.upstreamLoss)"
                 )
             }
 
