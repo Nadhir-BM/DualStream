@@ -2135,6 +2135,11 @@ public final class AppState: ObservableObject {
     /// display refresh (smooth even without enhancements), and it adds upscaling / frame generation.
     /// HDR10 keeps the native AVSampleBufferDisplayLayer path (EDR tone mapping).
     private func configureEnhancedPresentation(profile: DSVideoEncodingProfile) {
+        var preferences = settings.preferences
+        if preferences.liftExpiredOutputCeiling() {
+            settings.preferences = preferences
+            telemetryLogger.info("Sortie automatique : nouvel essai au-dessus de la limite mesurée", subsystem: "Video")
+        }
         let enhancement = settings.preferences.frameEnhancement
         videoRenderer.configureLayerPacing(streamFPS: profile.frameRate.rawValue, lowLatency: enhancement.lowLatency,
                                            strongPacing: enhancement.strongPacing)
@@ -2180,7 +2185,7 @@ public final class AppState: ObservableObject {
         outputStepDownNote = L("Résolution abaissée à %@ : GPU %.1f ms par image pour %.1f ms disponibles, images abandonnées.",
                                lower.label, d.processedGPUMs, d.refreshPeriodMs)
         telemetryLogger.info("Sortie automatique abaissée à \(lower.label) (GPU \(String(format: "%.1f", d.processedGPUMs)) ms / \(String(format: "%.1f", d.refreshPeriodMs)) ms)", subsystem: "Video")
-        settings.preferences.measuredOutputCeiling = h
+        settings.preferences.rememberOutputCeiling(h)
     }
 
     /// Process CPU usage from getrusage deltas (user + system time over wall time).
@@ -2357,6 +2362,14 @@ public final class AppState: ObservableObject {
         isAudioMuted.toggle()
         settings.preferences.isAudioMuted = isAudioMuted
         audioEngine.setMuted(isAudioMuted)
+    }
+
+    /// Fills the screen (edges cut, no distortion) or shows the whole picture again. Applied live and remembered.
+    public func toggleFillScreen() {
+        let mode = settings.preferences.displayMode.toggledFill
+        settings.preferences.displayMode = mode
+        showStreamNotice(mode == .fill ? L("Écran rempli, bords coupés") : L("Image entière"),
+                         systemImage: mode == .fill ? "rectangle.fill" : "rectangle.inset.filled")
     }
 
     public func toggleMicrophone() {

@@ -1263,13 +1263,18 @@ public struct StudioWorkspaceView: View {
                 smoothnessSection
                 Section {
                     Toggle("Abaisser la résolution de sortie automatique si le GPU sature", isOn: $appState.settings.preferences.allowOutputStepDown)
-                    caption(L("Seulement avec la résolution de sortie « Automatique » : si le GPU dépasse 80 % du temps d'un rafraîchissement et que des images sont abandonnées pendant 3 s, la sortie baisse d'un cran. Le flux de la console n'est jamais touché."))
+                    caption(L("Seulement avec la résolution de sortie « Automatique » : si le GPU dépasse 80 % du temps d'un rafraîchissement et qu'au moins une image sur dix est abandonnée pendant 3 s, la sortie baisse d'un cran, puis l'app réessaie plus tard. Le flux de la console n'est jamais touché."))
                     if prefs.measuredOutputCeiling > 0 {
                         HStack {
-                            caption(L("Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique.", String(prefs.measuredOutputCeiling)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                caption(L("Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique.", String(prefs.measuredOutputCeiling)))
+                                if let retry = prefs.outputCeilingRetryDate {
+                                    caption(L("Nouvel essai à la première partie après le %@.", retry.formatted(date: .abbreviated, time: .shortened)))
+                                }
+                            }
                             Spacer()
                             Button("Oublier cette mesure") {
-                                appState.settings.preferences.measuredOutputCeiling = 0
+                                appState.settings.preferences.forgetOutputCeiling()
                             }
                             .controlSize(.small)
                         }

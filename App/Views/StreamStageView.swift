@@ -427,6 +427,8 @@ public struct StreamStageView: View {
 
     private var keepsMeasurements: Bool { appState.settings.preferences.keepHUDVisible && showsStats }
 
+    private var fillsScreen: Bool { appState.settings.preferences.displayMode == .fill }
+
     private var streamPanel: StreamPanel {
         StreamPanel(
             console: appState.activeConsoleName.isEmpty ? "DualStream" : appState.activeConsoleName,
@@ -446,6 +448,8 @@ public struct StreamStageView: View {
                     StreamFullScreenButton.shared.attach(streamWindow ?? NSApp.keyWindow)
                     StreamFullScreenButton.shared.toggle()
                 },
+                .init(icon: fillsScreen ? "rectangle.inset.filled" : "rectangle.fill", label: fillsScreen ? "Image entière" : "Remplir",
+                      name: "Remplir l'écran ou voir l'image entière") { appState.toggleFillScreen() },
                 .init(icon: "moon.zzz.fill", label: "Repos", name: "Mettre la console en repos et quitter") {
                     appState.disconnect(enterStandby: true)
                     dismiss()

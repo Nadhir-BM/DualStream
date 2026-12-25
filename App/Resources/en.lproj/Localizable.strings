@@ -321,6 +321,10 @@
 "Microphone" = "Microphone";
 "Image clé IDR" = "IDR keyframe";
 "Plein écran" = "Full screen";
+"Remplir" = "Fill";
+"Image entière" = "Whole picture";
+"Remplir l'écran ou voir l'image entière" = "Fill the screen or show the whole picture";
+"Écran rempli, bords coupés" = "Screen filled, edges cut";
 "Mettre la console en repos et quitter" = "Put the console in rest mode and quit";
 "Impossible d'extraire le paramètre « code » de cette URL." = "Couldn't find the “code” parameter in this URL.";
 "Format invalide. Entrez un User ID numérique 64 bits ou un Account ID Base64 de 8 octets." = "Invalid format. Enter a 64-bit numeric User ID or an 8-byte Base64 Account ID.";
@@ -524,6 +528,7 @@
 "Léger" = "Light";
 "MacBook Air M1/M2 : 1080p, GPU sans ventilateur." = "MacBook Air M1/M2: 1080p, fanless GPU.";
 "MacBook Air M3 ou plus récent : 1440p/1600p." = "MacBook Air M3 or newer: 1440p/1600p.";
+"Nouvel essai à la première partie après le %@." = "Next try at the first game after %@.";
 "Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique." = "Measured: the GPU could not keep up above %@p in automatic mode.";
 "Moyen" = "Medium";
 "Native de l'écran (%@)" = "Screen native (%@)";
@@ -582,7 +587,7 @@
 "Fluidité et réactivité" = "Smoothness and responsiveness";
 "Aucune de ces options ne baisse la résolution ou le débit du flux envoyé par la console." = "None of these options lowers the resolution or bitrate of the stream sent by the console.";
 "Abaisser la résolution de sortie automatique si le GPU sature" = "Lower the automatic output resolution if the GPU is saturated";
-"Seulement avec la résolution de sortie « Automatique » : si le GPU dépasse 80 % du temps d'un rafraîchissement et que des images sont abandonnées pendant 3 s, la sortie baisse d'un cran. Le flux de la console n'est jamais touché." = "Only with the “Automatic” output resolution: if the GPU exceeds 80 % of a refresh period and frames are dropped for 3 s, the output goes down one step. The console stream is never changed.";
+"Seulement avec la résolution de sortie « Automatique » : si le GPU dépasse 80 % du temps d'un rafraîchissement et qu'au moins une image sur dix est abandonnée pendant 3 s, la sortie baisse d'un cran, puis l'app réessaie plus tard. Le flux de la console n'est jamais touché." = "Only with the “Automatic” output resolution: if the GPU exceeds 80 % of a refresh period and at least one frame in ten is dropped for 3 s, the output goes down one step, then the app tries again later. The console stream is never changed.";
 "Adaptation automatique" = "Automatic adaptation";
 "Décodage" = "Decoding";
 "Matériel (VideoToolbox), zéro copie vers Metal" = "Hardware (VideoToolbox), zero copy to Metal";

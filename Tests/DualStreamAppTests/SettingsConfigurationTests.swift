@@ -38,7 +38,7 @@ final class SettingsConfigurationTests: XCTestCase {
     func testInGameMeasurementDoesNotReapplyAnything() {
         let old = SettingsStore.StoredPreferences()
         var new = old
-        new.measuredOutputCeiling = 1440
+        new.rememberOutputCeiling(1440)
         new.advancedSettings = true
         let c = PreferenceChanges(old: old, new: new)
         XCTAssertFalse(c.audio || c.consoles || c.input || c.appIcon || c.logging || c.sleep)

@@ -89,7 +89,7 @@ final class StreamBitrateTests: XCTestCase {
 
     func testOutputLimitBelowTheStreamIsForgotten() throws {
         var p = SettingsStore.StoredPreferences()
-        p.measuredOutputCeiling = 720
+        p.rememberOutputCeiling(720)
         let back = try JSONDecoder().decode(SettingsStore.StoredPreferences.self, from: JSONEncoder().encode(p))
         XCTAssertEqual(back.measuredOutputCeiling, 0)
     }
@@ -98,7 +98,7 @@ final class StreamBitrateTests: XCTestCase {
         var p = SettingsStore.StoredPreferences()
         p.outputResolution = .automatic
         p.videoQualityProfile = .performance
-        p.measuredOutputCeiling = 1080
+        p.rememberOutputCeiling(1080)
         let height = p.effectiveOutputResolution.pictureSize?.height ?? .max
         XCTAssertGreaterThanOrEqual(height, min(1080, DisplayInfo.primary.panelHeight))
     }

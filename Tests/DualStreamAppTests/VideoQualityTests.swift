@@ -92,11 +92,40 @@ final class VideoQualityAdvisorTests: XCTestCase {
         var p = SettingsStore.StoredPreferences()
         p.outputResolution = .w2880x1800
         p.denoise = .medium
-        p.measuredOutputCeiling = 1440
+        p.rememberOutputCeiling(1440)
         let back = try JSONDecoder().decode(SettingsStore.StoredPreferences.self, from: JSONEncoder().encode(p))
         XCTAssertEqual(back.outputResolution, .w2880x1800)
         XCTAssertEqual(back.denoise, .medium)
         XCTAssertEqual(back.measuredOutputCeiling, 1440)
+    }
+
+    /// The limit used to stay for ever, holding a Mac able to do 1440p at 1080p.
+    func testMeasuredLimitIsTriedAgainLaterAndLater() {
+        var p = SettingsStore.StoredPreferences()
+        let day = 86_400.0
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertFalse(p.liftExpiredOutputCeiling(now: now), "no limit")
+        for days in [1.0, 2, 4, 8, 16, 30, 30] {
+            p.rememberOutputCeiling(1440, now: now)
+            p.rememberOutputCeiling(1080, now: now)
+            XCTAssertFalse(p.liftExpiredOutputCeiling(now: now.addingTimeInterval(days * day - 60)))
+            XCTAssertEqual(p.measuredOutputCeiling, 1080)
+            now += days * day + 60
+            XCTAssertTrue(p.liftExpiredOutputCeiling(now: now), "after \(days) days")
+            XCTAssertEqual(p.measuredOutputCeiling, 0)
+        }
+        // Clock set back: not stuck.
+        p.rememberOutputCeiling(1080, now: now)
+        XCTAssertTrue(p.liftExpiredOutputCeiling(now: now.addingTimeInterval(-365 * day)))
+        p.rememberOutputCeiling(1080, now: now)
+        p.forgetOutputCeiling()
+        p.rememberOutputCeiling(1080, now: now)
+        XCTAssertEqual(p.outputCeilingRetryDate, now.addingTimeInterval(day), "forgotten by hand: starts again from one day")
+    }
+
+    func testLimitOfOlderVersionsIsForgottenOnce() throws {
+        let old = try JSONDecoder().decode(SettingsStore.StoredPreferences.self, from: Data(#"{"measuredOutputCeiling":1080}"#.utf8))
+        XCTAssertEqual(old.measuredOutputCeiling, 0)
     }
 
     func testProfilesReallyChangeTheChain() {
@@ -137,10 +166,22 @@ final class VideoQualityAdvisorTests: XCTestCase {
         // Heavy and dropping frames for 3 s: one step down.
         var fired = 0
         for _ in 0..<7 {
-            dropped += 2
+            dropped += 4
             if g.update(processedGPUMs: 15, refreshPeriodMs: 16.7, droppedFrames: dropped, interval: 0.5) { fired += 1 }
         }
         XCTAssertEqual(fired, 1)
+        // The few pictures the jitter buffer always drops (2 a second in a real session): never.
+        g.reset()
+        for i in 0..<120 {
+            dropped += i % 2 == 0 ? 2 : 0
+            XCTAssertFalse(g.update(processedGPUMs: 15, refreshPeriodMs: 16.7, droppedFrames: dropped, interval: 0.5))
+        }
+        // Short bursts apart from each other do not add up to 3 s in a row.
+        g.reset()
+        for i in 0..<120 {
+            dropped += i % 6 < 4 ? 5 : 0
+            XCTAssertFalse(g.update(processedGPUMs: 15, refreshPeriodMs: 16.7, droppedFrames: dropped, interval: 0.5))
+        }
         // Light GPU with drops (network): never.
         g.reset()
         for _ in 0..<20 {

@@ -139,7 +139,7 @@ In real presentation, GPU times are inflated by low GPU clocks (DVFS) at light l
   - other or unknown GPUs: 1080p;
   - 8 GB of memory: 1440p at most.
 
-  Measurement then takes precedence. With the automatic resolution, if the GPU exceeds 80 % of a refresh period **and** frames are dropped for 3 s, the output steps down one preset during the session. That ceiling is remembered for later recommendations; "Forget this measurement" clears it. The resolution never steps back up mid-session (no oscillation), and an output chosen by hand is never changed.
+  Measurement then takes precedence. With the automatic resolution, if the GPU exceeds 80 % of a refresh period **and** at least one frame in ten is dropped for 3 s in a row, the output steps down one preset during the session. That ceiling is remembered, then tried again at the first game after 1 day (2, 4, 8 days… 30 at most if it comes back); "Forget this measurement" clears it. The resolution never steps back up mid-session (no oscillation), and an output chosen by hand is never changed.
 - **Four profiles** that really change the chain:
 
   | Profile | GPU passes | Enlargement | Filters | Sharpness | Auto bitrate |

@@ -139,7 +139,7 @@ En présentation réelle, les temps GPU sont gonflés par les fréquences basses
   - autres GPU ou GPU inconnu : 1080p ;
   - 8 Go de mémoire : 1440p au plus.
 
-  La mesure prime ensuite. En résolution automatique, si le GPU dépasse 80 % du temps d'un rafraîchissement **et** que des images sont abandonnées pendant 3 s, la sortie descend d'un cran pendant la session. Cette limite est mémorisée pour les recommandations suivantes, et « Oublier cette mesure » l'efface. La résolution ne remonte jamais en cours de session (pas d'oscillation). Une sortie choisie à la main n'est jamais modifiée.
+  La mesure prime ensuite. En résolution automatique, si le GPU dépasse 80 % du temps d'un rafraîchissement **et** qu'au moins une image sur dix est abandonnée pendant 3 s de suite, la sortie descend d'un cran pendant la session. Cette limite est mémorisée, puis réessayée à la première partie après 1 jour (2, 4, 8 jours… 30 au plus si elle revient), et « Oublier cette mesure » l'efface. La résolution ne remonte jamais en cours de session (pas d'oscillation). Une sortie choisie à la main n'est jamais modifiée.
 - **Quatre profils** qui changent vraiment la chaîne :
 
   | Profil | Passes GPU | Agrandissement | Filtres | Netteté | Débit auto |

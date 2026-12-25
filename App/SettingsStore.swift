@@ -61,6 +61,9 @@ public enum VideoDisplayMode: String, Codable, CaseIterable, Identifiable, Senda
         case .stretch: return L("Étirer")
         }
     }
+
+    /// Next mode for the button over the game: whole picture or full screen, never the distorted one.
+    public var toggledFill: VideoDisplayMode { self == .fill ? .fit : .fill }
 }
 
 public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -669,8 +672,10 @@ public enum VideoQualityAdvisor {
 }
 
 /// Lowers the automatic output resolution during a session when the GPU cannot keep up: GPU time of a whole
-/// frame above 80 % of the refresh period while frames are being dropped, for 3 s in a row. It never raises
-/// it mid-session (no oscillation); a lower result is remembered for the next recommendation.
+/// frame above 80 % of the refresh period while at least a tenth of the pictures are dropped, for 3 s in a row.
+/// (A few are always dropped by the jitter buffer, mostly generated ones: they say nothing about the GPU.)
+/// It never raises it mid-session (no oscillation); a lower result is remembered for a while
+/// (`StoredPreferences.rememberOutputCeiling`).
 public struct OutputResolutionGovernor: Sendable {
     public private(set) var overloadedTime: Double = 0
     private var lastDropped = -1
@@ -682,9 +687,10 @@ public struct OutputResolutionGovernor: Sendable {
         let newDrops = lastDropped < 0 ? 0 : max(0, droppedFrames - lastDropped)
         lastDropped = droppedFrames
         let heavy = refreshPeriodMs > 0 && processedGPUMs > refreshPeriodMs * 0.8
-        if heavy && newDrops > 0 {
+        let refreshes = refreshPeriodMs > 0 ? interval * 1000 / refreshPeriodMs : 0
+        if heavy && newDrops > 0 && Double(newDrops) >= refreshes * 0.1 {
             overloadedTime += interval
-        } else if !heavy {
+        } else {
             overloadedTime = 0
         }
         if overloadedTime >= 3 {
@@ -831,7 +837,42 @@ public final class SettingsStore: ObservableObject {
         /// Local render resolution (never the stream's: the console encodes 1080p at most).
         public var outputResolution: OutputResolution = .automatic
         /// Highest output height the GPU sustained when the automatic resolution had to step down (0 = never).
-        public var measuredOutputCeiling: Int = 0
+        public private(set) var measuredOutputCeiling: Int = 0
+        /// When that limit was found, and how many times one was: it is tried again after a delay that doubles.
+        public private(set) var measuredOutputCeilingDate: Date?
+        public private(set) var measuredOutputCeilingCount: Int = 0
+
+        /// When the automatic resolution will be tried again above the limit (nil = no limit).
+        public var outputCeilingRetryDate: Date? {
+            guard measuredOutputCeiling > 0, let date = measuredOutputCeilingDate else { return nil }
+            let days = min(30, 1 << min(5, max(0, measuredOutputCeilingCount - 1)))
+            return date.addingTimeInterval(Double(days) * 86_400)
+        }
+
+        /// The GPU could not keep up above `height`. A second step down in the same spell is not a new failure.
+        public mutating func rememberOutputCeiling(_ height: Int, now: Date = Date()) {
+            if measuredOutputCeiling == 0 { measuredOutputCeilingCount += 1 }
+            measuredOutputCeiling = height
+            measuredOutputCeilingDate = now
+        }
+
+        /// Before a stream: lifts a limit whose time has come. The GPU was perhaps busy with something else.
+        /// Returns true when it did. A date in the future (clock set back) does not keep the limit for ever.
+        @discardableResult
+        public mutating func liftExpiredOutputCeiling(now: Date = Date()) -> Bool {
+            guard measuredOutputCeiling > 0 else { return false }
+            if let date = measuredOutputCeilingDate, let retry = outputCeilingRetryDate, date <= now, now < retry { return false }
+            measuredOutputCeiling = 0
+            measuredOutputCeilingDate = nil
+            return true
+        }
+
+        /// "Oublier cette mesure".
+        public mutating func forgetOutputCeiling() {
+            measuredOutputCeiling = 0
+            measuredOutputCeilingDate = nil
+            measuredOutputCeilingCount = 0
+        }
         /// Custom output height of older versions (read once to migrate to the closest preset).
         public var customOutputHeight: Int = 1440
         /// Automatic quality asks the PS5 for HDR10 when the screen can show HDR (EDR).
@@ -1053,7 +1094,14 @@ public final class SettingsStore: ObservableObject {
             self.temporalDenoise = (try? c.decodeIfPresent(Bool.self, forKey: .temporalDenoise)) ?? false
             // Older versions could go down to 720p, below the stream itself: such a limit is forgotten.
             let ceiling = (try? c.decodeIfPresent(Int.self, forKey: .measuredOutputCeiling)) ?? 0
-            self.measuredOutputCeiling = ceiling < VideoQualityAdvisor.lowestMeasuredHeight ? 0 : ceiling
+            // A limit without a date comes from a version that kept it for ever and could find it by mistake
+            // (display stall, pictures dropped for another reason): forgotten too.
+            if ceiling >= VideoQualityAdvisor.lowestMeasuredHeight,
+               let date = try? c.decodeIfPresent(Date.self, forKey: .measuredOutputCeilingDate) {
+                self.measuredOutputCeiling = ceiling
+                self.measuredOutputCeilingDate = date
+            }
+            self.measuredOutputCeilingCount = max(0, (try? c.decodeIfPresent(Int.self, forKey: .measuredOutputCeilingCount)) ?? 0)
             // Older versions: "custom" height → the closest preset not above it.
             let rawOutput = (try? c.decodeIfPresent(String.self, forKey: .outputResolution)) ?? "native"
             if let res = OutputResolution(rawValue: rawOutput) {
