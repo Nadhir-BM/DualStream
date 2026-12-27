@@ -59,7 +59,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         case .off: return L("Aucune image ajoutée : latence la plus faible.")
         case .appleLowLatency: return L("Crée des images intermédiaires en temps réel (VideoToolbox basse latence). ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
         case .motionFlow: return L("Estime le mouvement sur le GPU (flux optique) et crée les images intermédiaires, en gardant l'interface du jeu nette. Fonctionne sur tous les Mac, sans macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
-        case .motionPredict: return L("Bêta. Prolonge le mouvement des deux dernières images pour créer la suivante, sans l'attendre : les images du jeu s'affichent aussi tôt que sans génération. La prédiction est mesurée à chaque image et réduite, voire coupée, quand elle se trompe. Peut déformer les bords des objets lors de mouvements brusques.")
+        case .motionPredict: return L("Bêta. Prolonge le mouvement des deux dernières images pour créer la suivante sans l'attendre. Les images du jeu s'affichent aussi tôt que sans génération. DualStream mesure la prédiction à chaque image et la réduit, ou la coupe, quand elle se trompe. Les bords des objets peuvent se déformer lors de mouvements brusques.")
         }
     }
 

@@ -62,8 +62,40 @@ public enum VideoDisplayMode: String, Codable, CaseIterable, Identifiable, Senda
         }
     }
 
-    /// Next mode for the button over the game: whole picture or full screen, never the distorted one.
-    public var toggledFill: VideoDisplayMode { self == .fill ? .fit : .fill }
+    /// Next mode for the button over the game: whole picture, then filled (edges cut), then stretched.
+    public var next: VideoDisplayMode {
+        switch self {
+        case .fit: return .fill
+        case .fill: return .stretch
+        case .stretch: return .fit
+        }
+    }
+
+    /// Short name under the button over the game.
+    var buttonLabel: String {
+        switch self {
+        case .fit: return "Image entière"
+        case .fill: return "Remplir"
+        case .stretch: return "Étirer"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .fit: return "rectangle.inset.filled"
+        case .fill: return "rectangle.fill"
+        case .stretch: return "arrow.up.and.down"
+        }
+    }
+
+    /// Message shown over the game once the mode is applied.
+    var notice: String {
+        switch self {
+        case .fit: return L("Image entière")
+        case .fill: return L("Écran rempli, bords coupés")
+        case .stretch: return L("Image étirée, proportions déformées")
+        }
+    }
 }
 
 public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -299,9 +331,9 @@ public enum PerformancePriority: String, CaseIterable, Identifiable, Sendable {
 
     public var summary: String {
         switch self {
-        case .automatic: return L("En Ethernet : réactivité maximale. En Wi-Fi : image régulière malgré les petits ratés du réseau (environ 10 ms de retard en plus). Si le Mac n'arrive plus à suivre, la résolution de sortie automatique baisse d'un cran.")
-        case .smoothness: return L("Image la plus régulière, même quand le Wi-Fi varie (environ 10 à 20 ms de retard en plus). La résolution de sortie automatique peut baisser si le Mac n'arrive plus à suivre.")
-        case .quality: return L("Image régulière et résolution de sortie jamais abaissée en cours de partie, même si le Mac peine (quelques images peuvent alors sauter).")
+        case .automatic: return L("En Ethernet, la manette répond le plus vite possible. En Wi-Fi, l'image reste régulière malgré les petits ratés du réseau, avec environ 10 ms de retard en plus. Si le Mac n'arrive plus à suivre, la résolution de sortie automatique baisse d'un cran.")
+        case .smoothness: return L("L'image reste la plus régulière possible, même quand le Wi-Fi varie, avec environ 10 à 20 ms de retard en plus. Si le Mac n'arrive plus à suivre, la résolution de sortie automatique peut baisser.")
+        case .quality: return L("L'image reste régulière et la résolution de sortie ne baisse jamais en cours de partie. Si le Mac peine, quelques images peuvent sauter.")
         }
     }
 
@@ -348,11 +380,11 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
     public var summary: String {
         switch self {
         case .thirtyToSixty:
-            return L("Pour les jeux limités à 30 FPS sur la console (GTA VI…). La console envoie 30 FPS, donc deux fois plus de données par image au même débit ; DualStream Motion Flow crée l'image intermédiaire pour afficher 60 FPS. Ces images sont estimées : le jeu calcule toujours 30 images par seconde, et l'interpolation ajoute environ une image de retard (≈ 33 ms) plus l'anti-saccades renforcé.")
+            return L("Pour les jeux limités à 30 FPS sur la console (GTA VI…). Comme la console n'envoie que 30 FPS, chaque image reçoit deux fois plus de données au même débit. DualStream Motion Flow crée ensuite l'image intermédiaire pour afficher 60 FPS. Ces images sont estimées : le jeu calcule toujours 30 images par seconde. L'interpolation ajoute environ une image de retard (≈ 33 ms), plus l'anti-saccades renforcé.")
         case .callOfDuty:
-            return L("Pour les jeux de tir en ligne (Call of Duty…). 60 FPS, aucune image générée, plus petit tampon anti-saccades même en Wi-Fi, image en qualité Performance (2 passes GPU, sans filtre). Le moins de retard possible entre la manette et l'image ; en Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie.")
+            return L("Pour les jeux de tir en ligne (Call of Duty…). 60 FPS, aucune image générée, plus petit tampon anti-saccades même en Wi-Fi, image en qualité Performance (2 passes GPU, sans filtre). C'est le réglage qui garde le moins de retard possible entre la manette et l'image. En Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie.")
         case .sims:
-            return L("Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. 60 FPS, anti-saccades renforcé pour une image régulière, qualité d'image Haute qualité (FSR 1, netteté) et résolution de sortie jamais abaissée en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4.")
+            return L("Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. 60 FPS, anti-saccades renforcé pour une image régulière et profil d'image Haute qualité (FSR 1, netteté). La résolution de sortie ne baisse jamais en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4.")
         }
     }
 
@@ -549,7 +581,7 @@ public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Se
         case .performance: return L("2 passes GPU : conversion puis agrandissement bicubique avec netteté légère. Aucun filtre. Résolution automatique un cran sous la recommandation.")
         case .balanced: return L("3 passes : conversion, agrandissement FSR 1 (le plus fidèle mesuré), netteté RCAS légère. Aucun filtre.")
         case .highQuality: return L("3 passes : conversion, agrandissement FSR 1, netteté RCAS plus marquée. Aucun filtre.")
-        case .maximumQuality: return L("Comme Haute qualité, avec une réduction d'artefacts légère et un débit plus élevé en qualité automatique (26 Mbps Wi-Fi, 40 Mbps Ethernet) : le débit reste le premier levier de qualité.")
+        case .maximumQuality: return L("Comme Haute qualité, avec une réduction d'artefacts légère et un débit plus élevé en qualité automatique (26 Mbps en Wi-Fi, 40 Mbps en Ethernet). C'est le débit qui compte le plus pour la qualité.")
         case .custom: return L("Vos propres réglages ci-dessous.")
         }
     }
@@ -800,6 +832,19 @@ public final class SettingsStore: ObservableObject {
         public var screenshotShortcut: CaptureShortcut = .default
         /// Controller icon in the menu bar; with it, closing the windows leaves the Dock.
         public var showMenuBarIcon: Bool = true
+        /// Lightens the picture while the Mac is unplugged with 20 % of charge or less.
+        public var batterySaver: Bool = true
+        /// Keeps the last 30 seconds of the game in memory, ready to be saved.
+        public var keepReplay: Bool = false
+        /// Adds the microphone to the videos, while it is on in the game.
+        public var recordVoice: Bool = false
+        /// Known games (GTA VI, Call of Duty, Les Sims 4) bring their own picture settings.
+        public var autoPictureByGame: Bool = true
+        /// Takes the game up again after a network cut.
+        public var autoReconnect: Bool = true
+        var pictureBeforeGame: PictureBeforeGame? = nil
+        /// PlayStation account ids of the friends whose games are announced. Never in a saved configuration or a backup.
+        var friendAlertIDs: Set<String> = []
 
         /// FPS requested from the console (the stream itself).
         public var streamFrameRate: DSFrameRatePreset = .fps60
@@ -1058,6 +1103,13 @@ public final class SettingsStore: ObservableObject {
             self.screenshotFolderPath = try? c.decodeIfPresent(String.self, forKey: .screenshotFolderPath)
             self.screenshotShortcut = (try? c.decodeIfPresent(CaptureShortcut.self, forKey: .screenshotShortcut)) ?? .default
             self.showMenuBarIcon = (try? c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? true
+            self.batterySaver = (try? c.decodeIfPresent(Bool.self, forKey: .batterySaver)) ?? true
+            self.recordVoice = (try? c.decodeIfPresent(Bool.self, forKey: .recordVoice)) ?? false
+            self.autoReconnect = (try? c.decodeIfPresent(Bool.self, forKey: .autoReconnect)) ?? true
+            self.autoPictureByGame = (try? c.decodeIfPresent(Bool.self, forKey: .autoPictureByGame)) ?? true
+            self.pictureBeforeGame = try? c.decodeIfPresent(PictureBeforeGame.self, forKey: .pictureBeforeGame)
+            self.friendAlertIDs = (try? c.decodeIfPresent(Set<String>.self, forKey: .friendAlertIDs)) ?? []
+            self.keepReplay = (try? c.decodeIfPresent(Bool.self, forKey: .keepReplay)) ?? false
             self.streamFrameRate = (try? c.decodeIfPresent(DSFrameRatePreset.self, forKey: .streamFrameRate)) ?? .fps60
             self.upscaler = (try? c.decodeIfPresent(VideoUpscaler.self, forKey: .upscaler)) ?? .off
             self.frameGeneration = (try? c.decodeIfPresent(FrameGenerationMode.self, forKey: .frameGeneration)) ?? .off
@@ -1181,6 +1233,8 @@ public final class SettingsStore: ObservableObject {
     /// Disk writes run here, in order, off the main thread.
     private let ioQueue = DispatchQueue(label: "com.nadhir.dualstream.settings-io", qos: .utility)
     /// Last bytes handed to the disk: an unchanged file is not written again.
+    /// DualStream had already been used before this launch.
+    let hadSettings: Bool
     private var lastWrittenPrefs: Data?
     private var lastWrittenVault: Data?
     private nonisolated static let log = Logger(subsystem: "com.nadhir.dualstream", category: "settings")
@@ -1213,6 +1267,7 @@ public final class SettingsStore: ObservableObject {
         } else {
             loaded = StoredPreferences()
         }
+        hadSettings = FileManager.default.fileExists(atPath: preferencesFileURL.path) || (useUserDefaults && UserDefaults.standard.data(forKey: storageKey) != nil)
 
         // 2. Overlay dedicated update-proof ConsolesVault (primary or backup) so consoles survive all updates
         let vault: ConsolesVault? = Self.loadVault(from: consolesVaultURL)
@@ -1428,6 +1483,10 @@ public final class SettingsStore: ObservableObject {
                 target.showMenuBarIcon = source.showMenuBarIcon
                 target.screenshotFolderPath = source.screenshotFolderPath
                 target.screenshotShortcut = source.screenshotShortcut
+                target.batterySaver = source.batterySaver
+                target.keepReplay = source.keepReplay
+                target.recordVoice = source.recordVoice
+                target.autoPictureByGame = source.autoPictureByGame
             case .video:
                 target.useAutomaticQuality = source.useAutomaticQuality
                 target.localPS5Profile = source.localPS5Profile
@@ -1463,6 +1522,7 @@ public final class SettingsStore: ObservableObject {
             case .network:
                 target.autoSuppressAWDL = source.autoSuppressAWDL
                 target.requestIDROnFECFailure = source.requestIDROnFECFailure
+                target.autoReconnect = source.autoReconnect
                 target.autoDowngradeBitrate = source.autoDowngradeBitrate
                 target.ps5BitrateKbps = source.ps5BitrateKbps
                 target.ps4BitrateKbps = source.ps4BitrateKbps
@@ -1577,6 +1637,7 @@ public final class SettingsStore: ObservableObject {
             choice.apply(to: &p)
             p.customPicture = custom
             p.pictureGameID = game?.id
+            p.pictureBeforeGame = nil // chosen by hand: nothing to go back to
         }
     }
 
@@ -1593,6 +1654,7 @@ public final class SettingsStore: ObservableObject {
     public func restoreCustomPicture() {
         guard pictureChoice != nil, let data = preferences.customPicture, let old = decodeValues(data) else { return }
         applyConfigurationChange { p in
+            p.pictureBeforeGame = nil
             let colors = p.colorVisionFilter, contrast = p.highContrastDisplay
             Self.copySettings([.video, .performance], from: old, into: &p)
             // Accessibility is set on the same page, apart from the cards.

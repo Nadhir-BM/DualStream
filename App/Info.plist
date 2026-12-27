@@ -17,11 +17,29 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.8</string>
+	<string>1.0.9</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>1</string>
 	<key>DSDiscordApplicationID</key>
 	<string>1580920722556067872</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.nadhir.dualstream</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>dualstream</string>
+			</array>
+		</dict>
+	</array>
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>PS5</string>
+		</dict>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>
@@ -42,6 +60,6 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>DualStream recherche vos consoles PS4 et PS5 sur le réseau local.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>DualStream nécessite l'accès au microphone pour le chat vocal PlayStation Remote Play.</string>
+	<string>DualStream a besoin du micro pour le chat vocal PlayStation en Remote Play.</string>
 </dict>
 </plist>

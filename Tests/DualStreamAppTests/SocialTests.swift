@@ -57,7 +57,7 @@ final class SocialTests: XCTestCase {
         let filled = { SocialStore(previewFriends: [kaori, max], chats: chats, messages: messages, openChatID: "a", myID: "9") }
         let list = filled(); list.closeChat()
         for (name, view) in [("chats", SocialView(social: list, showsFriends: .constant(false))), ("conversation", SocialView(social: filled(), showsFriends: .constant(false))),
-                             ("amis", SocialView(social: list, showsFriends: .constant(true))),
+                             ("amis", SocialView(social: list, showsFriends: .constant(true), watchedFriends: [kaori.id])),
                              ("invitation", SocialView(social: SocialStore(directory: empty), showsFriends: .constant(false)))] {
             let host = NSHostingView(rootView: view.frame(width: 404, height: 600).background(Color(nsColor: .windowBackgroundColor)))
             host.appearance = NSAppearance(named: .darkAqua)

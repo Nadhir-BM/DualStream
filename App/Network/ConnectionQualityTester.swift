@@ -92,6 +92,15 @@ public struct StreamRecommendation: Equatable, Sendable {
     public var bitrateKbps: Int
     /// What limited the recommendation, in plain words.
     public var reasons: [String]
+    /// The Mac's own Wi-Fi is what holds the game back: moving closer to the router helps.
+    public var weakWiFi = false
+
+    /// The answer in one line, before any figure.
+    public var headline: String {
+        if weakWiFi && tier <= .medium { return L("Wi-Fi trop faible : rapprochez-vous de la box") }
+        let picture = "\(resolutionName) \(frameRate.displayName)"
+        return tier == .limited ? L("Connexion instable : %@ conseillé", picture) : L("%@ conseillé", picture)
+    }
 
     public var summary: String {
         L("Votre connexion semble compatible avec du %@ %@ à %ld Mb/s.", resolutionName, frameRate.displayName, bitrateKbps / 1000)
@@ -122,6 +131,7 @@ public enum StreamRecommender {
     public static func recommend(isPS5: Bool, overInternet: Bool, link: LocalLinkInfo?,
                                  console: ConsoleProbeResult?, internet: InternetQualityResult?) -> StreamRecommendation? {
         var reasons: [String] = []
+        var weakWiFi = false
         let maxKbps = isPS5 ? 40_000 : 25_000
         var capacityKbps = Double(maxKbps)
 
@@ -140,9 +150,10 @@ public enum StreamRecommender {
                 if let rate = link.linkRateMbps, rate > 0 {
                     // Real Wi-Fi throughput is about half the link rate, and the console's own link is unknown.
                     capacityKbps = min(capacityKbps, rate * 1000 * 0.3)
-                    if rate < 150 { reasons.append(L("Débit du lien Wi-Fi faible (%.0f Mb/s).", rate)) }
+                    if rate < 150 { weakWiFi = true; reasons.append(L("Débit du lien Wi-Fi faible (%.0f Mb/s).", rate)) }
                 }
                 if let rssi = link.rssiDBm, rssi < -70 {
+                    weakWiFi = true
                     capacityKbps *= 0.6
                     reasons.append(L("Signal Wi-Fi faible (%ld dBm).", rssi))
                 }
@@ -188,7 +199,7 @@ public enum StreamRecommender {
         default: tier = .limited
         }
         if reasons.isEmpty { reasons.append(L("Aucune limite détectée.")) }
-        return StreamRecommendation(tier: tier, resolution: resolution, frameRate: frameRate, bitrateKbps: bitrate, reasons: reasons)
+        return StreamRecommendation(tier: tier, resolution: resolution, frameRate: frameRate, bitrateKbps: bitrate, reasons: reasons, weakWiFi: weakWiFi)
     }
 }
 

@@ -175,6 +175,8 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     /// Screenshot waiting for the next decoded frame (guarded by `lock`). The frame is handed over
     /// once, then dropped: no decoded buffer is kept around between captures.
     private var pendingFrameCapture: ((CVPixelBuffer, Bool) -> Void)?
+    /// Receives every decoded frame (video recording): buffer, arrival, display slots, HDR. Guarded by `lock`.
+    private var frameTap: ((CVPixelBuffer, CFTimeInterval, Int, Bool) -> Void)?
 
     public init(codec: DSVideoCodec) {
         self.codec = codec
@@ -199,6 +201,13 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
     public func captureNextFrame(_ handler: @escaping (CVPixelBuffer, Bool) -> Void) {
         lock.lock()
         pendingFrameCapture = handler
+        lock.unlock()
+    }
+
+    /// Called on the decoding thread for each frame: must return at once.
+    func setFrameTap(_ tap: ((CVPixelBuffer, CFTimeInterval, Int, Bool) -> Void)?) {
+        lock.lock()
+        frameTap = tap
         lock.unlock()
     }
 
@@ -556,7 +565,10 @@ public final class VideoToolboxRenderer: @unchecked Sendable {
         }
         let capture = pendingFrameCapture
         pendingFrameCapture = nil
+        let tap = frameTap
         lock.unlock()
+        // After the picture has left for the screen: recording never comes before showing.
+        defer { tap?(pixelBuffer, receivedAt, slots, codec == .hevcHDR10) }
         if let capture {
             let isHDR = codec == .hevcHDR10
             DispatchQueue.global(qos: .userInitiated).async { capture(pixelBuffer, isHDR) }

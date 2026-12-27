@@ -101,6 +101,24 @@ final class PSNSocialTests: XCTestCase {
         XCTAssertEqual(byName?.playTime, 3600)
         XCTAssertNotNil(byName?.lastPlayed, "dates without fractions of a second are read")
         XCTAssertNil(DSPSNSocialService.parsePlayed(json, name: "Autre", titleID: "CUSA77777"))
+
+        // The last one by its date, whatever the order; a game without a date is left out.
+        let list: [String: Any] = ["titles": [
+            ["name": "Ancien", "lastPlayedDateTime": "2026-01-02T10:00:00Z", "playDuration": "PT1H"],
+            ["name": "Recent", "localizedName": "Récent", "lastPlayedDateTime": "2026-12-20T10:00:00.120Z", "playDuration": "PT2H", "imageUrl": "http://x/y.png", "titleId": "PPSA00001_00"],
+            ["name": "Sans date"]]]
+        let last = DSPSNSocialService.parseLastGame(list, current: nil)
+        XCTAssertEqual(last?.name, "Récent")
+        XCTAssertEqual(last?.playTime, 7200)
+        XCTAssertNil(last?.imageURL, "only https")
+        XCTAssertEqual(last?.isCurrent, false)
+        let now = DSPSNSocialService.parseLastGame(list, current: DSPSNCurrentGame(name: "Ancien", titleID: "", isPS5: true))
+        XCTAssertEqual(now?.name, "Ancien")
+        XCTAssertEqual(now?.playTime, 3600)
+        XCTAssertEqual(now?.isCurrent, true)
+        XCTAssertNil(DSPSNSocialService.parseLastGame([:], current: nil))
+        XCTAssertEqual(DSPSNSocialService.parseRecentGames(list, current: nil, limit: 4).map(\.name), ["Récent", "Ancien"])
+        XCTAssertEqual(DSPSNSocialService.parseRecentGames(list, current: DSPSNCurrentGame(name: "Ancien", titleID: "", isPS5: true), limit: 4).map(\.name), ["Ancien", "Récent"], "not twice")
         XCTAssertNil(DSPSNSocialService.parsePlayed(json, name: "", titleID: nil))
     }
 
@@ -127,5 +145,20 @@ final class PSNSocialTests: XCTestCase {
         XCTAssertEqual(DSPSNSocialService.lastEarned(earned)?.grade, .gold)
         XCTAssertEqual(DSPSNSocialService.trophyName(2, in: ["trophies": [["trophyId": 2, "trophyName": "Fin"]]]), "Fin")
         XCTAssertNil(DSPSNSocialService.applyTrophySummary(["titles": [["trophyTitles": []]]], to: &stats))
+    }
+
+    func testSendingATextMessage() throws {
+        let chat = DSPSNChat(id: "a~1/2", threadID: "t", name: "", members: [], lastMessage: nil, modified: Date(), hasUnread: false)
+        let request = try DSPSNSocialService.sendRequest("Salut \"toi\" 👋", to: chat, accessToken: "x")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.absoluteString, "https://m.np.playstation.com/api/gamingLoungeGroups/v1/groups/a~1%2F2/threads/t/messages")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["body"] as? String, "Salut \"toi\" 👋")
+        XCTAssertEqual(body["messageType"] as? Int, 1)
+        XCTAssertEqual(body.count, 2)
+        let sent = DSPSNSocialService.parseSent(["messageUid": "1#2", "createdTimestamp": "1663911908531"])
+        XCTAssertEqual(sent.id, "1#2")
+        XCTAssertEqual(sent.date.timeIntervalSince1970, 1_663_911_908.531, accuracy: 0.001)
+        XCTAssertNil(DSPSNSocialService.parseSent([:]).id)
     }
 }

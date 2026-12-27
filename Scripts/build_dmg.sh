@@ -53,7 +53,9 @@ fi
 echo "3. Préparation du dossier source DMG..."
 rm -rf "$TEMP_DMG_SOURCE" && mkdir -p "$TEMP_DMG_SOURCE"
 ditto "$BUILT_APP" "$TEMP_DMG_SOURCE/DualStream.app"
-codesign --force --deep --sign - --entitlements "$PROJECT_DIR/App/DualStream.entitlements" --identifier "com.nadhir.dualstream" "$TEMP_DMG_SOURCE/DualStream.app"
+# Le widget d'abord, avec ses propres droits : avec --deep, il recevrait ceux de l'app et macOS le refuserait.
+codesign --force --sign - --entitlements "$PROJECT_DIR/Widget/DualStreamWidget.entitlements" --identifier "com.nadhir.dualstream.widget" "$TEMP_DMG_SOURCE/DualStream.app/Contents/PlugIns/DualStreamWidget.appex"
+codesign --force --sign - --entitlements "$PROJECT_DIR/App/DualStream.entitlements" --identifier "com.nadhir.dualstream" "$TEMP_DMG_SOURCE/DualStream.app"
 
 mkdir -p "$DIST_DIR"
 rm -rf "$DIST_DIR/DualStream.app"

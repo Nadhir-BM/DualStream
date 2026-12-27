@@ -36,7 +36,7 @@ private struct StreamWindowReader: NSViewRepresentable {
 /// button is routed to `toggleFullScreen(_:)` on the stream window itself (in full screen the button
 /// lives in a separate title-bar window).
 @MainActor
-private final class StreamFullScreenButton: NSObject {
+final class StreamFullScreenButton: NSObject {
     static let shared = StreamFullScreenButton()
 
     private weak var window: NSWindow?
@@ -77,6 +77,7 @@ private final class StreamFullScreenButton: NSObject {
     }
 
     private static func allowFullScreen(_ window: NSWindow) {
+        guard !MiniWindow.shared.isActive else { return }
         window.collectionBehavior.remove([.fullScreenAuxiliary, .fullScreenNone])
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.standardWindowButton(.zoomButton)?.isEnabled = true
@@ -166,7 +167,7 @@ struct StreamPanel: View {
                         .background(item.isQuit ? Color.red.opacity(isOver ? 1 : 0.8) : .white.opacity(isOver ? 0.95 : 0.16), in: Circle())
                     Text(L(item.label)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(isOver ? 1 : 0.8)).lineLimit(1)
                 }
-                .frame(width: 78)
+                .frame(width: 72)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -268,15 +269,29 @@ public struct StreamStageView: View {
             .ignoresSafeArea()
             VStack {
                 Spacer()
-                SmoothPresence(isShown: keepsMeasurements && !showHUD, from: 0) { streamPanel.measurementsOnly.padding(.bottom, 12) }
+                SmoothPresence(isShown: keepsMeasurements && !showHUD && !appState.isMiniWindow, from: 0) { streamPanel.measurementsOnly.padding(.bottom, 12) }
             }
             .allowsHitTesting(false)
+
+            if let start = appState.recordingStartedAt {
+                RecordingBadge(start: start)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(14)
+                    .allowsHitTesting(false)
+            }
+
+            if appState.isMiniWindow {
+                MiniWindowControls(isMuted: appState.isAudioMuted, onSound: { appState.toggleAudioMute() },
+                                   onEnlarge: { MiniWindow.shared.leave(appState: appState) },
+                                   onQuit: { appState.disconnect(enterStandby: false); dismiss() })
+                    .ignoresSafeArea()
+            }
 
             // Over the panel: its dark background hid the bottom line of the outline.
             ScreenshotFlash(tick: appState.screenshotFlashTick)
                 .ignoresSafeArea()
 
-            if appState.isStreaming && appState.settings.preferences.showVideoDiagnostics {
+            if appState.isStreaming && appState.settings.preferences.showVideoDiagnostics && !appState.isMiniWindow {
                 VStack {
                     Spacer()
                     HStack {
@@ -411,7 +426,7 @@ public struct StreamStageView: View {
 
     /// Hides the pointer until the mouse moves, only while streaming with the pointer over this window.
     private func hidePointer(fade: Bool) {
-        guard appState.isStreaming, !appState.isMouseCaptured, !appState.showPasscodePrompt,
+        guard appState.isStreaming, !appState.isMiniWindow, !appState.isMouseCaptured, !appState.showPasscodePrompt,
               let window = streamWindow, window.isKeyWindow, NSApp.isActive,
               window.frame.contains(NSEvent.mouseLocation) else { return }
         // A pointer left at the bottom does not keep the panel over the game; moving it brings both back.
@@ -427,7 +442,8 @@ public struct StreamStageView: View {
 
     private var keepsMeasurements: Bool { appState.settings.preferences.keepHUDVisible && showsStats }
 
-    private var fillsScreen: Bool { appState.settings.preferences.displayMode == .fill }
+    /// What the picture button does next.
+    private var nextDisplayMode: VideoDisplayMode { appState.settings.preferences.displayMode.next }
 
     private var streamPanel: StreamPanel {
         StreamPanel(
@@ -443,13 +459,21 @@ public struct StreamStageView: View {
                 .init(icon: (appState.isMicEnabled && !appState.isMicMuted) ? "mic.fill" : "mic.slash.fill", label: "Micro", name: "Microphone") { appState.toggleMicrophone() },
                 .init(icon: "arrow.clockwise", label: "Rafraîchir", name: "Rafraîchir l'image (Image clé IDR)") { appState.requestIDRKeyframe() },
                 .init(icon: "camera.fill", label: "Capture", name: "Capture d'écran") { appState.takeScreenshot() },
+                .init(icon: appState.recordingStartedAt == nil ? "record.circle" : "stop.circle.fill",
+                      label: appState.recordingStartedAt == nil ? "Filmer" : "Arrêter",
+                      name: appState.recordingStartedAt == nil ? "Enregistrer la partie en vidéo" : "Arrêter la vidéo") { appState.toggleRecording() },
+                .init(icon: "gobackward.30", label: "30 s", name: "Garder les 30 dernières secondes") { appState.saveReplay() },
                 .init(icon: "playstation.logo", label: "PS", name: "Bouton PS") { appState.sendPSButton() },
                 .init(icon: "arrow.up.left.and.arrow.down.right", label: "Plein écran", name: "Plein écran") {
                     StreamFullScreenButton.shared.attach(streamWindow ?? NSApp.keyWindow)
                     StreamFullScreenButton.shared.toggle()
                 },
-                .init(icon: fillsScreen ? "rectangle.inset.filled" : "rectangle.fill", label: fillsScreen ? "Image entière" : "Remplir",
-                      name: "Remplir l'écran ou voir l'image entière") { appState.toggleFillScreen() },
+                .init(icon: nextDisplayMode.systemImage, label: nextDisplayMode.buttonLabel,
+                      name: "Format de l'image : entière, remplie ou étirée") { appState.cycleDisplayMode() },
+                .init(icon: "pip.enter", label: "Mini", name: "Mini-fenêtre toujours visible") {
+                    showHUD = false
+                    MiniWindow.shared.toggle(streamWindow ?? NSApp.keyWindow, appState: appState)
+                },
                 .init(icon: "moon.zzz.fill", label: "Repos", name: "Mettre la console en repos et quitter") {
                     appState.disconnect(enterStandby: true)
                     dismiss()
@@ -473,7 +497,7 @@ public struct StreamStageView: View {
     private var barDetails: [String] {
         let video = appState.videoStats, quality = appState.settings.preferences.resolvedQuality
         var out: [String] = []
-        if appState.usesEnhancedPresentation && quality.upscaler != .off { out.append(quality.upscaler == .fsr1 ? "FSR" : "MetalFX") }
+        if appState.usesEnhancedPresentation && quality.upscaler != .off && !appState.isSavingBattery { out.append(quality.upscaler == .fsr1 ? "FSR" : "MetalFX") }
         if video.width > 0 { out.append("\(video.width)×\(video.height)") }
         out.append(video.codecName + (video.isHardwareAccelerated ? " HW" : ""))
         out.append(String(format: "%.1f ms", video.decodeTimeMs))
@@ -656,7 +680,7 @@ public struct StreamStageView: View {
     /// Open while the pointer is at the bottom, gone as soon as it leaves. Not over the console's keyboard,
     /// which is at the same place, nor with the mouse locked in the game.
     private func hudPointer(over: Bool) {
-        let open = over && !appState.isRemoteKeyboardOpen && !appState.isMouseCaptured && !appState.showPasscodePrompt
+        let open = over && !appState.isMiniWindow && !appState.isRemoteKeyboardOpen && !appState.isMouseCaptured && !appState.showPasscodePrompt
         guard open != showHUD else { return }
         showHUD = open // animated by SmoothPresence
     }

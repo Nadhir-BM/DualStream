@@ -47,7 +47,8 @@ final class PageSwitcherTests: XCTestCase {
                         case .consoles, .chat:
                             HomeView(consoles: [ConsoleCardModel(id: "b", hostAddress: "192.0.2.2", name: "PS4 chambre", isPS5: false, platform: .ps4Modern, state: .ready, isAvailableOnLAN: true)],
                                      targetID: "b", specs: "1080p 60 FPS", playTitle: "Jouer", playDisabled: false, social: social)
-                        case .controller: Text("Manette").font(.largeTitle)
+                        case .gallery: Color.gray
+                case .controller: Text("Manette").font(.largeTitle)
                         case .settings:
                             HStack(spacing: 0) {
                                 List(0..<12) { Text("Réglage \($0)") }.listStyle(.sidebar).scrollContentBackground(.hidden).frame(width: 215)

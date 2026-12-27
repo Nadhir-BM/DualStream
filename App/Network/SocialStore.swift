@@ -1,7 +1,7 @@
 import Foundation
 import DualStreamKit
 
-/// Friends and chats of the PlayStation account, read-only. Off until the user turns it on and signs in
+/// Friends and chats of the PlayStation account. Off until the user turns it on and signs in
 /// a second time. Only the sign-in token is saved (its own owner-only file); friends and messages stay
 /// in memory and are never logged.
 @MainActor
@@ -17,6 +17,8 @@ final class SocialStore: ObservableObject {
     @Published private(set) var friendsError: String?
     @Published private(set) var chatsError: String?
     @Published private(set) var messagesError: String?
+    @Published private(set) var isSending = false
+    @Published private(set) var sendError: String?
     @Published private(set) var myID = ""
     /// Game this account is playing now, on any console.
     @Published private(set) var myGame: DSPSNCurrentGame?
@@ -31,9 +33,12 @@ final class SocialStore: ObservableObject {
     /// Consoles whose game card is on the home page now: a card opens by itself only when it is new.
     var shownGameCards: Set<String> = []
 
+    /// Messages sent a moment ago, which PlayStation may not list yet.
+    private var justSent: [(chatID: String, message: DSPSNMessage)] = []
     private var token: DSPSNSocialToken?
     private var renewal: Task<DSPSNSocialToken, Error>?
     private var profilesLoadedAt: Date?
+    private var refreshedAt = Date.distantPast
     private var myGameReadAt = Date.distantPast
     private var isReadingMyGame = false
     private var statsLoadedAt: [String: Date] = [:]
@@ -84,6 +89,7 @@ final class SocialStore: ObservableObject {
         isSignedIn = false
         friends = []
         greetedFriends = []
+        watchedProfiles = [:]
         chats = []
         messages = []
         openChatID = nil
@@ -92,9 +98,12 @@ final class SocialStore: ObservableObject {
         gameStats = [:]
         statsLoadedAt = [:]
         profilesLoadedAt = nil
+        refreshedAt = .distantPast
         friendsError = nil
         chatsError = nil
         messagesError = nil
+        sendError = nil
+        justSent = []
     }
 
     private func store(_ new: DSPSNSocialToken) {
@@ -131,6 +140,7 @@ final class SocialStore: ObservableObject {
     func refresh() async {
         guard isSignedIn, !isRefreshing else { return }
         isRefreshing = true
+        refreshedAt = Date()
         defer { isRefreshing = false }
         do {
             let access = try await accessToken()
@@ -198,6 +208,53 @@ final class SocialStore: ObservableObject {
         }
     }
 
+    enum LastGame { case game(DSPSNLastGame), none, unread }
+
+    /// For the desktop widget. `unread`: nothing is known this time, what was shown stays.
+    func lastGame() async -> LastGame {
+        await refreshMyGame()
+        do {
+            let access = try await accessToken()
+            let game = try await DSPSNSocialService.lastGame(current: myGame, accessToken: access)
+            guard token?.accessToken == access else { return .unread }
+            return game.map(LastGame.game) ?? .none
+        } catch {
+            if !Self.isCancellation(error) { log("Widget, dernier jeu : \(error.localizedDescription)") }
+            return .unread
+        }
+    }
+
+    /// For the desktop widgets; nil when it could not be read this time.
+    func recentGames(_ limit: Int) async -> [DSPSNLastGame]? {
+        await refreshMyGame()
+        do {
+            let access = try await accessToken()
+            let games = try await DSPSNSocialService.recentGames(current: myGame, limit: limit, accessToken: access)
+            return token?.accessToken == access ? games : nil
+        } catch {
+            if !Self.isCancellation(error) { log("Widget, jeux récents : \(error.localizedDescription)") }
+            return nil
+        }
+    }
+
+    func lastTrophies() async -> (game: String, stats: DSPSNGameStats)? {
+        guard let game = await recentGames(1)?.first else { return nil }
+        do {
+            let access = try await accessToken()
+            let stats = try await DSPSNSocialService.gameStats(name: game.name, titleID: game.titleID, language: LocalizationTable.code, accessToken: access)
+            return token?.accessToken == access ? (game.name, stats) : nil
+        } catch {
+            if !Self.isCancellation(error) { log("Widget, trophées : \(error.localizedDescription)") }
+            return nil
+        }
+    }
+
+    /// The page refreshes friends by itself while it is open; this is for the widget when it is not.
+    func refreshIfOld(_ seconds: TimeInterval) async {
+        guard Date().timeIntervalSince(refreshedAt) > seconds else { return }
+        await refresh()
+    }
+
     private func refreshFriends(_ access: String) async {
         do {
             var list = friends
@@ -216,6 +273,25 @@ final class SocialStore: ObservableObject {
             guard token?.accessToken == access, !Self.isCancellation(error) else { return }
             friendsError = error.localizedDescription
             log("Amis PlayStation : \(error.localizedDescription)")
+        }
+    }
+
+    private var watchedProfiles: [String: DSPSNFriend] = [:]
+
+    /// What the friends chosen for alerts are doing now; nil when it could not be read.
+    func presences(ofFriends ids: Set<String>) async -> [DSPSNFriend]? {
+        guard isSignedIn, let access = try? await accessToken() else { return nil }
+        for friend in friends where ids.contains(friend.id) { watchedProfiles[friend.id] = friend }
+        let missing = ids.filter { watchedProfiles[$0] == nil }
+        do {
+            if !missing.isEmpty {
+                for friend in try await DSPSNSocialService.profiles(ids: missing.sorted(), accessToken: access) { watchedProfiles[friend.id] = friend }
+            }
+            let list = try await DSPSNSocialService.presences(of: ids.compactMap { watchedProfiles[$0] }, accessToken: access)
+            return token?.accessToken == access ? list : nil
+        } catch {
+            if !Self.isCancellation(error) { log("Alertes d'amis PlayStation : \(error.localizedDescription)") }
+            return nil
         }
     }
 
@@ -241,6 +317,7 @@ final class SocialStore: ObservableObject {
         // Choosing the same chat again retries after a failure.
         guard openChatID != chat.id || messagesError != nil else { return }
         openChatID = chat.id
+        sendError = nil
         messages = []
         messagesError = nil
         await loadMessages(of: chat)
@@ -271,13 +348,58 @@ final class SocialStore: ObservableObject {
             let list = try await DSPSNSocialService.messages(in: chat, accessToken: try await accessToken())
             // Another chat was opened meanwhile: its own load owns the page.
             guard openChatID == chat.id else { return }
-            messages = list
+            let merged = Self.merged(list, sent: justSent.filter { $0.chatID == chat.id }.map(\.message))
+            if messages != merged { messages = merged }
             messagesError = nil
         } catch {
             guard openChatID == chat.id else { return }
             if !Self.isCancellation(error) { messagesError = error.localizedDescription }
         }
         isLoadingMessages = false
+    }
+
+    /// New messages of the open chat, while it is on screen.
+    func reloadOpenChat() async {
+        guard let chat = chats.first(where: { $0.id == openChatID }), !isLoadingMessages, token != nil else { return }
+        await loadMessages(of: chat)
+    }
+
+    nonisolated static func merged(_ list: [DSPSNMessage], sent: [DSPSNMessage], now: Date = Date()) -> [DSPSNMessage] {
+        let known = Set(list.map(\.id))
+        let waiting = sent.filter { !known.contains($0.id) && now.timeIntervalSince($0.date) < 120 }
+        return waiting.isEmpty ? list : (list + waiting).sorted { $0.date < $1.date }
+    }
+
+    /// True once PlayStation has accepted the message. Never sent again by itself.
+    func send(_ text: String, to chat: DSPSNChat) async -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending else { return false }
+        isSending = true
+        sendError = nil
+        defer { isSending = false }
+        do {
+            let access = try await accessToken()
+            let sent = try await DSPSNSocialService.send(text, to: chat, accessToken: access)
+            guard token?.accessToken == access else { return true }
+            // Without an identifier from PlayStation the message could show twice: the next reading brings it.
+            if let id = sent.id {
+                let message = DSPSNMessage(id: id, kind: .text, body: text, date: sent.date, senderID: myID, senderName: "")
+                justSent = justSent.filter { Date().timeIntervalSince($0.message.date) < 120 } + [(chat.id, message)]
+                if openChatID == chat.id { messages = Self.merged(messages, sent: [message]) }
+            } else if openChatID == chat.id {
+                await loadMessages(of: chat)
+            }
+            log("Chats PlayStation : message envoyé")
+            return true
+        } catch {
+            guard !Self.isCancellation(error) else { return false }
+            log("Chats PlayStation : envoi impossible, \(error.localizedDescription)")
+            if openChatID == chat.id {
+                let unsure = [.timedOut, .networkConnectionLost].contains((error as? URLError)?.code)
+                sendError = unsure ? L("PlayStation n'a pas confirmé l'envoi. Vérifiez le chat avant de renvoyer.") : L("Message non envoyé : %@", error.localizedDescription)
+            }
+            return false
+        }
     }
 
     private static func isCancellation(_ error: Error) -> Bool {

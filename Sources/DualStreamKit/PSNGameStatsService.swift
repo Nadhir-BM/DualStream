@@ -36,6 +36,27 @@ public struct DSPSNGameStats: Equatable, Sendable {
     public var isEmpty: Bool { self == DSPSNGameStats() }
 }
 
+/// What the "last game" widget shows.
+public struct DSPSNLastGame: Equatable, Sendable {
+    public var name: String
+    public var titleID: String?
+    public var imageURL: URL?
+    public var lastPlayed: Date?
+    /// Seconds.
+    public var playTime: Double?
+    /// Being played now.
+    public var isCurrent: Bool
+
+    public init(name: String, titleID: String? = nil, imageURL: URL? = nil, lastPlayed: Date? = nil, playTime: Double? = nil, isCurrent: Bool = false) {
+        self.name = name
+        self.titleID = titleID
+        self.imageURL = imageURL
+        self.lastPlayed = lastPlayed
+        self.playTime = playTime
+        self.isCurrent = isCurrent
+    }
+}
+
 extension DSPSNSocialService {
     private static let trophies = "https://m.np.playstation.com/api/trophy/v1"
 
@@ -62,7 +83,41 @@ extension DSPSNSocialService {
         return stats
     }
 
+    /// The game played last on a PS4 or PS5; the current one when there is one. Nil when the account has never played.
+    public static func lastGame(current: DSPSNCurrentGame?, accessToken: String) async throws -> DSPSNLastGame? {
+        let played = try await get("https://m.np.playstation.com/api/gamelist/v2/users/me/titles",
+                                   ["categories": "ps4_game,ps5_native_game", "limit": "200", "offset": "0"], accessToken)
+        return parseLastGame(played, current: current)
+    }
+
+    public static func recentGames(current: DSPSNCurrentGame?, limit: Int, accessToken: String) async throws -> [DSPSNLastGame] {
+        let played = try await get("https://m.np.playstation.com/api/gamelist/v2/users/me/titles",
+                                   ["categories": "ps4_game,ps5_native_game", "limit": "200", "offset": "0"], accessToken)
+        return parseRecentGames(played, current: current, limit: limit)
+    }
+
     // MARK: Parsing
+
+    static func parseLastGame(_ json: [String: Any], current: DSPSNCurrentGame?) -> DSPSNLastGame? {
+        parseRecentGames(json, current: current, limit: 1).first
+    }
+
+    /// Newest first; the current one, when there is one, before the others.
+    static func parseRecentGames(_ json: [String: Any], current: DSPSNCurrentGame?, limit: Int) -> [DSPSNLastGame] {
+        var list = (json["titles"] as? [[String: Any]] ?? []).compactMap { t -> DSPSNLastGame? in
+            guard let name = (t["localizedName"] as? String) ?? (t["name"] as? String), !name.isEmpty,
+                  let date = (t["lastPlayedDateTime"] as? String).flatMap(isoDate) else { return nil }
+            return DSPSNLastGame(name: name, titleID: t["titleId"] as? String, imageURL: secureURL(t["localizedImageUrl"]) ?? secureURL(t["imageUrl"]), lastPlayed: date,
+                                 playTime: (t["playDuration"] as? String).flatMap(seconds), isCurrent: false)
+        }.sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
+        if let current {
+            let stats = parsePlayed(json, name: current.name, titleID: current.titleID)
+            list.removeAll { ($0.titleID != nil && $0.titleID == stats?.titleID) || plain($0.name) == plain(current.name) }
+            list.insert(DSPSNLastGame(name: current.name, titleID: stats?.titleID ?? (current.titleID.isEmpty ? nil : current.titleID), imageURL: stats?.imageURL ?? current.imageURL,
+                                      lastPlayed: stats?.lastPlayed, playTime: stats?.playTime, isCurrent: true), at: 0)
+        }
+        return Array(list.prefix(limit))
+    }
 
     static func parseCurrentGame(_ json: [String: Any]) -> DSPSNCurrentGame? {
         guard let presence = json["basicPresence"] as? [String: Any],

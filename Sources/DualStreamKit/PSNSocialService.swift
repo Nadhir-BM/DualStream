@@ -1,8 +1,8 @@
 import Foundation
 
 // Friends and chats of the PlayStation mobile app. This access is not official: Sony can change or
-// close it at any time, so nothing else in DualStream depends on it. Read-only: no request here
-// sends, edits or marks anything as read.
+// close it at any time, so nothing else in DualStream depends on it. The only thing sent is a text
+// message the user has just written; nothing is edited or marked as read.
 
 public struct DSPSNSocialToken: Codable, Equatable, Sendable {
     public var accessToken: String
@@ -97,6 +97,7 @@ public enum DSPSNSocialService {
     private static let authBase = "https://ca.account.sony.com/api/authz/v3/oauth"
     static let users = "https://m.np.playstation.com/api/userProfile"
     private static let groups = "https://m.np.playstation.com/api/gamingLoungeGroups/v1/members/me/groups"
+    private static let allGroups = "https://m.np.playstation.com/api/gamingLoungeGroups/v1/groups"
     private static let timeout: TimeInterval = 15
 
     /// No cookies and no cache: friends and messages never reach the disk.
@@ -197,11 +198,34 @@ public enum DSPSNSocialService {
         return parseMessages(json)
     }
 
+    /// Sends a text message to a chat that already exists. Never repeated by itself: the message could go out twice.
+    public static func send(_ text: String, to chat: DSPSNChat, accessToken: String) async throws -> (id: String?, date: Date) {
+        parseSent(try await perform(try sendRequest(text, to: chat, accessToken: accessToken)))
+    }
+
+    static func sendRequest(_ text: String, to chat: DSPSNChat, accessToken: String) throws -> URLRequest {
+        var request = URLRequest(url: url("\(allGroups)/\(pathSafe(chat.id))/threads/\(pathSafe(chat.threadID))/messages", [:]), timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["messageType": 1, "body": text] as [String: Any])
+        return request
+    }
+
+    static func parseSent(_ json: [String: Any]) -> (id: String?, date: Date) {
+        (json["messageUid"] as? String, milliseconds(json["createdTimestamp"]) ?? Date())
+    }
+
     static func get(_ address: String, _ query: [String: String], _ accessToken: String, language: String? = nil) async throws -> [String: Any] {
         var request = URLRequest(url: url(address, query), timeoutInterval: timeout)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         if let language { request.setValue(language, forHTTPHeaderField: "Accept-Language") }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return try await perform(request)
+    }
+
+    private static func perform(_ request: URLRequest) async throws -> [String: Any] {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch status {

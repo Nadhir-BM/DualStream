@@ -703,7 +703,7 @@ private struct ControlsMappingScreen: View {
         } header: {
             Text("Profils par jeu")
         } footer: {
-            Text("Le jeu est celui que la console indique sur le réseau local (pas en jeu à distance par Internet). Il doit être signalé deux fois de suite (≈ 5 s) avant le changement, une seule fois par jeu : un profil choisi à la main pendant la partie est respecté. Sans association, ou sur l'écran d'accueil, le profil actuel est gardé. Les profils ne sont jamais modifiés ni supprimés.")
+            Text("DualStream se fie au jeu que la console indique sur le réseau local (pas en jeu à distance par Internet). Le profil change quand la console a signalé le jeu deux fois de suite (≈ 5 s), et une seule fois par jeu. Si vous choisissez un profil à la main pendant la partie, il est gardé. Sans association, ou sur l'écran d'accueil, le profil actuel reste en place. Les profils ne sont jamais modifiés ni supprimés.")
         }
     }
 

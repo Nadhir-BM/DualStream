@@ -127,11 +127,36 @@ public final class AppState: ObservableObject {
     /// Bumped when a window should open; the first view able to open it takes `pendingWindowRequest`.
     @Published public internal(set) var windowRequestTick = 0
     var pendingWindowRequest: WindowRequest?
+    /// Page asked for by a widget; the main window takes it.
+    @Published var pageLink: AppLink?
     /// Bumped after a screenshot is saved: the stream window draws its white outline.
     @Published public internal(set) var screenshotFlashTick = 0
     /// The Touches page is open (it reads the controller): PS there must not start a game.
     public var isMappingControls = false
     var screenshotInFlight = false
+    /// Unplugged with 20 % of charge or less: the picture is lightened (Réglages › Général).
+    @Published var isSavingBattery = false
+    let batteryMonitor = BatteryMonitor()
+    /// The game is in the small window that stays above the others.
+    @Published var isMiniWindow = false
+    /// Videos of the game (see PlayExtras.swift).
+    let recorder = GameRecorder()
+    @Published var recordingStartedAt: Date?
+    var isClosingVideo = false
+    var isSavingReplay = false
+    /// First press on Create, waiting to know whether a second one follows.
+    var pendingCreatePress: Task<Bool, Never>?
+    var controllerBattery = ControllerBatteryWatch()
+    var nextControllerCheck = Date.distantPast
+    var pictureSwitcher = PictureGameSwitcher()
+    /// Console of the current stream, and whether it is reached by its own address.
+    var streamCard: (card: ConsoleCardModel, isDirect: Bool)?
+    var reconnection: Reconnection?
+    var isReconnectionStep = false
+    private(set) var isOnline = true
+    /// Session opened only to put the console in rest mode (Raccourcis).
+    private(set) var standbySessionRunning = false
+    private(set) var standbySessionSucceeded = false
     private var appliedShowMenuBarIcon: Bool?
     /// Discord Rich Presence ("Playing DualStream", game and artwork).
     private let discordPresence = DiscordPresenceController()
@@ -153,6 +178,7 @@ public final class AppState: ObservableObject {
     private var activeSession: DSRemotePlaySession?
     /// Read on the network thread for every audio packet, written on main: must be thread-safe.
     private let activeAudioChannels = OSAllocatedUnfairLock(initialState: 2)
+    private let activeAudioRate = OSAllocatedUnfairLock(initialState: 48_000.0)
     /// Log lines are buffered and flushed to SwiftUI at most 4×/s instead of re-rendering per line.
     private let pendingLogs = OSAllocatedUnfairLock(initialState: [DSLogRecord]())
     private var logFlushScheduled = OSAllocatedUnfairLock(initialState: false)
@@ -214,7 +240,7 @@ public final class AppState: ObservableObject {
                 DisplayInfo.refresh()
                 // A new screen can change the automatic output resolution: re-apply it live.
                 guard let self, self.usesEnhancedPresentation, let presenter = self.enhancedPresenter else { return }
-                presenter.configure(self.settings.preferences.frameEnhancement)
+                presenter.configure(self.appliedEnhancement(self.settings.preferences))
                 presenter.setNeedsRedraw()
             }
         }
@@ -223,6 +249,19 @@ public final class AppState: ObservableObject {
         controllerManager.router.setStickTuning(settings.preferences.activeControlProfile.sticks)
         audioEngine.setVolume(settings.preferences.audioVolume)
         audioEngine.setMuted(settings.preferences.isAudioMuted)
+
+        // The app stopped in the middle of a game: its settings do not stay.
+        settings.restorePictureBeforeGame()
+        let recorder = self.recorder
+        videoRenderer.setFrameTap { recorder.appendVideo($0, receivedAt: $1, slots: $2, isHDR: $3) }
+        recorder.onFailure = { [weak self] error in
+            Task { @MainActor in self?.recordingFailed(error) }
+        }
+        batteryMonitor.onChange = { [weak self] _ in
+            guard let self else { return }
+            self.updateBatterySaving(self.settings.preferences)
+        }
+        batteryMonitor.start()
 
         videoRenderer.onStatsUpdated = { [weak self] stats in
             Task { @MainActor [weak self] in
@@ -328,11 +367,12 @@ public final class AppState: ObservableObject {
                 if SettingsStore.StoredPreferences.networkIsWired != wired {
                     // Wi-Fi ⇄ Ethernet: the jitter buffer follows the connection (Performances › Automatique).
                     SettingsStore.StoredPreferences.networkIsWired = wired
-                    self.updateLayerPacing(self.settings.preferences.frameEnhancement)
+                    self.updateLayerPacing(self.appliedEnhancement(self.settings.preferences))
                     if self.usesEnhancedPresentation, let presenter = self.enhancedPresenter {
-                        presenter.configure(self.settings.preferences.frameEnhancement)
+                        presenter.configure(self.appliedEnhancement(self.settings.preferences))
                     }
                 }
+                self.isOnline = online
                 if self.isExpensiveNetwork != expensive { self.isExpensiveNetwork = expensive }
                 if online { self.beaconScanner?.restartSweep() }
                 // New network (other place, hotspot…): refresh the PSN console list.
@@ -412,12 +452,24 @@ public final class AppState: ObservableObject {
             powerManager.setPreventDisplaySleep(prefs.preventMacSleepDuringStream)
         }
         // Image options apply live: no reconnection needed (stream resolution / bitrate excepted).
-        if changes.presentation { updateLayerPacing(prefs.frameEnhancement) }
-        if changes.presentation, usesEnhancedPresentation, let presenter = enhancedPresenter {
-            presenter.displayMode = prefs.displayMode
-            presenter.configure(prefs.frameEnhancement)
-            presenter.setNeedsRedraw()
+        if changes.presentation { applyPicture(prefs) }
+        updateBatterySaving(prefs)
+        recorder.setRecordsVoice(prefs.recordVoice)
+        if appliedKeepReplay != prefs.keepReplay {
+            appliedKeepReplay = prefs.keepReplay
+            updateReplay(prefs)
         }
+    }
+
+    private var appliedKeepReplay: Bool?
+
+    func applyPicture(_ prefs: SettingsStore.StoredPreferences) {
+        let enhancement = appliedEnhancement(prefs)
+        updateLayerPacing(enhancement)
+        guard usesEnhancedPresentation, let presenter = enhancedPresenter else { return }
+        presenter.displayMode = prefs.displayMode
+        presenter.configure(enhancement)
+        presenter.setNeedsRedraw()
     }
 
     /// HDR10 frames do not go through the Metal presenter: their jitter buffer is set on the renderer.
@@ -460,6 +512,7 @@ public final class AppState: ObservableObject {
         settings.flushPendingPersistence()
         discordPresence.shutdown()
         disconnect(enterStandby: false, waitUntilClosed: true)
+        settings.flushPendingPersistence()
         beaconScanner?.stop()
         beaconScanner = nil
         pathMonitor.cancel()
@@ -697,7 +750,7 @@ public final class AppState: ObservableObject {
 
     /// Asks every address at once. A PS4 is "ready" only where it accepts Remote Play connections, and "unknown"
     /// when it is on but does not accept them.
-    nonisolated private static func probe(_ hosts: [String], isPS5: Bool) async -> [HostAnswer] {
+    nonisolated static func probe(_ hosts: [String], isPS5: Bool) async -> [HostAnswer] {
         await withTaskGroup(of: (Int, HostAnswer).self) { group in
             for (index, host) in hosts.enumerated() {
                 group.addTask(priority: .userInitiated) {
@@ -1180,7 +1233,7 @@ public final class AppState: ObservableObject {
                 self.remoteSetupMessage = failure
             } else if reachable {
                 self.ps4NeedingRemoteSetup = nil
-                self.remoteSetupMessage = L("%@ est accessible à distance : depuis un autre réseau, cliquez simplement sur Jouer.", name)
+                self.remoteSetupMessage = L("%@ est accessible à distance. Depuis un autre réseau, cliquez sur Jouer.", name)
             } else if !result.forwardedPorts.isEmpty {
                 self.ps4NeedingRemoteSetup = nil
                 self.remoteSetupMessage = L("Accès à distance prêt pour %@ (ports ouverts sur %@). Hors de chez vous, cliquez sur Jouer. Gardez la PS4 en mode repos avec « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ».", name, result.routerName ?? L("la box"))
@@ -1227,6 +1280,8 @@ public final class AppState: ObservableObject {
     /// Single entry point for the "Jouer" button: wakes the console if it is asleep, waits until it
     /// reports ready on the network, then connects. The caller opens the stream window right away.
     public func play(_ card: ConsoleCardModel) {
+        cancelReconnection()
+        standbySessionRunning = false
         wakeAndPlayTask?.cancel()
         wakeAndPlayTask = nil
         connectionTestTask?.cancel()
@@ -1598,7 +1653,7 @@ public final class AppState: ObservableObject {
         return sameKind.count == 1 ? sameKind[0].duid : nil
     }
 
-    private static func isPrivateIPv4(_ host: String) -> Bool {
+    static func isPrivateIPv4(_ host: String) -> Bool {
         let parts = host.split(separator: ".").compactMap { Int($0) }
         guard parts.count == 4 else { return false }
         return parts[0] == 10 || (parts[0] == 192 && parts[1] == 168)
@@ -1629,7 +1684,7 @@ public final class AppState: ObservableObject {
     }
 
     /// Session through the console's own address, local or public (forwarded ports).
-    private func connectDirectly(to card: ConsoleCardModel, paired: DSPairedConsole) {
+    func connectDirectly(to card: ConsoleCardModel, paired: DSPairedConsole) {
         prepareWiFiForStreaming()
         disconnect(enterStandby: false)
         directFallbackCardID = nil
@@ -1640,7 +1695,7 @@ public final class AppState: ObservableObject {
 
     /// Internet play through PSN: refreshes the PSN token if needed, then starts the session.
     /// Starting the PSN session also wakes the console from rest mode, over the Internet.
-    private func connectOverInternet(_ card: ConsoleCardModel) {
+    func connectOverInternet(_ card: ConsoleCardModel) {
         guard settings.preferences.psnCredentials != nil else {
             lastError = L("Connectez votre compte PSN pour jouer à distance.")
             return
@@ -1743,6 +1798,9 @@ public final class AppState: ObservableObject {
 
     private func startSession(card: ConsoleCardModel, paired: DSPairedConsole?, internetTarget: DSInternetTarget?) {
         presenceConsoleIsPS5 = card.isPS5
+        streamCard = (card, internetTarget == nil)
+        applyGamePictureBeforeConnecting(card)
+        resetControllerBatteryWatch()
         // A PS4 reached through its public address is an Internet stream too.
         let overInternet = internetTarget != nil || !Self.isPrivateIPv4(card.hostAddress)
         var profile = settings.effectiveVideoProfile(isPS5: card.isPS5, wiredNetwork: isWiredNetwork && !overInternet)
@@ -1795,6 +1853,8 @@ public final class AppState: ObservableObject {
         latencyReport = LatencyReport()
         layerDroppedFrames = nil
         configureEnhancedPresentation(profile: profile)
+        recorder.prepare(streamFPS: profile.frameRate.rawValue,
+                         keepsReplay: settings.preferences.keepReplay && !isSavingBattery && !standbySessionRunning)
 
         let session = DSRemotePlaySession(configuration: config, logger: telemetryLogger)
 
@@ -1824,6 +1884,7 @@ public final class AppState: ObservableObject {
             guard let self else { return }
             let ch = max(1, Int(channels))
             self.activeAudioChannels.withLock { $0 = ch }
+            self.activeAudioRate.withLock { $0 = Double(sampleRate) }
             Task { @MainActor [weak self, weak session] in
                 // Stopped (or replaced) meanwhile: don't restart the audio engine after the disconnect.
                 guard let self, let session, session === self.activeSession else { return }
@@ -1841,6 +1902,8 @@ public final class AppState: ObservableObject {
             guard let self else { return }
             let channels = self.activeAudioChannels.withLock { $0 }
             self.audioEngine.enqueuePCM(samples: pcmPtr, sampleCount: frameCount * channels)
+            self.recorder.appendAudio(pcmPtr, frames: frameCount, channels: channels, sampleRate: self.activeAudioRate.withLock { $0 },
+                                      receivedAt: CACurrentMediaTime())
         }
 
         session.onEvent = { [weak self, weak session] event in
@@ -1941,6 +2004,7 @@ public final class AppState: ObservableObject {
     /// `waitUntilClosed`: the app is quitting or the Mac is going to sleep. The console (and PSN) must be told
     /// before that: otherwise they keep the session open and refuse the next ones for a while.
     public func disconnect(enterStandby: Bool = false, waitUntilClosed: Bool = false) {
+        if !isReconnectionStep { cancelReconnection() }
         wakeAndPlayTask?.cancel()
         wakeAndPlayTask = nil
         internetWakeTask?.cancel()
@@ -1964,7 +2028,9 @@ public final class AppState: ObservableObject {
                 recordLatency()
             }
             session.stop(enterConsoleStandby: enterStandby, synchronous: waitUntilClosed)
+            finishRecordings(wait: waitUntilClosed)
         }
+        if reconnection == nil { MiniWindow.shared.leave(appState: self) }
 
         micEngine.stop()
         audioEngine.stop()
@@ -1995,6 +2061,7 @@ public final class AppState: ObservableObject {
         showPasscodePrompt = false
         passcodeError = false
         showVideoContentProtected = false
+        settings.restorePictureBeforeGame()
         statusMessage = L("Déconnecté")
     }
 
@@ -2080,6 +2147,10 @@ public final class AppState: ObservableObject {
                 // Only publish real changes, and only while the HUD stats or the diagnostics overlay can
                 // show them: every @Published write re-renders every window.
                 self.latestCounters = (snap.fecRecovered, snap.framesLost, net.bitrateMbps, net.packetLossRatio)
+                self.checkSilence(of: session)
+                guard session === self.activeSession else { return }
+                self.checkRecordingSpace()
+                self.checkControllerBattery()
                 let showsStats = self.showsStreamStats
                 if showsStats { self.publishStreamCounters() }
                 if self.isMicEnabled {
@@ -2140,7 +2211,7 @@ public final class AppState: ObservableObject {
             settings.preferences = preferences
             telemetryLogger.info("Sortie automatique : nouvel essai au-dessus de la limite mesurée", subsystem: "Video")
         }
-        let enhancement = settings.preferences.frameEnhancement
+        let enhancement = appliedEnhancement(settings.preferences)
         videoRenderer.configureLayerPacing(streamFPS: profile.frameRate.rawValue, lowLatency: enhancement.lowLatency,
                                            strongPacing: enhancement.strongPacing)
         guard profile.codec != .hevcHDR10 else {
@@ -2176,7 +2247,8 @@ public final class AppState: ObservableObject {
     /// resolution down one preset and remembers it for the next recommendation. Smoothness before sharpness.
     private func governOutputResolution(_ d: PresenterDiagnostics) {
         let prefs = settings.preferences
-        guard prefs.outputResolution == .automatic, prefs.allowOutputStepDown else { outputGovernor.reset(); return }
+        // A lightened picture says nothing about what the Mac can hold.
+        guard prefs.outputResolution == .automatic, prefs.allowOutputStepDown, !isSavingBattery, !isMiniWindow else { outputGovernor.reset(); return }
         guard outputGovernor.update(processedGPUMs: d.processedGPUMs, refreshPeriodMs: d.refreshPeriodMs,
                                     droppedFrames: d.droppedFrames, interval: 0.5) else { return }
         let current = prefs.effectiveOutputResolution
@@ -2237,8 +2309,21 @@ public final class AppState: ObservableObject {
 
     private func handleSessionEvent(_ event: DSSessionEvent) {
         switch event {
+        case .streamConnected where standbySessionRunning:
+            let session = activeSession
+            Task { @MainActor [weak self] in
+                // The same moment as for the PS button: the console finishes opening the session.
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                guard let self, self.standbySessionRunning, let session, session === self.activeSession else { return }
+                self.disconnect(enterStandby: true)
+                self.standbySessionSucceeded = true
+                self.standbySessionRunning = false
+            }
+
         case .streamConnected:
             directFallbackCardID = nil
+            let resumed = reconnection
+            cancelReconnection()
             isConnecting = false
             isStreaming = true
             beaconScanner?.setSweeping(false)
@@ -2246,10 +2331,11 @@ public final class AppState: ObservableObject {
             statusMessage = L("Connecté • %@", activeConsoleName)
             telemetryLogger.info("Flux vidéo/audio actif sur \(activeConsoleName)", subsystem: "Session")
             keyboardMapper.startMonitoring()
-            if settings.preferences.enableMicrophone {
+            if resumed?.microphoneWasOn ?? settings.preferences.enableMicrophone {
                 startMicrophoneIfAllowed()
             }
-            if settings.preferences.openHomeOnConnect {
+            if resumed != nil { showStreamNotice(L("Partie reprise"), systemImage: "wifi", seconds: 3) }
+            if settings.preferences.openHomeOnConnect, resumed == nil {
                 // Leave the console a moment to finish switching to the stream, then show
                 // the PlayStation home screen (same as pressing the PS button).
                 let session = activeSession
@@ -2307,6 +2393,10 @@ public final class AppState: ObservableObject {
         case .terminated(let reason, let rawDetail):
             // Fixed messages from DualStreamKit are translated here; built ones already are.
             let detail = rawDetail.map { L($0) }
+            if reconnection != nil, !Reconnection.isFinal(reason) {
+                return reconnectionAttemptFailed(detail ?? reason.localizedSummary)
+            }
+            if startReconnection(after: reason, detail: detail) { return }
             if let fallbackID = directFallbackCardID, !isStreaming, reason.isUnexpectedError,
                let card = consoleCards.first(where: { $0.id == fallbackID }), let paired = card.pairedConsole {
                 // PSN could not reach this PS4: try its public address (port forwarding) once.
@@ -2343,7 +2433,22 @@ public final class AppState: ObservableObject {
             }
             disconnect(enterStandby: false)
             statusMessage = msg
+            standbySessionRunning = false
         }
+    }
+
+    // MARK: - Rest mode without a game (Raccourcis)
+
+    func startStandbySession(_ card: ConsoleCardModel) {
+        guard let paired = card.pairedConsole else { return }
+        standbySessionSucceeded = false
+        standbySessionRunning = true
+        connectDirectly(to: card, paired: paired)
+    }
+
+    func cancelStandbySession() {
+        standbySessionRunning = false
+        disconnect(enterStandby: false)
     }
 
     // MARK: - Stream Interactive Controls
@@ -2364,12 +2469,11 @@ public final class AppState: ObservableObject {
         audioEngine.setMuted(isAudioMuted)
     }
 
-    /// Fills the screen (edges cut, no distortion) or shows the whole picture again. Applied live and remembered.
-    public func toggleFillScreen() {
-        let mode = settings.preferences.displayMode.toggledFill
+    /// Whole picture, filled (edges cut), stretched, then whole again. Applied live and remembered.
+    public func cycleDisplayMode() {
+        let mode = settings.preferences.displayMode.next
         settings.preferences.displayMode = mode
-        showStreamNotice(mode == .fill ? L("Écran rempli, bords coupés") : L("Image entière"),
-                         systemImage: mode == .fill ? "rectangle.fill" : "rectangle.inset.filled")
+        showStreamNotice(mode.notice, systemImage: mode.systemImage)
     }
 
     public func toggleMicrophone() {
@@ -2389,12 +2493,12 @@ public final class AppState: ObservableObject {
                          systemImage: isMicMuted ? "mic.slash.fill" : "mic.fill")
     }
 
-    /// Shows `text` over the stream for two seconds (a newer message replaces it).
-    public func showStreamNotice(_ text: String, systemImage: String) {
+    /// Shows `text` over the stream for a moment (a newer message replaces it).
+    public func showStreamNotice(_ text: String, systemImage: String, seconds: Double = 2) {
         streamNoticeTask?.cancel()
         streamNotice = StreamNotice(text: text, systemImage: systemImage)
         streamNoticeTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             self?.streamNotice = nil
         }
@@ -2407,10 +2511,11 @@ public final class AppState: ObservableObject {
         micEngine.setMuted(false)
         Task { [weak self, weak currentSession] in
             guard let self else { return }
-            let outcome = await self.micEngine.requestPermissionAndStart { [weak currentSession] pcmPtr in
+            let outcome = await self.micEngine.requestPermissionAndStart { [weak currentSession, recorder] pcmPtr in
                 guard let session = currentSession else { return }
                 let buffer = UnsafeBufferPointer(start: pcmPtr, count: MicrophoneCaptureEngine.samplesPerFrame)
                 session.submitMicrophonePCM(buffer)
+                recorder.appendMicrophone(buffer)
             }
             await MainActor.run {
                 // If the session disconnected while macOS was prompting for microphone permission, tear down immediately.
@@ -2463,6 +2568,7 @@ public final class AppState: ObservableObject {
         guard let beacon else { return }
         let game = beacon.runningAppName.isEmpty ? nil : RunningGame(name: beacon.runningAppName, titleID: beacon.runningAppTitleID)
         if currentGame != game { currentGame = game }
+        followGamePicture(game)
         let prefs = settings.preferences
         guard let profileID = gameProfileSwitcher.observe(game, links: prefs.gameControlProfileLinks,
                                                           profiles: prefs.controlProfiles,

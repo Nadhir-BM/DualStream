@@ -2164,7 +2164,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             stop()
             let termReason: DSSessionTerminationReason = reason.localizedCaseInsensitiveContains("shutting down")
                 ? .consoleEnteredSleep
-                : .streamTransportDisconnected
+                : .closedByConsole
             onEvent?(.terminated(reason: termReason, detail: reason))
             return
         }
@@ -2316,6 +2316,9 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     }
 
     /// Measured incoming media bitrate (Mbps) and real (uncapped) packet loss ratio, smoothed.
+    /// Time since anything came from the console on the stream; nil before the first packet.
+    public var secondsWithoutData: TimeInterval? { lock.withLock { takionTransport }?.secondsWithoutData }
+
     public func networkSnapshot() -> (bitrateMbps: Double, packetLossRatio: Double) {
         networkStatsLock.withLock { (smoothedBitrateMbps, smoothedLossRatio) }
     }

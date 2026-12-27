@@ -3,7 +3,7 @@ import DualStreamKit
 
 /// Top-right menu: the pages, and the chat panel that opens over them.
 enum MainTab: String, CaseIterable, Identifiable {
-    case consoles = "Consoles", chat = "Chat", controller = "Manette", settings = "Réglages"
+    case consoles = "Consoles", chat = "Chat", gallery = "Galerie", controller = "Manette", settings = "Réglages"
     var id: String { rawValue }
 }
 
@@ -161,12 +161,14 @@ struct PageSwitcher<Content: View>: View {
 
     var body: some View {
         travel.go(to: tab)
+        // The gallery appears in place: its filters must not move when it opens.
+        let slides = !reduceMotion && tab != .gallery
         return ZStack {
             content(tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(tab)
-                .transition(.modifier(active: PageSlide(away: 1, page: tab, travel: travel, slides: !reduceMotion),
-                                      identity: PageSlide(away: 0, page: tab, travel: travel, slides: !reduceMotion)))
+                .transition(.modifier(active: PageSlide(away: 1, page: tab, travel: travel, slides: slides),
+                                      identity: PageSlide(away: 0, page: tab, travel: travel, slides: slides)))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The short delay leaves time to build the new page: the movement starts once it is ready.

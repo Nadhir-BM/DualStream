@@ -433,6 +433,8 @@ public enum DSSessionTerminationReason: Sendable, Equatable {
     case protocolVersionMismatch
     case controlChannelFailed
     case streamTransportDisconnected
+    /// The console said itself that it ends the stream.
+    case closedByConsole
     case pairingFailed
     case networkFailure
 
@@ -449,7 +451,7 @@ public enum DSSessionTerminationReason: Sendable, Equatable {
         case .remotePlayCrashedOnConsole: return DSL("Le service Remote Play de la console doit redémarrer")
         case .protocolVersionMismatch: return DSL("Version du protocole incompatible avec le firmware de la console")
         case .controlChannelFailed: return DSL("Échec du canal de contrôle sécurisé (port TCP 9295)")
-        case .streamTransportDisconnected: return DSL("Flux audio/vidéo interrompu par la console")
+        case .streamTransportDisconnected, .closedByConsole: return DSL("Flux audio/vidéo interrompu par la console")
         case .pairingFailed: return DSL("Échec de l'association avec la console")
         case .networkFailure: return DSL("Hôte injoignable sur le réseau")
         }

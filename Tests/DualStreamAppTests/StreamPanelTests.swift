@@ -19,10 +19,19 @@ final class StreamPanelTests: XCTestCase {
         XCTAssertFalse(StreamPanel.isReached(y: 0, height: 0, isOpen: false), "size not known yet")
     }
 
-    func testFillButtonNeverDistorts() {
-        XCTAssertEqual(VideoDisplayMode.fit.toggledFill, .fill)
-        XCTAssertEqual(VideoDisplayMode.fill.toggledFill, .fit)
-        XCTAssertEqual(VideoDisplayMode.stretch.toggledFill, .fill)
+    func testPictureButtonGoesThroughEveryMode() {
+        XCTAssertEqual(VideoDisplayMode.fit.next, .fill)
+        XCTAssertEqual(VideoDisplayMode.fill.next, .stretch)
+        XCTAssertEqual(VideoDisplayMode.stretch.next, .fit)
+        for mode in VideoDisplayMode.allCases {
+            XCTAssertNotNil(NSImage(systemSymbolName: mode.systemImage, accessibilityDescription: nil), mode.systemImage)
+        }
+        // Stretched: exactly the screen, nothing cut.
+        let all = MetalVideoPresenter.viewport(source: (1920, 1080), target: (2560, 1600), mode: .stretch)
+        XCTAssertEqual([all.originX, all.originY, all.width, all.height], [0, 0, 2560, 1600])
+    }
+
+    func testFillDoesNotDistort() {
         // 1080p on a 2560×1600 full-screen area: no bar left, same scale both ways, picture centred.
         let vp = MetalVideoPresenter.viewport(source: (1920, 1080), target: (2560, 1600), mode: .fill)
         XCTAssertEqual(vp.height, 1600, accuracy: 0.01)
@@ -34,8 +43,8 @@ final class StreamPanelTests: XCTestCase {
     /// DS_SNAPSHOT_DIR=… to run: the panel over a dark then a bright picture, and in the smallest window.
     func testRender() throws {
         guard let dir = ProcessInfo.processInfo.environment["DS_SNAPSHOT_DIR"] else { throw XCTSkip("set DS_SNAPSHOT_DIR") }
-        let icons = [("speaker.wave.2.fill", "Son"), ("mic.fill", "Micro"), ("arrow.clockwise", "Rafraîchir"), ("camera.fill", "Capture"), ("playstation.logo", "PS"),
-                     ("arrow.up.left.and.arrow.down.right", "Plein écran"), ("rectangle.inset.filled", "Image entière"), ("moon.zzz.fill", "Repos")]
+        let icons = [("speaker.wave.2.fill", "Son"), ("mic.fill", "Micro"), ("arrow.clockwise", "Rafraîchir"), ("camera.fill", "Capture"), ("record.circle", "Filmer"), ("gobackward.30", "30 s"), ("playstation.logo", "PS"),
+                     ("arrow.up.left.and.arrow.down.right", "Plein écran"), ("arrow.up.and.down", "Étirer"), ("pip.enter", "Mini"), ("moon.zzz.fill", "Repos")]
         let details = ["FSR", "1920×1080", "HEVC HW", "3.0 ms", "15.7 Mbps", "Perte 0,0%", "Réparées 1", "Images perdues 2"]
         func panel(_ loss: Double, _ rate: String? = "30 → 60 FPS") -> StreamPanel {
             StreamPanel(console: "PS5 du salon", isStreaming: true, rate: rate, loss: loss, details: details,

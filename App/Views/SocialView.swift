@@ -2,13 +2,18 @@ import SwiftUI
 import ImageIO
 import DualStreamKit
 
-/// Side panel: friends and chats of the PlayStation account (read-only for now).
+/// Side panel: friends and chats of the PlayStation account.
 struct SocialView: View {
     @ObservedObject var social: SocialStore
     @ObservedObject private var languageManager = LanguageManager.shared
     @Binding var showsFriends: Bool
+    /// Friends whose games are announced, and the bell that changes it.
+    var watchedFriends: Set<String> = []
+    var onWatchFriend: (String) -> Void = { _ in }
     var onClose: () -> Void = {}
     @State private var showsSignIn = false
+    /// Text being written, by chat.
+    @State private var drafts: [String: String] = [:]
 
     static let width: CGFloat = 380
     /// Eight chats, then the list scrolls: 51 for the top bar, 54 a row, 14 around the list.
@@ -103,7 +108,7 @@ struct SocialView: View {
     private var invitation: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Amis et chats PlayStation").font(.title2.weight(.bold))
-            Text("Voyez quels amis sont connectés, à quoi ils jouent, et lisez vos chats. Cet essai ne peut rien envoyer.")
+            Text("Voyez quels amis sont connectés et à quoi ils jouent, lisez vos chats et répondez-y. Cet accès n'est pas officiel : Sony peut le couper à tout moment.")
             Text("Le jeu à distance continue de marcher sans cette connexion.").foregroundStyle(.secondary)
             Button("Se connecter aux chats") { showsSignIn = true }
                 .buttonStyle(.borderedProminent)
@@ -150,11 +155,14 @@ struct SocialView: View {
     }
 
     /// Clickable when a chat with this friend exists.
-    @ViewBuilder private func friendButton(_ f: DSPSNFriend) -> some View {
-        if let chat = social.directChat(with: f.id) {
-            Button { Task { await social.open(chat) } } label: { friendRow(f) }.buttonStyle(SocialRowStyle()).help(L("Ouvrir le chat"))
-        } else {
-            friendRow(f)
+    private func friendButton(_ f: DSPSNFriend) -> some View {
+        HStack(spacing: 0) {
+            if let chat = social.directChat(with: f.id) {
+                Button { Task { await social.open(chat) } } label: { friendRow(f) }.buttonStyle(SocialRowStyle()).help(L("Ouvrir le chat"))
+            } else {
+                friendRow(f)
+            }
+            FriendAlertButton(isOn: watchedFriends.contains(f.id)) { onWatchFriend(f.id) }
         }
     }
 
@@ -226,7 +234,49 @@ struct SocialView: View {
                 .onValueChange(of: social.messages.last?.id) { id in proxy.scrollTo(id, anchor: .bottom) }
             }
             Divider()
-            Text("Lecture seule").font(.caption).foregroundStyle(.secondary).frame(height: 34)
+            composer(chat)
+        }
+        .task(id: chat.id) {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled else { return }
+                await social.reloadOpenChat()
+            }
+        }
+    }
+
+    private func composer(_ chat: DSPSNChat) -> some View {
+        let draft = Binding(get: { drafts[chat.id] ?? "" }, set: { drafts[chat.id] = $0 })
+        let isEmpty = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 6) {
+            if let error = social.sendError { Text(verbatim: error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Votre message", text: draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...4)
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 12)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 15))
+                    .onSubmit { send(to: chat) }
+                Button { send(to: chat) } label: {
+                    Group { if social.isSending { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)) } }
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.appAccent))
+                .disabled(isEmpty || social.isSending)
+                .help(L("Envoyer"))
+                .accessibilityLabel(L("Envoyer"))
+            }
+        }
+        .padding(10)
+    }
+
+    private func send(to chat: DSPSNChat) {
+        let text = drafts[chat.id] ?? ""
+        Task {
+            // Kept when it fails, or when something else was written meanwhile.
+            if await social.send(text, to: chat), drafts[chat.id] == text { drafts[chat.id] = nil }
         }
     }
 
@@ -442,5 +492,23 @@ struct SocialSignInSheet: View {
         }
         .padding(22)
         .frame(width: 560)
+    }
+}
+
+/// Bell: tells when this friend starts a game.
+struct FriendAlertButton: View {
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isOn ? "bell.fill" : "bell")
+                .foregroundStyle(isOn ? AnyShapeStyle(Color.appAccent) : AnyShapeStyle(.tertiary))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isOn ? L("Ne plus me prévenir") : L("Me prévenir quand cet ami lance un jeu"))
+        .accessibilityLabel(isOn ? L("Ne plus me prévenir") : L("Me prévenir quand cet ami lance un jeu"))
     }
 }

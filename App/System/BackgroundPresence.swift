@@ -151,7 +151,7 @@ extension AppState {
     func setUpControllerShortcuts() {
         let router = controllerManager.router
         router.onShortSharePress = { [weak self] in
-            Task { @MainActor in self?.takeScreenshot() }
+            Task { @MainActor in self?.createButtonPressed() }
         }
         router.onIdleHomePress = { [weak self] in
             Task { @MainActor in self?.playFromController() }
@@ -196,15 +196,29 @@ extension AppState {
     }
 
     /// Saves the next frame the console sends, as it was sent, then flashes a white outline.
-    public func takeScreenshot() {
+    public func takeScreenshot() { takeScreenshot(ifConfirmed: nil) }
+
+    func takeScreenshot(ifConfirmed confirmation: Task<Bool, Never>?) {
         guard isStreaming, !screenshotInFlight else { return }
         screenshotInFlight = true
         let console = activeConsoleName
         let folder = screenshotFolder
         let renderer = videoRenderer
         renderer.captureNextFrame { [weak self] buffer, isHDR in
-            let result = Result { try ScreenshotWriter.write(buffer, isHDR: isHDR, console: console, folder: folder) }
-            Task { @MainActor in self?.finishScreenshot(result) }
+            guard let confirmation else {
+                let result = Result { try ScreenshotWriter.write(buffer, isHDR: isHDR, console: console, folder: folder) }
+                Task { @MainActor in self?.finishScreenshot(result) }
+                return
+            }
+            let frame = CapturedFrame(buffer: buffer)
+            Task.detached(priority: .userInitiated) {
+                guard await confirmation.value else {
+                    await MainActor.run { self?.screenshotInFlight = false }
+                    return
+                }
+                let result = Result { try ScreenshotWriter.write(frame.buffer, isHDR: isHDR, console: console, folder: folder) }
+                await MainActor.run { self?.finishScreenshot(result) }
+            }
         }
         // A stream sends many frames a second; none in 1.5 s means the picture is frozen.
         Task { @MainActor [weak self] in
@@ -221,12 +235,16 @@ extension AppState {
         switch result {
         case .success(let url):
             screenshotFlashTick &+= 1
+            NotificationCenter.default.post(name: .captureSaved, object: nil)
             if !isAudioMuted { Self.playShutterSound() }
             telemetryLogger.info("Capture enregistrée : \(url.path)", subsystem: "Capture")
         case .failure(let error):
             showStreamNotice(L("Capture impossible : %@", error.localizedDescription), systemImage: "camera.badge.exclamationmark")
         }
     }
+
+    /// The buffer is only read.
+    private struct CapturedFrame: @unchecked Sendable { let buffer: CVPixelBuffer }
 
     private static let shutterSound: NSSound? = {
         let paths = [

@@ -30,7 +30,7 @@ struct CapturesSettingsView: View {
             } header: {
                 Text("Enregistrement")
             } footer: {
-                Text("Chaque console a son sous-dossier à son nom. L'image est celle envoyée par la console, à sa résolution, sans les retouches du Mac ni la barre de boutons. PNG, ou HEIC en HDR pour garder ses couleurs.")
+                Text("Chaque console a son dossier, avec trois sous-dossiers : Photos, Vidéos et Clips (les 30 dernières secondes). La capture reprend l'image envoyée par la console, à sa résolution, sans les retouches du Mac ni la barre de boutons. Elle est enregistrée en PNG, ou en HEIC pour garder les couleurs du HDR.")
             }
 
             Section {
@@ -58,7 +58,16 @@ struct CapturesSettingsView: View {
             } header: {
                 Text("Prendre une capture pendant le jeu")
             } footer: {
-                Text("Aussi avec le bouton appareil photo de la barre du jeu, ou un appui court sur Share (Créer) de la manette. Un appui long sur Share reste envoyé à la console, pour son menu Créer.")
+                Text("Vous pouvez aussi utiliser le bouton appareil photo de la barre du jeu, ou un appui court sur Share (Créer) de la manette. Deux appuis rapides gardent les 30 dernières secondes. Un appui long sur Share va toujours à la console, pour son menu Créer.")
+            }
+
+            Section {
+                Toggle("Garder les 30 dernières secondes en mémoire", isOn: $appState.settings.preferences.keepReplay)
+                Toggle("Ajouter votre voix aux vidéos et aux clips", isOn: $appState.settings.preferences.recordVoice)
+            } header: {
+                Text("Vidéo")
+            } footer: {
+                Text("Pendant le jeu, le bouton Filmer (⇧⌘E) démarre et arrête une vidéo. Le bouton 30 s (⇧⌘K) enregistre ce qui vient de se passer. Les deux gardent le son du jeu. Votre voix s'y ajoute si vous l'avez choisi et si le micro est activé dans le jeu ; micro coupé, rien n'est enregistré. Comptez environ 180 Mo par minute en 1080p 60 FPS. Les 30 dernières secondes occupent environ 100 Mo de mémoire pendant le jeu.")
             }
         }
         .formStyle(.grouped)

@@ -495,6 +495,15 @@ public final class DSTakionTransport: @unchecked Sendable {
 
     // MARK: - Congestion Window Snapshot
 
+    private let arrivalLock = DSUnfairLock()
+    private var lastArrivalNs: UInt64 = 0
+
+    /// Time since anything came from the console; nil before the first packet.
+    var secondsWithoutData: TimeInterval? {
+        let last = arrivalLock.withLock { lastArrivalNs }
+        return last == 0 ? nil : Double(DispatchTime.now().uptimeNanoseconds &- last) / 1e9
+    }
+
     /// Drains received/lost packet counts plus total media bytes received in the interval.
     public func drainCongestionCountersWithBytes() -> (received: UInt16, lost: UInt16, bytes: UInt64) {
         congestionLock.lock()
@@ -994,6 +1003,10 @@ public final class DSTakionTransport: @unchecked Sendable {
                             break
                         }
                     }
+                }
+                if drainedInBurst > 0 {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    arrivalLock.withLock { lastArrivalNs = now }
                 }
                 if drainedInBurst == 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR {
                     if stateLock.withLock({ isStopping }) { break }

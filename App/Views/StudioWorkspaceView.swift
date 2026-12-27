@@ -79,6 +79,8 @@ public struct StudioWorkspaceView: View {
     @Environment(\.openWindow) private var openWindow
 
     @State private var selectedSection: StudioSection = .initial ?? .consoles
+    /// A capture is open in the gallery.
+    @State private var isViewingCapture = false
     @State private var tab: MainTab = Self.tab(for: .initial)
     /// Console clicked on the home page; nil = the last one played.
     @State private var homeSelection: String?
@@ -106,11 +108,18 @@ public struct StudioWorkspaceView: View {
     @State private var logSearchText = ""
     @State private var newConfigurationName = ""
     @State private var confirmRestoreAll = false
+    /// Console whose connection is being tested from the home page.
+    @State private var testedCard: ConsoleCardModel?
+    @State private var backupMessage: String?
 
     public init() {}
 
     /// Launch-time update prompt: once per launch, never over a game session.
     @State private var updatePromptDismissed = false
+    /// Presentation of the new version: once after an update, or from the settings.
+    @State private var showsWhatsNew = false
+    private static var whatsNewChecked = false
+    private var isPresenting: Bool { showsWhatsNew && !showsUpdatePrompt && !appState.isStreaming && !appState.isConnecting }
     /// Account ID and user ID stay hidden until the avatar is clicked.
     @State private var showPSNAccountDetails = false
     @State private var microphones: [AudioInputDevice] = []
@@ -129,7 +138,7 @@ public struct StudioWorkspaceView: View {
     public var body: some View {
         ZStack {
             HomeBackdrop(style: AppIconStyle.resolved(appState.settings.preferences.selectedAppIcon),
-                         strength: tab == .consoles ? 1 : 0.35, moves: !appState.isStreaming && !appState.isConnecting)
+                         strength: tab == .consoles ? 1 : 0.35, moves: !appState.isStreaming && !appState.isConnecting && !isPresenting)
                 // Settings are full of text: darker, over the whole window so no edge shows under the menu.
                 .overlay(Color.black.opacity(tab == .settings ? 0.25 : 0).animation(.easeInOut(duration: 0.4), value: tab))
                 .contentShape(Rectangle())
@@ -137,6 +146,7 @@ public struct StudioWorkspaceView: View {
             VStack(spacing: 0) {
                 MainHeader(tab: $tab, chatOpen: $chatOpen, social: appState.social, hasUpdate: updateManager.state.hasUpdateAvailable)
                 PageSwitcher(tab: tab) { page($0) }
+                    .task(id: appState.screenshotFolder) { await GalleryView.warm(appState.screenshotFolder, recordingSince: appState.recordingStartedAt) }
                     .overlay {
                         // A click anywhere else closes the chat, and does nothing more.
                         if chatOpen {
@@ -145,7 +155,8 @@ public struct StudioWorkspaceView: View {
                     }
                     .overlay(alignment: .trailing) {
                         if chatOpen {
-                            SocialView(social: appState.social, showsFriends: $chatShowsFriends) { chatOpen = false }
+                            SocialView(social: appState.social, showsFriends: $chatShowsFriends, watchedFriends: appState.settings.preferences.friendAlertIDs,
+                                       onWatchFriend: { appState.toggleFriendAlert($0) }) { chatOpen = false }
                                 .padding(.trailing, 20)
                                 .padding(.bottom, 40) // halfway up the window, not of the area under the menu
                                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -160,10 +171,11 @@ public struct StudioWorkspaceView: View {
             // renamed use the key first, to close.
             Button("") { goHomeWithEscape() }
                 .keyboardShortcut(.cancelAction)
-                .disabled(tab == .consoles || chatOpen || showsUpdatePrompt || renamingCardID != nil)
+                .disabled(tab == .consoles || isViewingCapture || chatOpen || showsUpdatePrompt || isPresenting || renamingCardID != nil)
                 .opacity(0)
                 .accessibilityHidden(true)
         }
+        .task(id: appState.pageLink) { await followLink() }
         .preferredColorScheme(.dark)
         .overlay {
             if showsUpdatePrompt {
@@ -174,6 +186,21 @@ public struct StudioWorkspaceView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: showsUpdatePrompt)
+        .overlay {
+            if isPresenting {
+                WhatsNewView(photoShortcut: appState.settings.preferences.screenshotShortcut.display, keepsReplay: $appState.settings.preferences.keepReplay) {
+                    WhatsNew.markPresented()
+                    showsWhatsNew = false
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: isPresenting)
+        .onAppear {
+            guard !Self.whatsNewChecked else { return }
+            Self.whatsNewChecked = true
+            showsWhatsNew = WhatsNew.isDue(appState.settings)
+        }
         .background {
             // Translates the waiting update's notes ahead of time (only if the language is already
             // installed), so the card shows them translated at once.
@@ -201,6 +228,7 @@ public struct StudioWorkspaceView: View {
             )
             .environmentObject(appState)
         }
+        .sheet(item: $testedCard) { ConnectionVerdictView(card: $0).environmentObject(appState) }
         .sheet(isPresented: $showPSNSheet) {
             PSNAuthModal()
                 .environmentObject(appState)
@@ -215,6 +243,30 @@ public struct StudioWorkspaceView: View {
         case .controls: return .controller
         default: return .settings
         }
+    }
+
+    /// Page asked for by a desktop widget.
+    private func followLink() async {
+        guard let link = appState.pageLink else { return }
+        switch link {
+        case .capture: // the gallery takes it itself
+            chatOpen = false
+            tab = .gallery
+            return
+        case .chat(let friend):
+            chatOpen = true
+            // Just started: the chats take a few seconds to come.
+            for _ in 0..<20 where appState.social.isSignedIn && appState.social.directChat(with: friend) == nil {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if Task.isCancelled { return }
+                if !appState.social.chats.isEmpty { break }
+            }
+            chatShowsFriends = !appState.social.openDirectChat(with: friend)
+        default:
+            chatOpen = false
+            tab = .consoles
+        }
+        appState.pageLink = nil
     }
 
     private func goHomeWithEscape() {
@@ -234,6 +286,7 @@ public struct StudioWorkspaceView: View {
     @ViewBuilder private func page(_ tab: MainTab) -> some View {
         switch tab {
         case .consoles, .chat: home
+        case .gallery: GalleryView(folder: appState.screenshotFolder, recordingSince: appState.recordingStartedAt, isViewing: $isViewingCapture, link: $appState.pageLink)
         case .controller: ControlsMappingView()
         case .settings:
             HStack(spacing: 0) {
@@ -892,6 +945,11 @@ public struct StudioWorkspaceView: View {
                    : L("Réveiller la console")) {
                 appState.wakeConsole(card)
             }
+            Button("Tester la connexion…") {
+                testedCard = card
+                appState.runConnectionTest(card: card, includeInternet: false)
+            }
+            .disabled(appState.isStreaming || appState.isConnecting || appState.isTestingConnection)
         }
         if card.isCloudLinked && !card.isAvailableOnLAN {
             Button("Ajouter une IP distante…") {
@@ -1015,6 +1073,10 @@ public struct StudioWorkspaceView: View {
             Section("Pendant le jeu") {
                 Toggle("Ouvrir le jeu en plein écran", isOn: $appState.settings.preferences.startInFullscreen)
                 Toggle("Afficher les statistiques (FPS, débit, pertes) pendant le jeu", isOn: $appState.settings.preferences.showHUDStats)
+                if appState.batteryMonitor.status.percent != nil {
+                    Toggle("Alléger l'image quand la batterie est faible", isOn: $appState.settings.preferences.batterySaver)
+                    caption(L("Mac débranché et batterie à 20 % ou moins : le Mac arrête d'agrandir et de retoucher l'image, et de créer des images en plus. Tout redevient normal une fois le Mac branché. Vos réglages ne changent pas."))
+                }
                 if isAdvanced {
                     Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
                         .disabled(!prefs.showHUDStats)
@@ -1034,7 +1096,7 @@ public struct StudioWorkspaceView: View {
                 Text("Barre des menus")
             } footer: {
                 Text(prefs.showMenuBarIcon
-                     ? L("Fenêtre fermée, DualStream quitte le Dock et reste dans la barre des menus : le bouton PS de la manette y lance le jeu. À la connexion, il s'ouvre sans fenêtre.")
+                     ? L("Quand vous fermez la fenêtre, DualStream quitte le Dock et reste dans la barre des menus. Le bouton PS de la manette peut alors lancer le jeu. À la connexion, DualStream s'ouvre sans fenêtre.")
                      : L("Sans l'icône, DualStream reste dans le Dock quand la fenêtre est fermée."))
                 + Text(LoginItem.isInstalledInApplications ? "" : " " + L("L'ouverture à la connexion demande que DualStream soit dans le dossier Applications."))
             }
@@ -1045,8 +1107,20 @@ public struct StudioWorkspaceView: View {
                 } header: {
                     Text("Discord")
                 } footer: {
-                    Text("Vos amis Discord voient « Joue à DualStream », le jeu en cours et son image quand la console l'indique (réseau local). Il faut l'app Discord ouverte sur ce Mac. Rien n'est envoyé sans elle.")
+                    Text("Vos amis Discord voient « Joue à DualStream », avec le jeu en cours et son image quand la console l'indique (réseau local). L'app Discord doit être ouverte sur ce Mac ; sans elle, rien n'est envoyé.")
                 }
+            }
+
+            Section {
+                HStack {
+                    Button("Sauvegarder dans un fichier…") { backupMessage = SettingsBackupPanels.save(appState.settings) }
+                    Button("Reprendre une sauvegarde…") { backupMessage = SettingsBackupPanels.open(appState.settings) }
+                }
+                if let backupMessage { caption(backupMessage) }
+            } header: {
+                Text("Sauvegarde et transfert")
+            } footer: {
+                Text("Pour retrouver vos réglages sur un autre Mac. Le fichier ne contient ni vos consoles ni votre compte PSN : il faudra associer la console sur l'autre Mac.")
             }
 
             if isAdvanced {
@@ -1178,7 +1252,16 @@ public struct StudioWorkspaceView: View {
                     }
                 }
 
-                caption(L("Besoin de plus de détails ? Passez en mode Avancé, en haut à droite."))
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $appState.settings.preferences.autoPictureByGame) {
+                        Text("Choisir automatiquement selon le jeu lancé").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    caption(L("Quand la console lance un de ces jeux, DualStream prend ses réglages, puis remet les vôtres à la fin. Des réglages « Personnalisé » ne sont jamais remplacés. Le jeu n'est reconnu que sur le même réseau que la console."))
+                }
+                .modifier(PicturePanel())
+
+                caption(L("Pour plus de détails, passez en mode Avancé, en haut à droite."))
             }
             .padding(24)
         }
@@ -1220,7 +1303,7 @@ public struct StudioWorkspaceView: View {
                 }
             }
             Toggle("Contraste élevé", isOn: $appState.settings.preferences.highContrastDisplay)
-            caption(L("Appliqués uniquement à l'affichage, dans la passe GPU finale : le flux de la console n'est pas modifié et l'image d'origine revient dès que l'option est coupée. Aussi accessibles en jeu depuis le menu Streaming. Sans effet en HDR10, affiché directement par macOS."))
+            caption(L("Ces réglages ne touchent que l'affichage, dans la passe GPU finale. Le flux de la console n'est pas modifié et l'image d'origine revient dès que vous coupez l'option. Vous les trouvez aussi en jeu, dans le menu Streaming. Sans effet en HDR10, que macOS affiche directement."))
         } header: {
             Text("Accessibilité")
         }
@@ -1249,7 +1332,7 @@ public struct StudioWorkspaceView: View {
                 LabeledContent("Résultat", value: fpsResultText)
                 if isAdvanced {
                     Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
-                    caption(L("Affiche en jeu les mesures réelles : résolutions, FPS reçus et affichés, images perdues, temps de décodage et de rendu GPU, processeur, mémoire, latence réseau, synchronisation audio/vidéo."))
+                    caption(L("Affiche les mesures pendant le jeu : résolutions, FPS reçus et affichés, images perdues, temps de décodage et de rendu GPU, processeur, mémoire, latence réseau, synchronisation audio/vidéo."))
                 }
             } header: {
                 Text("Fluidité et réactivité")
@@ -1263,7 +1346,7 @@ public struct StudioWorkspaceView: View {
                 smoothnessSection
                 Section {
                     Toggle("Abaisser la résolution de sortie automatique si le GPU sature", isOn: $appState.settings.preferences.allowOutputStepDown)
-                    caption(L("Seulement avec la résolution de sortie « Automatique » : si le GPU dépasse 80 % du temps d'un rafraîchissement et qu'au moins une image sur dix est abandonnée pendant 3 s, la sortie baisse d'un cran, puis l'app réessaie plus tard. Le flux de la console n'est jamais touché."))
+                    caption(L("Seulement avec la résolution de sortie « Automatique ». Si le GPU dépasse 80 % du temps d'un rafraîchissement et qu'au moins une image sur dix est abandonnée pendant 3 s, la sortie baisse d'un cran. L'app réessaie plus tard. Le flux de la console n'est jamais touché."))
                     if prefs.measuredOutputCeiling > 0 {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -1371,7 +1454,7 @@ public struct StudioWorkspaceView: View {
                                    : out.name)
                 }
                 Toggle("Spatialisation pour casque (crossfeed)", isOn: $appState.settings.preferences.headphoneCrossfeed)
-                caption(L("Mélange un peu de chaque canal, filtré, dans l'autre oreille, comme avec des enceintes : le son ne semble plus « dans la tête ». Aucun retard ajouté, désactivable à tout moment. Le Remote Play n'envoie que de la stéréo : pour l'audio spatial avec suivi de la tête sur AirPods, activez « Spatialiser la stéréo » dans le Centre de contrôle de macOS (réglage du système, que DualStream ne peut pas activer lui-même)."))
+                caption(L("Mélange un peu de chaque canal, filtré, dans l'autre oreille, comme avec des enceintes. Le son ne semble plus « dans la tête ». Aucun retard n'est ajouté et vous pouvez le désactiver à tout moment. Le Remote Play n'envoie que de la stéréo. Pour l'audio spatial avec suivi de la tête sur AirPods, activez « Spatialiser la stéréo » dans le Centre de contrôle de macOS : DualStream ne peut pas activer ce réglage du système lui-même."))
             }
 
             Section {
@@ -1414,7 +1497,7 @@ public struct StudioWorkspaceView: View {
             if isAdvanced {
             Section {
                 LabeledContent("Synchronisation audio/vidéo", value: L("Automatique"))
-                caption(L("Le son est aligné en continu sur le retard mesuré de l'image, par de très légers changements de vitesse (±0,6 % au plus), sans retard fixe ajouté."))
+                caption(L("DualStream aligne en continu le son sur le retard mesuré de l'image, en changeant très légèrement sa vitesse (±0,6 % au plus). Aucun retard fixe n'est ajouté."))
                 if appState.isStreaming {
                     if let drift = a.avDriftMs {
                         LabeledContent("État", value: L("son %+.0f ms par rapport à l'image (estimé) • vitesse %+.2f %%", drift, (a.playbackRate - 1) * 100))
@@ -1444,7 +1527,7 @@ public struct StudioWorkspaceView: View {
                             in: 240...2400,
                             step: 240
                         )
-                        caption(L("DualStream mesure les retards du réseau et agrandit ce tampon tout seul quand il le faut (Wi-Fi, AirDrop), puis le réduit dès que la connexion redevient stable. Plus petit = moins de retard, plus de risque de coupures."))
+                        caption(L("DualStream mesure les retards du réseau et agrandit ce tampon tout seul quand il le faut (Wi-Fi, AirDrop), puis le réduit dès que la connexion redevient stable. Un tampon plus petit réduit le retard, mais augmente le risque de coupures."))
                     }
                 } header: {
                     Text("Tampon et latence")
@@ -1474,14 +1557,16 @@ public struct StudioWorkspaceView: View {
                 if isAdvanced {
                     LabeledContent("Flux demandé", value: L("PS5 : %ld Mbps • PS4 : %ld Mbps", Int(ps5.bitrateKbps / 1000),
                         Int(appState.settings.effectiveVideoProfile(isPS5: false, wiredNetwork: appState.isWiredNetwork).bitrateKbps / 1000)))
-                    caption(L("En débit automatique, il dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
+                    caption(L("Le débit automatique dépend de la connexion : plus élevé en Ethernet, avec de la marge en Wi-Fi pour la correction d'erreurs. Les paquets perdus sont reconstruits quand c'est possible (FEC)."))
                 }
                 Toggle(isOn: $appState.settings.preferences.autoSuppressAWDL) {
                     Text("Couper AirDrop / Handoff en Wi-Fi tant que DualStream est ouvert")
                 }
                 caption(isAdvanced
-                        ? L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde : c'est la cause n°1 des saccades. Un petit service, installé une seule fois avec le mot de passe administrateur, les coupe dès l'ouverture de DualStream en Wi-Fi et les réactive à sa fermeture. Désactiver cette option retire le service.")
+                        ? L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde. C'est la cause n°1 des saccades. DualStream installe une seule fois un petit service, avec le mot de passe administrateur. Ce service les coupe dès l'ouverture de DualStream en Wi-Fi et les réactive à sa fermeture. Si vous désactivez cette option, il est retiré.")
                         : L("Recommandé en Wi-Fi : évite la cause n°1 des saccades."))
+                Toggle("Reprendre la partie après une coupure du réseau", isOn: $appState.settings.preferences.autoReconnect)
+                caption(L("Si la console ne répond plus pendant 5 secondes, DualStream essaie de reprendre la partie pendant une minute. Une vidéo en cours est arrêtée et enregistrée. Une console mise en veille n'est pas rallumée."))
                 if isAdvanced, appState.isStreaming, let rtt = appState.roundTripIfMeasured {
                     LabeledContent("Latence réseau", value: L("%.1f ms • gigue %.1f ms", rtt.smoothedMs, rtt.variationMs))
                 }
@@ -1499,8 +1584,8 @@ public struct StudioWorkspaceView: View {
                 bitratePicker(L("Débit PS4"), isPS5: false, selection: $appState.settings.preferences.ps4BitrateKbps,
                               choices: SettingsStore.StoredPreferences.ps4BitrateChoices)
                 caption(isAdvanced
-                        ? L("Plus de débit donne une image plus propre, si le réseau suit. Sinon : paquets perdus et saccades (le tableau de bord des performances affiche les pertes). En Wi-Fi, montez par paliers. S'applique à la connexion suivante.") + " " + L("En « Automatique », DualStream retient pour chaque réseau le débit qui passe sans perte et l'ajuste d'une partie à l'autre. Un débit choisi ici est demandé tel quel, même par Internet.")
-                        : L("« Automatique » convient presque toujours. Plus de débit = image plus propre, si le réseau suit."))
+                        ? L("Un débit plus élevé donne une image plus propre, tant que le réseau suit. Sinon, des paquets se perdent et l'image saccade (le tableau de bord des performances affiche les pertes). En Wi-Fi, montez par paliers. S'applique à la connexion suivante.") + " " + L("En « Automatique », DualStream retient le débit qui passe sans perte sur chaque réseau et l'ajuste d'une partie à l'autre. Si vous choisissez un débit ici, il est demandé tel quel, même par Internet.")
+                        : L("« Automatique » convient presque toujours. Un débit plus élevé donne une image plus propre, si le réseau suit."))
             } header: {
                 Text("Débit")
             }
@@ -1508,7 +1593,7 @@ public struct StudioWorkspaceView: View {
             if isAdvanced {
                 Section {
                     Toggle("Redemander une image complète si le décodage échoue", isOn: $appState.settings.preferences.requestIDROnFECFailure)
-                    caption(L("Quand une image n'a pas pu être reconstruite, la console renvoie une image complète : l'image se répare en une fraction de seconde au lieu de rester abîmée jusqu'à la prochaine image complète."))
+                    caption(L("Quand une image ne peut pas être reconstruite, la console en renvoie une complète. L'image se répare en une fraction de seconde au lieu de rester abîmée jusqu'à la prochaine image complète."))
                     Toggle("Adapter le flux à la PS4 détectée", isOn: $appState.settings.preferences.autoDowngradeBitrate)
                     caption(L("PS4 uniquement : force le H.264 et, sur une PS4 standard (pas Pro), demande 720p, sa limite en Remote Play."))
                 } header: {
@@ -1641,7 +1726,7 @@ public struct StudioWorkspaceView: View {
         }
         if let rec = r.recommendation {
             VStack(alignment: .leading, spacing: 4) {
-                Text(rec.tier.label).font(.headline)
+                Text(rec.headline).font(.headline)
                 Text(rec.summary)
                 ForEach(rec.reasons, id: \.self) { reason in
                     Text("• " + reason).font(.caption).foregroundStyle(.secondary)
@@ -1714,7 +1799,7 @@ public struct StudioWorkspaceView: View {
         Form {
             Section {
                 Toggle("Journal détaillé (mode verbeux)", isOn: $appState.settings.preferences.verboseLogging)
-                caption(L("Ajoute des détails techniques au journal (Application › Diagnostic). Utile pour signaler un problème ; légèrement plus coûteux."))
+                caption(L("Ajoute des détails techniques au journal (Application › Diagnostic). Utile pour signaler un problème, mais demande un peu plus de travail au Mac."))
                 Button {
                     selectedSection = .diagnostics
                 } label: {
@@ -1817,7 +1902,7 @@ public struct StudioWorkspaceView: View {
         } header: {
             Text("Ce que vous voyez")
         } footer: {
-            Text("Le Remote Play limite le flux de la console à 1080p. Au-delà, l'image est agrandie par le GPU du Mac : c'est plus net à l'écran, mais aucun détail absent du flux n'est recréé, et la génération d'images n'augmente pas le nombre d'images réellement calculées par le jeu.")
+            Text("Le Remote Play limite le flux de la console à 1080p. Au-delà, le GPU du Mac agrandit l'image. Elle paraît plus nette, mais les détails absents du flux ne reviennent pas. La génération d'images n'augmente pas non plus le nombre d'images calculées par le jeu.")
         }
     }
 
@@ -1863,11 +1948,11 @@ public struct StudioWorkspaceView: View {
                 }
             }
             Toggle("Débruitage temporel (anti-scintillement)", isOn: qualityBinding({ $0.temporalDenoise }, { $0.temporalDenoise = $1 }))
-            caption(L("Changer une de ces options passe le profil en « Personnalisé ». Toutes sont désactivables et calculées dans les passes GPU existantes."))
+            caption(L("Si vous changez une de ces options, le profil passe en « Personnalisé ». Vous pouvez toutes les désactiver. Elles sont calculées dans les passes GPU existantes."))
         } header: {
             Text("Traitement de l'image")
         } footer: {
-            Text("MetalFX temporel et FSR 2/3 exigent la profondeur et les vecteurs de mouvement du jeu, absents d'un flux vidéo : seuls MetalFX spatial et FSR 1 sont utilisables, et jamais l'un après l'autre. Ces traitements sont ignorés en HDR10.")
+            Text("MetalFX temporel et FSR 2/3 ont besoin de la profondeur et des vecteurs de mouvement du jeu, qu'un flux vidéo ne contient pas. Seuls MetalFX spatial et FSR 1 sont donc utilisables, et jamais l'un après l'autre. Ces traitements sont ignorés en HDR10.")
         }
     }
 
@@ -1928,7 +2013,7 @@ public struct StudioWorkspaceView: View {
         } header: {
             Text("Flux demandé à la console")
         } footer: {
-            Text("Ces valeurs sont demandées à la console à la connexion suivante (le protocole n'en permet pas d'autres : 360p à 1080p, 30 ou 60 FPS). La console peut les limiter. Le débit se règle dans Réseau › Débit, en automatique comme en manuel.")
+            Text("DualStream demande ces valeurs à la console à la connexion suivante, et la console peut les limiter. Le protocole n'en permet pas d'autres (360p à 1080p, 30 ou 60 FPS). Le débit, automatique ou manuel, se règle dans Réseau › Débit.")
         }
     }
 
@@ -1996,8 +2081,8 @@ public struct StudioWorkspaceView: View {
                 Label("Latence minimale", systemImage: "bolt.fill")
             }
             caption(prefs.lowLatencyMode
-                    ? L("La manette répond le plus vite possible : 60 FPS reçus et tampon anti-saccades réduit. « FPS reçus » est alors ignoré.")
-                    : L("Désactivé : les réglages ci-dessous s'appliquent, au prix de 20 à 60 ms de retard en plus."))
+                    ? L("La manette répond le plus vite possible, avec 60 FPS reçus et un tampon anti-saccades réduit. Le réglage « FPS reçus » est alors ignoré.")
+                    : L("Désactivé : les réglages ci-dessous s'appliquent et ajoutent 20 à 60 ms de retard."))
             if prefs.lowLatencyMode {
                 Toggle("Seulement en Ethernet (en Wi-Fi : anti-saccades renforcé)", isOn: $appState.settings.preferences.pacingFollowsNetwork)
                 caption(prefs.usesLowLatencyPacing
@@ -2035,7 +2120,7 @@ public struct StudioWorkspaceView: View {
                         Text(level.label).tag(level)
                     }
                 }
-                caption(L("Part du mouvement prolongée dans les images prédites. Adaptative : suit la justesse mesurée des prédictions. 0 % : interpolation classique, qui attend l'image suivante (plus de latence). Quel que soit le niveau, la prédiction est réduite ou coupée quand elle se trompe."))
+                caption(L("Règle la part du mouvement prolongée dans les images prédites. Le choix « Adaptative » suit la justesse mesurée des prédictions. À 0 %, l'interpolation classique attend l'image suivante (plus de latence). À tous les niveaux, la prédiction est réduite ou coupée quand elle se trompe."))
             }
             if prefs.frameGeneration != .off && !generationActive {
                 Label(L("Aucune image à générer avec ces réglages : le flux reçu atteint déjà les FPS affichés. Passez à 30 FPS reçus (jeux à 30 FPS) ou utilisez un écran plus rapide."),
@@ -2047,7 +2132,7 @@ public struct StudioWorkspaceView: View {
             Toggle("Anti-saccades renforcé", isOn: $appState.settings.preferences.strongFramePacing)
                 .disabled(prefs.usesLowLatencyPacing)
             Text(prefs.strongFramePacing
-                 ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images : image parfaitement régulière (≈ 10 à 20 ms de latence en plus).")
+                 ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images. L'image reste régulière, avec environ 10 à 20 ms de latence en plus.")
                  : L("Désactivé : moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -2056,7 +2141,7 @@ public struct StudioWorkspaceView: View {
         } header: {
             Text("Fluidité (détails)")
         } footer: {
-            Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : au-delà, les images en plus ne sont pas visibles. AMD FSR 3 Frame Generation n'est pas utilisable sur un flux vidéo (il exige les données internes du jeu) : DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.", maxHz))
+            Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : les images au-delà ne se voient pas. AMD FSR 3 Frame Generation ne marche pas sur un flux vidéo, car il a besoin des données internes du jeu. DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.", maxHz))
         }
     }
 
@@ -2238,6 +2323,7 @@ public struct StudioWorkspaceView: View {
                         .font(.body.monospaced())
                         .foregroundStyle(.secondary)
                 }
+                Button("Revoir la présentation des nouveautés") { showsWhatsNew = true }
                 Toggle("Vérifier automatiquement les mises à jour au lancement", isOn: $updateManager.autoCheckEnabled)
             }
 
@@ -2302,7 +2388,7 @@ public struct StudioWorkspaceView: View {
                 case .installing:
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
-                        Text("Installation atomique en cours…")
+                        Text("Installation en cours…")
                     }
                 case .error(let message):
                     Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -2554,81 +2640,100 @@ struct UpdatePromptOverlay: View {
     let dismiss: () -> Void
 
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture {}   // blocks clicks to the window behind
-            Circle()
-                .fill(Color.appAccent.opacity(0.22))
-                .frame(width: 520, height: 520)
-                .blur(radius: 120)
-                .allowsHitTesting(false)
+        UpdatePromptView(state: updateManager.state, installed: updateManager.installedVersionLabel, installedBuild: updateManager.currentAppBuild,
+                         update: { updateManager.downloadAndInstall() }, cancel: { updateManager.cancelDownload() },
+                         restart: { updateManager.applyUpdateAndRelaunch() }, dismiss: dismiss)
+    }
+}
 
-            VStack(spacing: 16) {
-                Image(systemName: "arrow.down.app.fill")
-                    .font(.system(size: 46))
-                    .foregroundStyle(.tint)
-                content
+/// Same drawing as the presentation of a new version.
+struct UpdatePromptView: View {
+    let state: UpdateState
+    let installed: String
+    let installedBuild: Int
+    var update: () -> Void = {}
+    var cancel: () -> Void = {}
+    var restart: () -> Void = {}
+    var dismiss: () -> Void = {}
+    @State var showsNotes = false
+    @State private var picture: CGImage?
+
+    private var notes: String {
+        if case .updateAvailable(_, let notes, _) = state { return notes }
+        return ""
+    }
+
+    var body: some View {
+        NewsStage { titleSize in
+            VStack(alignment: .leading, spacing: 0) { content(titleSize) }
+        } picture: { _ in
+            ZStack {
+                Color(red: 0.05, green: 0.06, blue: 0.1)
+                    .overlay { if let picture { Image(decorative: picture, scale: 1).resizable().scaledToFill().transition(.opacity) } }
+                if showsNotes, !notes.isEmpty {
+                    ScrollView {
+                        ReleaseNotesView(notes: notes, installedBuild: installedBuild)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                    }
+                    .padding(.trailing, 40)
+                    .background(Color(red: 0.05, green: 0.06, blue: 0.1).opacity(0.94))
+                    .transition(.opacity)
+                }
             }
-            .padding(28)
-            .frame(width: 420)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.08)))
-            .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
+        }
+        .task {
+            let image = await WhatsNew.picture("News-road")
+            withAnimation(.easeOut(duration: 0.3)) { picture = image }
         }
     }
 
-    @ViewBuilder private var content: some View {
-        switch updateManager.state {
-        case .updateAvailable(let version, let notes, _):
-            Text("Mise à jour disponible").font(.title2.bold())
-            Text(L("DualStream v%@ est prête à être téléchargée. Vous avez v%@.", version, updateManager.installedVersionLabel))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
+    private func title(_ text: String, _ size: CGFloat) -> some View {
+        Text(verbatim: text).font(.system(size: size, weight: .bold)).tracking(-0.6)
+            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+    }
+
+    private func detail(_ text: String) -> some View {
+        Text(verbatim: text).font(.system(size: 15)).lineSpacing(3).foregroundStyle(.white.opacity(0.8))
+            .fixedSize(horizontal: false, vertical: true).padding(.top, 12)
+    }
+
+    @ViewBuilder private func content(_ size: CGFloat) -> some View {
+        switch state {
+        case .updateAvailable(let version, _, _):
+            title(L("Mise à jour disponible"), size)
+            detail(L("DualStream v%@ est prête à être téléchargée. Vous avez v%@.", version, installed))
             if !notes.isEmpty {
-                ScrollView {
-                    ReleaseNotesView(notes: notes, installedBuild: updateManager.currentAppBuild)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Button { withAnimation(.easeInOut(duration: 0.25)) { showsNotes.toggle() } } label: {
+                    Text(verbatim: showsNotes ? L("Masquer les nouveautés") : L("Voir les nouveautés")).font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 14).frame(height: 32).background(Color.white.opacity(0.13), in: Capsule()).contentShape(Capsule())
                 }
-                .frame(maxHeight: 220)
-                .padding(10)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                .buttonStyle(PressableStyle()).padding(.top, 14)
             }
-            HStack {
-                Button("Plus tard", action: dismiss)
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Mettre à jour") { updateManager.downloadAndInstall() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+            HStack(spacing: 22) {
+                NewsButton(title: L("Mettre à jour"), action: update)
+                NewsQuietButton(title: L("Plus tard"), action: dismiss).keyboardShortcut(.cancelAction)
             }
+            .padding(.top, 26)
         case .downloading(let progress):
-            Text("Téléchargement…").font(.title2.bold())
-            ProgressView(value: progress)
-            Text(L("%ld %%", Int(progress * 100))).foregroundStyle(.secondary).monospacedDigit()
-            HStack {
-                Button("Annuler") { updateManager.cancelDownload() }
-                Spacer()
-                Button("Masquer", action: dismiss)
+            title(L("Téléchargement…"), size)
+            ProgressView(value: progress).tint(.white).padding(.top, 18)
+            Text(L("%ld %%", Int(progress * 100))).foregroundStyle(.white.opacity(0.8)).monospacedDigit().padding(.top, 6)
+            HStack(spacing: 22) {
+                NewsQuietButton(title: L("Annuler"), action: cancel)
+                NewsQuietButton(title: L("Masquer"), action: dismiss)
             }
+            .padding(.top, 10)
         case .readyToRestart(let version):
-            Text("Prête à installer").font(.title2.bold())
-            Text(L("DualStream v%@ est téléchargée. L'app redémarre pour l'installer.", version))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-            HStack {
-                Button("Plus tard", action: dismiss)
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Installer et redémarrer") { updateManager.applyUpdateAndRelaunch() }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+            title(L("Prête à installer"), size)
+            detail(L("DualStream v%@ est téléchargée. L'app redémarre pour l'installer.", version))
+            HStack(spacing: 22) {
+                NewsButton(title: L("Installer et redémarrer"), action: restart)
+                NewsQuietButton(title: L("Plus tard"), action: dismiss).keyboardShortcut(.cancelAction)
             }
+            .padding(.top, 26)
         default:
-            Text("Installation…").font(.title2.bold())
-            ProgressView().controlSize(.small)
+            title(L("Installation…"), size)
+            ProgressView().controlSize(.small).padding(.top, 18)
         }
     }
 }

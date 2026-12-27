@@ -12,11 +12,24 @@ enum SharedAppState {
 final class DualStreamAppDelegate: NSObject, NSApplicationDelegate {
     weak var appState: AppState?
 
+    /// Read here and not by SwiftUI, which would open one more window for each address.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(openAddress(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func openAddress(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let url = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue.flatMap(URL.init(string:)) else { return }
+        AppLink.open(url)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let state = SharedAppState.instance
         appState = state
         SingleInstance.listenForHandOver()
         DockPresence.shared.start(appState: state)
+        WidgetFeed.shared.start(state)
+        FriendAlerts.shared.start(state)
         let atLogin = LoginItem.launchedAtLogin
         LoginItem.applyDefaultOnce()
         if atLogin { DockPresence.shared.startHidden() }
@@ -36,6 +49,7 @@ final class DualStreamAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        WidgetFeed.shared.stop()
         appState?.shutdownForTermination()
     }
 }
@@ -186,6 +200,18 @@ struct DualStreamApp: App {
                 }
                 .disabled(!appState.isStreaming)
 
+                Button(appState.recordingStartedAt == nil ? L("Enregistrer la partie en vidéo") : L("Arrêter la vidéo")) {
+                    appState.toggleRecording()
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(!appState.isStreaming)
+
+                Button(L("Garder les 30 dernières secondes")) {
+                    appState.saveReplay()
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(!appState.isStreaming)
+
                 Divider()
 
                 Picker(L("Correction des couleurs"), selection: $appState.settings.preferences.colorVisionFilter) {
@@ -210,7 +236,8 @@ struct DualStreamApp: App {
                 .appAccent(AppIconStyle.resolved(appState.settings.preferences.selectedAppIcon))
                 .handlesWindowRequests()
                 .environmentObject(appState)
-                .frame(minWidth: 960, minHeight: 540)
+                .frame(minWidth: appState.isMiniWindow ? MiniWindow.smallest.width : 960,
+                       minHeight: appState.isMiniWindow ? MiniWindow.smallest.height : 540)
                 .environment(\.locale, languageManager.locale)
                 .onAppear {
                     appDelegate.appState = appState

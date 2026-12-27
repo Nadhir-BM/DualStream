@@ -668,7 +668,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                     identifier: "dualstream.update.ready.\(version)",
                     title: L("DualStream — Prêt à redémarrer"),
                     subtitle: "Version \(version)",
-                    body: L("La mise à jour a été téléchargée avec succès. Cliquez pour redémarrer.")
+                    body: L("La mise à jour est téléchargée. Cliquez pour redémarrer.")
                 )
             }
         } catch {
@@ -893,7 +893,8 @@ private final class UpdateNotificationDelegateProxy: NSObject, UNUserNotificatio
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        onOpen()
+        // A friend's alert only opens the app: it must not start an update.
+        if !response.notification.request.identifier.hasPrefix("dualstream.friend.") { onOpen() }
         completionHandler()
     }
 

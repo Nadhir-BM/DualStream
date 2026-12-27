@@ -41,6 +41,19 @@ enum ScreenshotWriter {
         folder.appendingPathComponent(safeName(console), isDirectory: true)
     }
 
+    enum Kind { case photo, video, clip }
+
+    /// Inside it, one folder per kind: Photos, Vidéos, Clips (the last 30 seconds).
+    static func folder(for kind: Kind, in folder: URL, console: String) -> URL {
+        let name: String
+        switch kind {
+        case .photo: name = L("Photos")
+        case .video: name = L("Vidéos")
+        case .clip: name = L("Clips")
+        }
+        return consoleFolder(in: folder, console: console).appendingPathComponent(name, isDirectory: true)
+    }
+
     /// "PS5 2026-12-19 à 10.41.32", "PS5 2026-12-19 at 10.41.32" in English (the time separators are
     /// dots, as macOS names its own screenshots).
     static func fileName(console: String, date: Date, isHDR: Bool) -> String {
@@ -65,9 +78,9 @@ enum ScreenshotWriter {
 
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
-    /// Saves into `folder`/<console name>/.
+    /// Saves into `folder`/<console name>/Photos/.
     static func write(_ pixelBuffer: CVPixelBuffer, isHDR: Bool, console: String, folder baseFolder: URL, date: Date = Date()) throws -> URL {
-        let folder = consoleFolder(in: baseFolder, console: console)
+        let folder = folder(for: .photo, in: baseFolder, console: console)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
