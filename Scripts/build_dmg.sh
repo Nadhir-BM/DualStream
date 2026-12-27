@@ -53,6 +53,10 @@ fi
 echo "3. Préparation du dossier source DMG..."
 rm -rf "$TEMP_DMG_SOURCE" && mkdir -p "$TEMP_DMG_SOURCE"
 ditto "$BUILT_APP" "$TEMP_DMG_SOURCE/DualStream.app"
+# macOS garde en mémoire la liste des widgets tant que leur version ne change pas : une version propre à chaque build,
+# sinon les widgets ajoutés par une mise à jour n'apparaissent pas (les builds repartent à 1 à chaque version).
+WIDGET_PLIST="$TEMP_DMG_SOURCE/DualStream.app/Contents/PlugIns/DualStreamWidget.appex/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VER}" -c "Set :CFBundleVersion ${APP_VER}.${BUILD_NUM}" "$WIDGET_PLIST"
 # Le widget d'abord, avec ses propres droits : avec --deep, il recevrait ceux de l'app et macOS le refuserait.
 codesign --force --sign - --entitlements "$PROJECT_DIR/Widget/DualStreamWidget.entitlements" --identifier "com.nadhir.dualstream.widget" "$TEMP_DMG_SOURCE/DualStream.app/Contents/PlugIns/DualStreamWidget.appex"
 codesign --force --sign - --entitlements "$PROJECT_DIR/App/DualStream.entitlements" --identifier "com.nadhir.dualstream" "$TEMP_DMG_SOURCE/DualStream.app"
