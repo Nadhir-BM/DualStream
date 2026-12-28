@@ -239,7 +239,7 @@ struct GalleryView: View {
     private func actions(_ item: CaptureItem) -> some View {
         HStack(alignment: .top, spacing: 14) {
             ShareLink(item: item.url) { Label("Partager", systemImage: "square.and.arrow.up") }
-            if item.isVideo { Button { isEditing = true } label: { Label("Raccourcir", systemImage: "scissors") } }
+            if item.isVideo { Button { isEditing = true } label: { Label("Modifier", systemImage: "slider.horizontal.3") } }
             Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: { Label { Text(verbatim: "Finder") } icon: { Image(systemName: "folder") } }
                 .help(L("Afficher dans le Finder")).accessibilityLabel(L("Afficher dans le Finder"))
             Button { deleting = item } label: { Label("Supprimer", systemImage: "trash") }
@@ -834,7 +834,7 @@ struct LiveBackdrop: NSViewRepresentable {
     static func dismantleNSView(_ view: Surface, coordinator: ()) { view.stop() }
 }
 
-// MARK: - Cutting
+// MARK: - Editing
 
 /// Start and end of the part kept, in seconds.
 struct TrimRange: Equatable {
@@ -860,26 +860,57 @@ struct VideoEditorView: View {
     @State private var isClosing = false
     @State private var track: AVAssetTrack?
     @State private var duration = 0.0
-    @State private var range = TrimRange(start: 0, end: 0)
+    @State private var edit: VideoEdit
+    @State private var tool: Tool
+    /// Piece whose ends can be dragged.
+    @State private var chosen = 0
+    @State private var sounds: [AVAssetTrack] = []
+    @State private var live = LiveLook()
+    @State private var titlePicture: CGImage?
+    @FocusState private var isTyping: Bool
     @State private var strip: [NSImage] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isVertical: Bool
     /// Width over height of the video.
     @State private var ratio: CGFloat = 16 / 9
-    @State private var framing = VerticalFraming()
     @State private var playhead = 0.0
     @State private var isPlaying = false
     @State private var saving: Task<Void, Never>?
     @State private var progress = 0.0
     @State private var error: String?
 
-    init(url: URL, isVertical: Bool = false, stage: CaptureStage? = nil, onMove: @escaping (Bool) -> Void = { _ in }, onCancel: @escaping () -> Void, onSaved: @escaping (URL) -> Void) {
+    enum Tool: CaseIterable {
+        case cut, format, speed, sound, title, look
+        var name: LocalizedStringKey {
+            switch self {
+            case .cut: return "Découper"
+            case .format: return "Format"
+            case .speed: return "Vitesse"
+            case .sound: return "Son"
+            case .title: return "Texte"
+            case .look: return "Image"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .cut: return "scissors"
+            case .format: return "crop"
+            case .speed: return "speedometer"
+            case .sound: return "speaker.wave.2"
+            case .title: return "textformat"
+            case .look: return "slider.horizontal.3"
+            }
+        }
+    }
+
+    /// `edit` and `tool`: how the page opens, for the tests.
+    init(url: URL, edit: VideoEdit? = nil, tool: Tool = .cut, stage: CaptureStage? = nil, onMove: @escaping (Bool) -> Void = { _ in }, onCancel: @escaping () -> Void, onSaved: @escaping (URL) -> Void) {
         self.url = url
         self.onCancel = onCancel
         self.onSaved = onSaved
         self.stage = stage
         self.onMove = onMove
-        _isVertical = State(initialValue: isVertical)
+        _edit = State(initialValue: edit ?? VideoEdit(duration: 0))
+        _tool = State(initialValue: tool)
         _isShown = State(initialValue: stage == nil)
         _isOpen = State(initialValue: stage == nil)
         // The same player: the image does not change on the way, nor on the way back.
@@ -887,17 +918,15 @@ struct VideoEditorView: View {
         if let frame = stage?.frame, frame.height > 0 { _ratio = State(initialValue: frame.width / frame.height) }
     }
 
-    private var isCut: Bool { range.start > 0.01 || range.end < duration - 0.01 }
+    private var isChanged: Bool { duration > 0 && edit.isChanged(duration: duration) }
+    /// The bars never change size: the pictures and their handles do not move from one tool to the other.
+    private static let topHeight: CGFloat = 38, bottomHeight: CGFloat = 166, gap: CGFloat = 12, widest: CGFloat = 1000
 
     var body: some View {
         GeometryReader { area in
-            let shown = isVertical ? VerticalFraming.size.width / VerticalFraming.size.height : ratio
-            // A tall video is too narrow for the bars: they go around it, over the whole page.
-            let isTall = shown < 1.2
-            // The bars keep the place they have over the original video: the pictures and their handles never move.
-            let original = min(area.size.height, area.size.width / ratio), isOver = ratio >= 1.2
-            let barWidth = isOver ? original * ratio - 28 : area.size.width, barBottom = isOver ? (area.size.height - original) / 2 + 14 : 0
-            let top: CGFloat = isTall ? 54 : 0, bottom: CGFloat = isVertical ? barBottom + 122 : isTall ? 78 : 0
+            let shown = edit.format.canvas.map { $0.width / $0.height } ?? ratio
+            // The bars are above and below the video: its title and its edges stay visible.
+            let top = Self.topHeight + Self.gap, bottom = Self.bottomHeight + Self.gap
             let height = max(1, min(area.size.height - top - bottom, area.size.width / shown)), full = CGSize(width: height * shown, height: height)
             // Opening and closing: from the place of the video in the gallery, and back to it.
             let page = area.frame(in: .global), home = stage?.frame ?? .zero
@@ -905,12 +934,12 @@ struct VideoEditorView: View {
             let window = isHome ? home.size : full
             let shift = isHome ? CGSize(width: home.midX - page.midX, height: home.midY - page.midY) : CGSize(width: 0, height: (top - bottom) / 2)
             ZStack {
-                picture(in: window, isVertical: isVertical && !isHome)
+                picture(in: window, isFramed: edit.format != .original && !isHome)
                     .frame(width: window.width, height: window.height)
                     .background(Color.black)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .contentShape(Rectangle())
-                    .onTapGesture { togglePlay() }
+                    .onTapGesture { isTyping = false; togglePlay() }
                     .offset(shift)
                     .opacity(isShown && (isOpen || isHome) ? 1 : 0)
                 VStack(spacing: 10) {
@@ -920,13 +949,11 @@ struct VideoEditorView: View {
                     bottomBar.modifier(Entrance(isIn: isOpen, from: 20))
                 }
                 .allowsHitTesting(isOpen)
-                .padding(.top, isTall ? 0 : barBottom).padding(.bottom, barBottom)
-                .frame(width: barWidth, height: area.size.height)
+                .frame(width: min(area.size.width, Self.widest), height: area.size.height)
             }
             .frame(width: area.size.width, height: area.size.height)
-            .animation(motion, value: isVertical)
-            .animation(motion, value: framing.style)
-            .animation(motion, value: saving != nil)
+            .animation(motion, value: edit.format)
+            .animation(motion, value: edit.framing.style)
         }
         .padding(.horizontal, 20).padding(.bottom, 20)
         .task(id: url) { await load() }
@@ -936,7 +963,40 @@ struct VideoEditorView: View {
             try? await Task.sleep(nanoseconds: 400_000_000)
             if !Task.isCancelled { open() }
         }
-        .onDisappear { player?.pause(); saving?.cancel() }
+        .onValueChange(of: edit) { show($0) }
+        .onDisappear { release(); saving?.cancel() }
+    }
+
+    /// The player follows the choices at once; nothing is written before the copy.
+    private func show(_ edit: VideoEdit) {
+        guard let player, let item = player.currentItem, let first = edit.pieces.first, let last = edit.pieces.last else { return }
+        item.audioMix = edit.mix(sounds, first: first, last: last, second: edit.speed)
+        if isPlaying, player.rate != Float(edit.speed) { player.rate = Float(edit.speed) }
+        if live.look != edit.look {
+            live.look = edit.look
+            if item.videoComposition == nil {
+                let live = live
+                item.videoComposition = AVMutableVideoComposition(asset: item.asset) { request in
+                    request.finish(with: live.look.apply(to: request.sourceImage), context: nil)
+                }
+            } else if !isPlaying {
+                // A paused image is only computed again for a new composition.
+                item.videoComposition = item.videoComposition?.mutableCopy() as? AVVideoComposition
+            }
+        }
+        drawTitle(edit)
+    }
+
+    private func drawTitle(_ edit: VideoEdit) {
+        let canvas = edit.format.canvas ?? CGSize(width: 1080 * ratio, height: 1080)
+        titlePicture = edit.titlePicture(canvas)
+    }
+
+    /// The gallery takes its player back as it was.
+    private func release() {
+        player?.pause()
+        player?.currentItem?.audioMix = nil
+        player?.currentItem?.videoComposition = nil
     }
 
     private func openIfReady() { if isPictureReady, duration > 0 { open() } }
@@ -952,6 +1012,7 @@ struct VideoEditorView: View {
     private func close(_ done: @escaping () -> Void) {
         guard !isClosing else { return }
         isClosing = true
+        release()
         guard stage != nil, isShown else { return done() }
         onMove(false)
         withAnimation(motion ?? .easeOut(duration: 0.2)) { isOpen = false }
@@ -963,11 +1024,11 @@ struct VideoEditorView: View {
 
     /// The framing is only a matter of size and place here, the same as `VerticalFraming` in the copy: the window closes
     /// around a video that goes on playing. Going through a new composition cut from one image to another.
-    private func picture(in window: CGSize, isVertical: Bool) -> some View {
-        let isWhole = isVertical && framing.style == .whole
+    private func picture(in window: CGSize, isFramed: Bool) -> some View {
+        let framing = edit.framing, isWhole = isFramed && framing.style == .whole
         let fit = min(window.width / ratio, window.height), cover = max(window.width / ratio, window.height)
-        let height = isVertical && !isWhole ? cover : fit, width = height * ratio
-        let shift = isVertical && !isWhole ? (width - window.width) * (0.5 - min(max(framing.position, 0), 1)) : 0
+        let height = isFramed && !isWhole ? cover : fit, width = height * ratio
+        let shift = isFramed && !isWhole ? (width - window.width) * (0.5 - min(max(framing.position, 0), 1)) : 0
         return ZStack {
             // Until the first image of the moving background: close to it, from the pictures of the bar.
             if !strip.isEmpty {
@@ -981,77 +1042,165 @@ struct VideoEditorView: View {
                 LiveBackdrop(player: player).frame(width: cover * ratio, height: cover).opacity(isWhole ? 1 : 0)
                 VideoSurface(player: player, onReady: { isPictureReady = true; openIfReady() }).frame(width: width, height: height).offset(x: shift)
             }
+            if let titlePicture, isOpen { Image(decorative: titlePicture, scale: 1).resizable().scaledToFit().frame(width: window.width, height: window.height).allowsHitTesting(false) }
         }
     }
 
     private var topBar: some View {
-        ZStack {
-            SlidingPills(choice: $isVertical, values: [false, true], titles: ["Format d'origine", "Vertical 9:16"], isFilled: false)
-                .padding(4)
-                .modifier(FloatingBar(radius: 19))
-                .disabled(saving != nil)
-            HStack {
-                Button { cancel() } label: {
-                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 38, height: 38).modifier(FloatingBar(radius: 19)).contentShape(Circle())
-                }
-                .buttonStyle(PressableStyle())
-                .keyboardShortcut(.cancelAction)
-                .help(L("Annuler")).accessibilityLabel(L("Annuler"))
-                Spacer()
-                Button { save() } label: { Text("Enregistrer une copie") }
-                    .buttonStyle(WhitePillStyle())
-                    .disabled(saving != nil || duration == 0 || !(isCut || isVertical))
-                    .help(L("La vidéo d'origine n'est pas modifiée."))
+        HStack(spacing: 10) {
+            Button { cancel() } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 38, height: 38).modifier(FloatingBar(radius: 19)).contentShape(Circle())
             }
+            .buttonStyle(PressableStyle())
+            // While a title is written, Escape and the space bar belong to it.
+            .keyboardShortcut(isTyping ? nil : .cancelAction)
+            .help(L("Annuler")).accessibilityLabel(L("Annuler"))
+            Button { isTyping = false; edit = VideoEdit(duration: duration); chosen = 0 } label: {
+                Label("Rétablir l'original", systemImage: "arrow.uturn.backward").font(.callout.weight(.medium)).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 14).frame(height: 38).modifier(FloatingBar(radius: 19)).contentShape(Capsule())
+            }
+            .buttonStyle(PressableStyle())
+            .opacity(isChanged && saving == nil ? 1 : 0).disabled(!isChanged || saving != nil).accessibilityHidden(!isChanged || saving != nil)
+            .animation(.easeOut(duration: 0.15), value: isChanged)
+            Spacer()
+            Button { save() } label: { Text("Enregistrer une copie") }
+                .buttonStyle(WhitePillStyle())
+                .disabled(saving != nil || !isChanged)
+                .help(L("La vidéo d'origine n'est pas modifiée."))
         }
+        .frame(height: Self.topHeight)
     }
 
     private var bottomBar: some View {
-        let showsFraming = isVertical && saving == nil
-        return VStack(spacing: 0) {
-            // Always there, with no height when unused. The bar opens upwards first, then the row comes in; it leaves
-            // before the bar closes, so that its buttons are never seen cut in two.
-            framingRow
-                .offset(y: showsFraming || reduceMotion ? 0 : 8)
-                .opacity(showsFraming ? 1 : 0)
-                .animation(showsFraming ? .easeOut(duration: 0.25).delay(reduceMotion ? 0 : 0.18) : .easeOut(duration: 0.1), value: showsFraming)
-                .padding(.bottom, 10)
-                .frame(height: showsFraming ? 44 : 0, alignment: .bottom)
-                .disabled(!showsFraming).accessibilityHidden(!showsFraming)
-            HStack(spacing: 12) {
-                if saving != nil {
-                    ProgressView(value: progress) { Text("Enregistrement de la copie…") }.tint(.white)
-                } else {
-                    Button { togglePlay() } label: {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.14), in: Circle()).contentShape(Circle())
-                    }
-                    .buttonStyle(PressableStyle())
-                    .keyboardShortcut(.space, modifiers: [])
-                    .accessibilityLabel(isPlaying ? L("Pause") : L("Lire"))
-                    TrimBar(range: $range, duration: duration, playhead: playhead, strip: strip, onDrag: preview, onRelease: snap)
-                    Text(verbatim: L("%@ sur %@", RecordingBadge.text((range.end - range.start).rounded()), RecordingBadge.text(duration.rounded())))
-                        .font(.callout.weight(.medium).monospacedDigit()).fixedSize()
-                }
+        VStack(spacing: 10) {
+            if saving != nil {
+                ProgressView(value: progress) { Text("Enregistrement de la copie…") }.tint(.white).padding(.horizontal, 12)
+            } else {
+                options.frame(height: 34).frame(maxWidth: .infinity, alignment: .leading)
+                timeline.frame(height: 44)
+                tools.frame(height: 46)
             }
-            .frame(height: 44)
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .frame(height: Self.bottomHeight).frame(maxWidth: .infinity)
         .modifier(FloatingBar(radius: 16))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .circular))
     }
 
-    private var framingRow: some View {
-        HStack(spacing: 20) {
-            SlidingPills(choice: $framing.style, values: [.fill, .whole], titles: ["Remplir l'écran", "Image entière"])
-            Spacer(minLength: 0)
-            Slider(value: $framing.position, in: 0...1) { Text("Position") } minimumValueLabel: { Text("Gauche") } maximumValueLabel: { Text("Droite") }
-                .labelsHidden().tint(.white).font(.callout).frame(maxWidth: 320)
-                // Nothing to move when the whole picture is kept.
-                .opacity(framing.style == .fill ? 1 : 0).disabled(framing.style != .fill).accessibilityHidden(framing.style != .fill)
+    private var timeline: some View {
+        HStack(spacing: 12) {
+            Button { togglePlay() } label: {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.14), in: Circle()).contentShape(Circle())
+            }
+            .buttonStyle(PressableStyle())
+            .keyboardShortcut(isTyping ? nil : KeyboardShortcut(.space, modifiers: []))
+            .accessibilityLabel(isPlaying ? L("Pause") : L("Lire"))
+            TrimBar(edit: $edit, chosen: $chosen, duration: duration, playhead: playhead, strip: strip, onDrag: preview, onRelease: snap)
+            Text(verbatim: L("%@ sur %@", RecordingBadge.text(edit.length.rounded()), RecordingBadge.text(duration.rounded())))
+                .font(.callout.weight(.medium).monospacedDigit()).fixedSize()
         }
-        .frame(height: 34)
     }
+
+    private var tools: some View {
+        HStack(spacing: 8) {
+            ForEach(Tool.allCases, id: \.self) { t in
+                Button { isTyping = false; tool = t } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: t.symbol).font(.system(size: 15, weight: .medium)).frame(height: 18)
+                        Text(t.name).font(.caption.weight(.medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(tool == t ? Color.black : .white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.white.opacity(tool == t ? 1 : 0.1), in: RoundedRectangle(cornerRadius: 11))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .accessibilityAddTraits(tool == t ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private var options: some View {
+        switch tool {
+        case .cut:
+            HStack(spacing: 10) {
+                Button { cutHere() } label: { Label("Couper ici", systemImage: "scissors") }
+                    .buttonStyle(EditorPillStyle()).disabled(!edit.canCut(at: playhead))
+                Button { removeChosen() } label: { Label("Retirer ce morceau", systemImage: "trash") }
+                    .buttonStyle(EditorPillStyle()).disabled(edit.pieces.count < 2)
+                Text(edit.pieces.count < 2 ? "Placez la lecture, puis coupez." : "Cliquez sur un morceau pour le choisir.")
+                    .font(.callout).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+            }
+        case .format:
+            HStack(spacing: 16) {
+                SlidingPills(choice: $edit.format, values: [.original, .vertical, .square], titles: ["Format d'origine", "Vertical 9:16", "Carré 1:1"])
+                if edit.format != .original {
+                    SlidingPills(choice: $edit.framing.style, values: [.fill, .whole], titles: ["Remplir l'écran", "Image entière"])
+                    if edit.framing.style == .fill {
+                        Slider(value: $edit.framing.position, in: 0...1) { Text("Position") } minimumValueLabel: { Text("Gauche") } maximumValueLabel: { Text("Droite") }
+                            .labelsHidden().tint(.white).font(.callout).frame(maxWidth: 300)
+                    }
+                }
+            }
+        case .speed:
+            SlidingPills(choice: $edit.speed, values: VideoEdit.speeds,
+                         titles: VideoEdit.speeds.map { "\($0.formatted(.number.locale(LanguageManager.shared.locale)))×" })
+        case .sound:
+            HStack(spacing: 14) {
+                level("Volume", $edit.volume, 0...2).frame(maxWidth: 340).disabled(edit.isMuted).opacity(edit.isMuted ? 0.4 : 1)
+                Button { edit.isMuted.toggle() } label: { Label("Muet", systemImage: "speaker.slash") }.buttonStyle(EditorPillStyle(isOn: edit.isMuted))
+                    .accessibilityAddTraits(edit.isMuted ? .isSelected : [])
+                Button { edit.fades.toggle() } label: { Text("Fondu au début et à la fin") }.buttonStyle(EditorPillStyle(isOn: edit.fades))
+                    .disabled(edit.isMuted).accessibilityAddTraits(edit.fades ? .isSelected : [])
+            }
+            .disabled(sounds.isEmpty)
+        case .title:
+            HStack(spacing: 16) {
+                TextField("Votre titre", text: Binding(get: { edit.title }, set: { edit.title = String($0.prefix(VideoEdit.longestTitle)) }))
+                    .textFieldStyle(.plain).focused($isTyping)
+                    .padding(.horizontal, 12).frame(maxWidth: 380).frame(height: 32)
+                    .background(Color.white.opacity(0.12), in: Capsule(style: .circular))
+                    .onSubmit { isTyping = false }.onExitCommand { isTyping = false }
+                SlidingPills(choice: $edit.place, values: [.top, .middle, .bottom], titles: ["Haut", "Milieu", "Bas"])
+            }
+        case .look:
+            HStack(spacing: 20) {
+                level("Lumière", $edit.look.light, 0.5...1.5)
+                level("Contraste", $edit.look.contrast, 0.5...1.5)
+                level("Couleur", $edit.look.color, 0...2)
+            }
+        }
+    }
+
+    private func level(_ name: LocalizedStringKey, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 8) {
+            Text(name).lineLimit(1).fixedSize()
+            // Whole percents, so that 100 % is found again by hand.
+            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = ($0 * 100).rounded() / 100 }), in: range) { Text(name) }.labelsHidden().tint(.white)
+            Text(verbatim: "\(Int((value.wrappedValue * 100).rounded())) %").monospacedDigit().frame(width: 48, alignment: .trailing)
+        }
+        .font(.callout)
+    }
+
+    /// A piece can only begin on a complete picture: the nearest one, there is one per second.
+    private func cutHere() {
+        guard let track else { return }
+        let places = [playhead, playhead + 1].map { VideoEditor.keyframe(before: min($0, duration), in: track) }.filter { edit.canCut(at: $0) }
+        guard let place = places.min(by: { abs($0 - playhead) < abs($1 - playhead) }) else { return }
+        stop()
+        edit.cut(at: place)
+        chosen = edit.piece(at: place)
+        seek(place)
+    }
+
+    private func removeChosen() {
+        stop()
+        edit.remove(chosen)
+        chosen = min(chosen, edit.pieces.count - 1)
+        seek(edit.pieces[chosen].start)
+    }
+
+    private func stop() { player?.pause(); isPlaying = false }
 
     private func load() async {
         let asset = AVURLAsset(url: url)
@@ -1065,8 +1214,10 @@ struct VideoEditorView: View {
             if shown.height != 0 { ratio = abs(shown.width / shown.height) }
         }
         duration = seconds
-        range = TrimRange(start: 0, end: seconds)
+        if edit.pieces[0].end == 0 { edit.pieces = [TrimRange(start: 0, end: seconds)] }
+        sounds = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
         if let player { playhead = player.currentTime().seconds } else { player = AVPlayer(playerItem: AVPlayerItem(asset: asset)) }
+        show(edit)
         openIfReady()
         let generator = AVAssetImageGenerator(asset: asset)
         generator.maximumSize = CGSize(width: 200, height: 112)
@@ -1084,51 +1235,69 @@ struct VideoEditorView: View {
     }
 
     private func preview(_ seconds: Double) {
-        player?.pause()
-        isPlaying = false
+        isTyping = false
+        stop()
         seek(seconds, exact: false)
     }
 
     /// The start goes to a place where the copy can really begin: what is shown is what is kept.
     private func snap(isStart: Bool) {
-        if isStart, let track { range.start = min(VideoEditor.keyframe(before: range.start, in: track), range.start) }
-        seek(isStart ? range.start : max(range.start, range.end - 0.05))
+        if isStart, let track {
+            let start = edit.pieces[chosen].start, limit = chosen > 0 ? edit.pieces[chosen - 1].end : 0
+            var place = VideoEditor.keyframe(before: start, in: track)
+            // That one belongs to the piece before: the next one, or no gap at all.
+            if place < limit, start > limit { place = VideoEditor.keyframe(before: min(start + 1, duration), in: track) }
+            if place > edit.pieces[chosen].end - TrimRange.shortest { place = limit }
+            edit.moveStart(chosen, to: place)
+        }
+        let piece = edit.pieces[chosen]
+        seek(isStart ? piece.start : max(piece.start, piece.end - 0.05))
     }
 
     private func togglePlay() {
         guard let player else { return }
-        if isPlaying { player.pause(); isPlaying = false; return }
+        if isPlaying { return stop() }
         let now = player.currentTime().seconds
-        if now < range.start - 0.05 || now >= range.end - 0.1 { seek(range.start) }
-        player.play()
+        if now >= (edit.pieces.last?.end ?? 0) - 0.1 { seek(edit.pieces[0].start) }
+        else if let next = edit.pieces.first(where: { now < $0.end - 0.02 }), now < next.start - 0.05 { seek(next.start) }
+        player.rate = Float(edit.speed)
         isPlaying = true
     }
 
+    /// Goes over what was removed, and stops at the end of the last piece.
     private func followPlayhead() async {
         while isPlaying, !Task.isCancelled, let player {
-            playhead = player.currentTime().seconds
-            if playhead >= range.end - 0.02 {
-                player.pause()
-                isPlaying = false
+            let now = player.currentTime().seconds, kept = edit.kept
+            playhead = now
+            if let i = kept.lastIndex(where: { now >= $0.start - 0.05 }), now >= kept[i].end - 0.02 {
+                if i + 1 < kept.count {
+                    await player.seek(to: CMTime(seconds: kept[i + 1].start, preferredTimescale: 60_000), toleranceBefore: .zero, toleranceAfter: .zero)
+                } else {
+                    stop()
+                }
             }
             try? await Task.sleep(nanoseconds: 33_000_000)
         }
     }
 
     private func cancel() {
-        if let saving { saving.cancel() } else { player?.pause(); isPlaying = false; close(onCancel) }
+        if let saving { saving.cancel() } else { stop(); close(onCancel) }
     }
 
     private func save() {
-        player?.pause()
-        isPlaying = false
+        isTyping = false
+        stop()
         error = nil
         progress = 0
-        let vertical = isVertical ? framing : nil
-        let output = CaptureLibrary.copyURL(of: url, suffix: isVertical ? L("(vertical)") : L("(coupé)"))
+        var plain = VideoEdit(duration: duration)
+        plain.pieces = edit.pieces
+        let edit = edit, isOnlyCut = !edit.changesPicture && !edit.changesSound && !edit.isMuted
+        plain.format = .vertical
+        plain.framing = edit.framing
+        let output = CaptureLibrary.copyURL(of: url, suffix: isOnlyCut ? L("(coupé)") : edit == plain ? L("(vertical)") : L("(modifié)"))
         saving = Task {
             do {
-                try await VideoEditor.export(url, from: range.start, to: range.end, vertical: vertical, as: output) { value in
+                try await VideoEditor.export(url, edit, as: output) { value in
                     Task { @MainActor in progress = value }
                 }
                 saving = nil
@@ -1176,14 +1345,32 @@ struct WhitePillStyle: ButtonStyle {
     }
 }
 
-/// Pictures of the video with the two ends to drag.
+/// A choice of the editing page: white when it is on.
+private struct EditorPillStyle: ButtonStyle {
+    var isOn = false
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(.medium)).lineLimit(1).fixedSize()
+            .foregroundStyle(isOn ? Color.black : .white)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(Color.white.opacity(isOn ? 1 : configuration.isPressed ? 0.24 : 0.12), in: Capsule(style: .circular))
+            .contentShape(Capsule(style: .circular))
+            .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+/// Pictures of the video, its pieces, and the two ends of the chosen one to drag.
 private struct TrimBar: View {
-    @Binding var range: TrimRange
+    @Binding var edit: VideoEdit
+    @Binding var chosen: Int
     let duration: Double, playhead: Double
     let strip: [NSImage]
     let onDrag: (Double) -> Void
     let onRelease: (_ isStart: Bool) -> Void
     private static let handle: CGFloat = 14
+
+    private var range: TrimRange { edit.pieces[min(chosen, edit.pieces.count - 1)] }
 
     var body: some View {
         GeometryReader { geo in
@@ -1198,15 +1385,31 @@ private struct TrimBar: View {
                 }
                 .frame(width: width, height: height, alignment: .leading)
                 .background(Color.white.opacity(0.06))
-                .overlay(alignment: .leading) { Color.black.opacity(0.65).frame(width: left) }
-                .overlay(alignment: .trailing) { Color.black.opacity(0.65).frame(width: max(0, width - right)) }
+                .overlay(alignment: .leading) {
+                    // Dark where the video is removed, a line where it is only cut.
+                    ZStack(alignment: .leading) {
+                        ForEach(0...edit.pieces.count, id: \.self) { i in
+                            let from = i == 0 ? 0 : edit.pieces[i - 1].end, to = i == edit.pieces.count ? duration : edit.pieces[i].start
+                            Color.black.opacity(0.7).frame(width: max(0, (to - from) * scale)).offset(x: from * scale)
+                            if i > 0, i < edit.pieces.count, to - from < 0.001 { Color.white.frame(width: 2).offset(x: from * scale - 1) }
+                        }
+                    }
+                    .frame(width: width, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("trim")).onChanged { drag in
+                    let time = min(max(0, (drag.location.x - Self.handle) / max(scale, 0.001)), duration)
+                    chosen = edit.piece(at: time)
+                    onDrag(min(max(time, range.start), range.end))
+                })
+                .accessibilityHidden(true)
                 .offset(x: Self.handle)
                 RoundedRectangle(cornerRadius: 6).strokeBorder(Color.yellow, lineWidth: 3)
                     .frame(width: right - left + 2 * Self.handle).offset(x: left).allowsHitTesting(false)
-                Color.white.frame(width: 2).offset(x: Self.handle + min(max(playhead, range.start), range.end) * scale - 1).allowsHitTesting(false)
-                handle("chevron.compact.left", L("Début de l'extrait")) { range.moveStart(to: $0); onDrag(range.start) } step: { range.moveStart(to: range.start + $0); onRelease(true) }
+                Color.white.frame(width: 2).offset(x: Self.handle + min(max(playhead, 0), duration) * scale - 1).allowsHitTesting(false)
+                handle("chevron.compact.left", L("Début de l'extrait")) { edit.moveStart(chosen, to: $0); onDrag(range.start) } step: { edit.moveStart(chosen, to: range.start + $0); onRelease(true) }
                     release: { onRelease(true) } time: { ($0 - Self.handle / 2) / scale }.offset(x: left)
-                handle("chevron.compact.right", L("Fin de l'extrait")) { range.moveEnd(to: $0, duration: duration); onDrag(range.end) } step: { range.moveEnd(to: range.end + $0, duration: duration); onRelease(false) }
+                handle("chevron.compact.right", L("Fin de l'extrait")) { edit.moveEnd(chosen, to: $0, duration: duration); onDrag(range.end) } step: { edit.moveEnd(chosen, to: range.end + $0, duration: duration); onRelease(false) }
                     release: { onRelease(false) } time: { ($0 - Self.handle * 1.5) / scale }.offset(x: right + Self.handle)
             }
             .coordinateSpace(name: "trim")

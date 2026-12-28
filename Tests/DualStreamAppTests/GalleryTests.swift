@@ -126,6 +126,13 @@ final class GalleryTests: XCTestCase {
         return (Int(color.greenComponent * 255), CGSize(width: image.width, height: image.height))
     }
 
+    private func edit(_ start: Double, _ end: Double, _ format: VideoEdit.Format, _ framing: VerticalFraming = .init()) -> VideoEdit {
+        var edit = VideoEdit(duration: end)
+        edit.pieces[0].start = start
+        (edit.format, edit.framing) = (format, framing)
+        return edit
+    }
+
     func testACutStartsAndEndsWhereItWasShown() async throws {
         let source = try await movie(seconds: 5), asset = AVURLAsset(url: source)
         let before = try Data(contentsOf: source)
@@ -133,7 +140,7 @@ final class GalleryTests: XCTestCase {
         let start = VideoEditor.keyframe(before: 2.6, in: track)
         XCTAssertLessThanOrEqual(start, 2.6); XCTAssertGreaterThan(start, 1.5)
         let output = CaptureLibrary.copyURL(of: source, suffix: "(coupé)")
-        try await VideoEditor.export(source, from: start, to: 4, vertical: nil, as: output)
+        try await VideoEditor.export(source, edit(start, 4, .original), as: output)
         let copy = AVURLAsset(url: output), duration = try await copy.load(.duration).seconds
         XCTAssertEqual(duration, 4 - start, accuracy: 0.1)
         let audio = try await copy.loadTracks(withMediaType: .audio)
@@ -153,7 +160,7 @@ final class GalleryTests: XCTestCase {
         for (position, low, high) in [(0.0, 0, 45), (1.0, 205, 255)] {
             framing.position = position
             let output = CaptureLibrary.copyURL(of: source, suffix: "(vertical)")
-            try await VideoEditor.export(source, from: 0, to: 2, vertical: framing, as: output)
+            try await VideoEditor.export(source, edit(0, 2, .vertical, framing), as: output)
             let (value, size) = try await brightness(output, at: 0.5, x: 0.5)
             XCTAssertEqual(size, VerticalFraming.size)
             XCTAssertTrue((low...high).contains(value), "\(position): \(value)")
@@ -165,7 +172,7 @@ final class GalleryTests: XCTestCase {
         }
         framing.style = .whole
         let output = CaptureLibrary.copyURL(of: source, suffix: "(vertical)")
-        try await VideoEditor.export(source, from: 0, to: 2, vertical: framing, as: output)
+        try await VideoEditor.export(source, edit(0, 2, .vertical, framing), as: output)
         let left = try await brightness(output, at: 0.5, x: 0.1).0, right = try await brightness(output, at: 0.5, x: 0.9).0
         XCTAssertLessThan(left, 45); XCTAssertGreaterThan(right, 205)
     }
@@ -174,7 +181,7 @@ final class GalleryTests: XCTestCase {
     func testTheBlurredBackgroundMovesWithTheVideo() async throws {
         for hdr in [false, true] {
             let source = try await movie(seconds: 3, hdr: hdr), copy = CaptureLibrary.copyURL(of: source, suffix: "(fond)")
-            try await VideoEditor.export(source, from: 0, to: 3, vertical: VerticalFraming(style: .whole), as: copy)
+            try await VideoEditor.export(source, edit(0, 3, .vertical, VerticalFraming(style: .whole)), as: copy)
             let player = AVPlayer(url: source)
             player.isMuted = true
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 180), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -210,17 +217,200 @@ final class GalleryTests: XCTestCase {
 
     func testVerticalCopyOfAnHDRGameHasOrdinaryColours() async throws {
         let source = try await movie(seconds: 2, hdr: true), output = CaptureLibrary.copyURL(of: source, suffix: "(vertical)")
-        try await VideoEditor.export(source, from: 0, to: 2, vertical: VerticalFraming(), as: output)
+        try await VideoEditor.export(source, edit(0, 2, .vertical), as: output)
         let track = try await AVURLAsset(url: output).loadTracks(withMediaType: .video)[0], format = try await track.load(.formatDescriptions)[0]
         XCTAssertEqual(CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String,
                        kCMFormatDescriptionTransferFunction_ITU_R_709_2 as String)
         print("MESURE HDR vertical codec", CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264 ? "H264" : "HEVC")
     }
 
+    // MARK: Editing
+
+    func testPiecesAreCutAndRemoved() {
+        var e = VideoEdit(duration: 10)
+        XCTAssertFalse(e.isChanged(duration: 10))
+        XCTAssertFalse(e.canCut(at: 0.5)); XCTAssertFalse(e.canCut(at: 9.5))
+        e.cut(at: 4); e.cut(at: 6)
+        XCTAssertEqual(e.pieces, [.init(start: 0, end: 4), .init(start: 4, end: 6), .init(start: 6, end: 10)])
+        XCTAssertFalse(e.isChanged(duration: 10), "a cut alone removes nothing")
+        XCTAssertEqual(e.kept, [.init(start: 0, end: 10)])
+        XCTAssertEqual(e.piece(at: 5), 1); XCTAssertEqual(e.piece(at: 10), 2)
+        e.remove(1)
+        XCTAssertTrue(e.isChanged(duration: 10))
+        XCTAssertEqual(e.length, 8); XCTAssertEqual(e.piece(at: 4.2), 0); XCTAssertEqual(e.piece(at: 5.8), 1)
+        e.moveEnd(0, to: 9, duration: 10); XCTAssertEqual(e.pieces[0].end, 6, "not over the next piece")
+        e.moveStart(1, to: 0); XCTAssertEqual(e.pieces[1].start, 6)
+        e.speed = 2; XCTAssertEqual(e.length, 5)
+        e.remove(0); e.remove(0); XCTAssertEqual(e.pieces.count, 1, "never empty")
+    }
+
+    private func loudness(_ url: URL, from: Double, to: Double) async throws -> Double {
+        let asset = AVURLAsset(url: url), track = try await asset.loadTracks(withMediaType: .audio)[0], reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false])
+        reader.add(output)
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600), end: CMTime(seconds: to, preferredTimescale: 600))
+        reader.startReading()
+        var sum = 0.0, count = 0.0
+        while let buffer = output.copyNextSampleBuffer(), let block = buffer.dataBuffer {
+            for sample in try block.dataBytes().withUnsafeBytes({ Array($0.bindMemory(to: Int16.self)) }) { sum += abs(Double(sample)); count += 1 }
+        }
+        return count > 0 ? sum / count : 0
+    }
+
+    func testTheMiddleIsRemovedWithoutEncoding() async throws {
+        for hdr in [false, true] {
+            let source = try await movie(seconds: 6, hdr: hdr), track = try await AVURLAsset(url: source).loadTracks(withMediaType: .video)[0]
+            var e = VideoEdit(duration: 6)
+            let a = VideoEditor.keyframe(before: 2.1, in: track), b = VideoEditor.keyframe(before: 4.1, in: track)
+            e.cut(at: a); e.cut(at: b); e.remove(1)
+            let output = CaptureLibrary.copyURL(of: source, suffix: "(coupé)")
+            try await VideoEditor.export(source, e, as: output)
+            let copy = AVURLAsset(url: output), duration = try await copy.load(.duration).seconds, video = try await copy.loadTracks(withMediaType: .video)[0]
+            XCTAssertEqual(duration, e.length, accuracy: 0.1)
+            let format = try await video.load(.formatDescriptions)[0], original = try await track.load(.formatDescriptions)[0]
+            XCTAssertEqual(CMFormatDescriptionGetMediaSubType(format), CMFormatDescriptionGetMediaSubType(original), "copied as it was")
+            for (t, from) in [(a - 0.3, a - 0.3), (a + 0.3, b + 0.3), (duration - 0.3, b + duration - 0.3 - a)] {
+                let kept = try await brightness(output, at: t, x: 0.5).0, shown = try await brightness(source, at: from, x: 0.5).0
+                XCTAssertEqual(Double(kept), Double(shown), accuracy: 3, "hdr \(hdr), \(t)")
+            }
+            let sound = try await loudness(output, from: a + 0.2, to: a + 0.8)
+            XCTAssertGreaterThan(sound, 300)
+        }
+    }
+
+    func testSpeed() async throws {
+        let source = try await movie(seconds: 4)
+        for speed in [0.5, 2, 4] {
+            var e = VideoEdit(duration: 4)
+            e.speed = speed
+            let output = CaptureLibrary.copyURL(of: source, suffix: "(modifié)")
+            try await VideoEditor.export(source, e, as: output)
+            let copy = AVURLAsset(url: output), duration = try await copy.load(.duration).seconds
+            let fps = try await copy.loadTracks(withMediaType: .video)[0].load(.nominalFrameRate)
+            XCTAssertEqual(duration, 4 / speed, accuracy: 0.15)
+            XCTAssertLessThanOrEqual(fps, 61, "\(speed)")
+            for t in [0.5, 2.5, 3.5] {
+                let kept = try await brightness(output, at: t / speed, x: 0.5).0, shown = try await brightness(source, at: t, x: 0.5).0
+                XCTAssertEqual(Double(kept), Double(shown), accuracy: 6, "\(speed), \(t)")
+            }
+            let sound = try await loudness(output, from: 0.3 / speed, to: 3.5 / speed)
+            print("MESURE vitesse", speed, duration, fps, "son", sound)
+            XCTAssertGreaterThan(sound, 100, "the sound is still there")
+        }
+    }
+
+    func testSound() async throws {
+        let source = try await movie(seconds: 4), original = try await loudness(source, from: 1.5, to: 2.5)
+        for volume in [0.5, 2] {
+            var e = VideoEdit(duration: 4)
+            (e.volume, e.fades) = (volume, true)
+            let output = CaptureLibrary.copyURL(of: source, suffix: "(modifié)")
+            try await VideoEditor.export(source, e, as: output)
+            let middle = try await loudness(output, from: 1.5, to: 2.5), start = try await loudness(output, from: 0, to: 0.2), end = try await loudness(output, from: 3.75, to: 3.9)
+            print("MESURE son", original, volume, middle, start, end)
+            XCTAssertEqual(middle / original, volume, accuracy: 0.1)
+            XCTAssertLessThan(start, middle * 0.3); XCTAssertLessThan(end, middle * 0.4)
+        }
+        var e = VideoEdit(duration: 4)
+        e.isMuted = true
+        let output = CaptureLibrary.copyURL(of: source, suffix: "(modifié)")
+        try await VideoEditor.export(source, e, as: output)
+        let sounds = try await AVURLAsset(url: output).loadTracks(withMediaType: .audio)
+        XCTAssertTrue(sounds.isEmpty)
+    }
+
+    func testAnHDRGameKeepsItsColoursWhenOnlyTheSoundChanges() async throws {
+        let source = try await movie(seconds: 2, hdr: true), output = CaptureLibrary.copyURL(of: source, suffix: "(modifié)")
+        var e = VideoEdit(duration: 2)
+        e.volume = 0.5
+        try await VideoEditor.export(source, e, as: output)
+        var transfers: [String?] = []
+        for url in [source, output] {
+            let format = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)[0].load(.formatDescriptions)[0]
+            transfers.append(CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String)
+        }
+        XCTAssertNotNil(transfers[0]); XCTAssertEqual(transfers[0], transfers[1])
+    }
+
+    func testPictureSquareAndTitle() async throws {
+        let source = try await movie(seconds: 2), before = try await brightness(source, at: 0.5, x: 0.5).0
+        func copy(_ change: (inout VideoEdit) -> Void) async throws -> URL {
+            var e = VideoEdit(duration: 2)
+            change(&e)
+            let output = CaptureLibrary.copyURL(of: source, suffix: "(modifié)")
+            try await VideoEditor.export(source, e, as: output)
+            return output
+        }
+        let same = try await brightness(try await copy { $0.look.color = 0.99 }, at: 0.5, x: 0.5).0
+        XCTAssertEqual(Double(same), Double(before), accuracy: 6)
+        let lighter = try await brightness(try await copy { $0.look.light = 1.3 }, at: 0.5, x: 0.5).0
+        print("MESURE lumière", before, same, lighter)
+        XCTAssertGreaterThan(lighter, before + 20)
+        let square = try await brightness(try await copy { $0.format = .square }, at: 0.5, x: 0.5).1
+        XCTAssertEqual(square, VerticalFraming.square)
+
+        for place in VideoEdit.Place.allCases {
+            let titled = try await copy { $0.title = "HHHHHHHHHH"; $0.place = place; $0.look.light = 0.5 }
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: titled))
+            let image = NSBitmapImageRep(cgImage: try await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image)
+            // White letters on the dark left side, by thirds from the top.
+            let white = (0..<3).map { third in
+                stride(from: image.pixelsHigh * third / 3, to: image.pixelsHigh * (third + 1) / 3, by: 3).reduce(0) { sum, y in
+                    sum + stride(from: image.pixelsWide / 4, to: image.pixelsWide / 2, by: 3).filter { (image.colorAt(x: $0, y: y)?.greenComponent ?? 0) > 0.9 }.count
+                }
+            }
+            let expected = place == .top ? 0 : place == .middle ? 1 : 2
+            XCTAssertGreaterThan(white[expected], 20, "\(place) \(white)")
+            for third in 0..<3 where third != expected { XCTAssertEqual(white[third], 0, "\(place) \(white)") }
+        }
+    }
+
+    /// A real click on play: what was removed is not shown, the speed and the light are those of the copy.
+    func testThePreviewShowsTheCopy() async throws {
+        let source = try await movie(seconds: 4)
+        var e = VideoEdit(duration: 4)
+        (e.pieces, e.speed) = ([.init(start: 0, end: 1), .init(start: 2.5, end: 3.5)], 0.5)
+        e.look.light = 1.3
+        e.isMuted = true
+        let copy = CaptureLibrary.copyURL(of: source, suffix: "(modifié)")
+        try await VideoEditor.export(source, e, as: copy)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: VideoEditorView(url: source, edit: e, onCancel: {}, onSaved: { _ in }).frame(width: 1100, height: 700))
+        window.orderFrontRegardless()
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        func surface(_ v: NSView) -> VideoSurface.Surface? { (v as? VideoSurface.Surface) ?? v.subviews.lazy.compactMap(surface).first }
+        let player = try XCTUnwrap(surface(window.contentView!)?.video.player), item = try XCTUnwrap(player.currentItem)
+        XCTAssertNotNil(item.audioMix)
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        item.add(output)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 78, y: 700 - 591), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+        }
+        var times: [Double] = [], rates: Set<Float> = [], light: Int?
+        for _ in 0..<230 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+            times.append(player.currentTime().seconds); rates.insert(player.rate)
+            let time = player.currentTime()
+            if light == nil, time.seconds > 0.4, let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
+                let image = CIImage(cvPixelBuffer: buffer), drawn = try XCTUnwrap(CIContext().createCGImage(image, from: image.extent))
+                light = Int((try XCTUnwrap(NSBitmapImageRep(cgImage: drawn).colorAt(x: drawn.width / 2, y: drawn.height / 2)?.usingColorSpace(.sRGB))).greenComponent * 255)
+            }
+        }
+        print("MESURE aperçu", rates, light ?? -1, times.map { ($0 * 100).rounded() / 100 }.reduce(into: [Double]()) { if $0.last != $1 { $0.append($1) } }.filter { $0 > 0.9 && $0 < 2.7 })
+        XCTAssertTrue(rates.contains(0.5)); XCTAssertFalse(rates.contains(1))
+        XCTAssertTrue(times.allSatisfy { $0 < 1.1 || $0 > 2.45 }, "the removed part is not played")
+        XCTAssertEqual(try XCTUnwrap(times.last), 3.5, accuracy: 0.1); XCTAssertEqual(player.rate, 0)
+        let exported = try await brightness(copy, at: 1, x: 0.5).0
+        XCTAssertEqual(Double(try XCTUnwrap(light)), Double(exported), accuracy: 8)
+    }
+
     func testAFailedCopyLeavesNothing() async throws {
         try touch("PS5/Vidéos/PS5 2026-12-20 à 09.00.00.mp4")
         let source = dir.appendingPathComponent("PS5/Vidéos/PS5 2026-12-20 à 09.00.00.mp4"), output = CaptureLibrary.copyURL(of: source, suffix: "(coupé)")
-        do { try await VideoEditor.export(source, from: 0, to: 1, vertical: nil, as: output); XCTFail("unreadable") } catch {}
+        do { try await VideoEditor.export(source, edit(0, 1, .original), as: output); XCTFail("unreadable") } catch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
     }
 
@@ -269,15 +459,24 @@ final class GalleryTests: XCTestCase {
                 try CIContext().writePNGRepresentation(of: picture, to: url, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
             }
         }
+        func editor(_ tool: VideoEditorView.Tool, _ change: (inout VideoEdit) -> Void) -> AnyView {
+            var e = VideoEdit(duration: 0)
+            change(&e)
+            return AnyView(VideoEditorView(url: video, edit: e, tool: tool, onCancel: {}, onSaved: { _ in }))
+        }
+        let pieces = [TrimRange(start: 0, end: 1), TrimRange(start: 2, end: 3)]
         let views: [(String, AnyView)] = [
             ("galerie-mosaique", AnyView(GalleryView(folder: many).tint(.appAccent))),
             ("galerie", AnyView(GalleryView(folder: dir).tint(.appAccent))), ("galerie-vide", AnyView(GalleryView(folder: dir.appendingPathComponent("x")))),
             ("galerie-photo", AnyView(GalleryView(folder: dir, preview: (items, items.first { !$0.isVideo })))),
             ("galerie-video", AnyView(GalleryView(folder: dir, preview: (items, items.first { $0.isVideo })))),
-            ("galerie-couper", AnyView(VideoEditorView(url: video, onCancel: {}, onSaved: { _ in }))),
-            ("galerie-couper-vertical", AnyView(VideoEditorView(url: video, isVertical: true, onCancel: {}, onSaved: { _ in })))]
+            ("galerie-couper", editor(.cut) { _ in }), ("galerie-couper-morceaux", editor(.cut) { $0.pieces = pieces }),
+            ("galerie-couper-vertical", editor(.format) { $0.format = .vertical }), ("galerie-couper-carre", editor(.format) { $0.format = .square; $0.framing.style = .whole; $0.title = "Quelle action !" }),
+            ("galerie-couper-vitesse", editor(.speed) { $0.speed = 2 }), ("galerie-couper-son", editor(.sound) { $0.volume = 1.5; $0.fades = true }),
+            ("galerie-couper-texte", editor(.title) { $0.title = "Quelle action !"; $0.place = .top }), ("galerie-couper-image", editor(.look) { $0.look.light = 1.2 }),
+            ("galerie-couper-petit", editor(.format) { $0.format = .vertical; $0.pieces = pieces })]
         for (name, view) in views {
-            let size = NSSize(width: 1100, height: 700)
+            let size = name.hasSuffix("petit") ? NSSize(width: 900, height: 540) : NSSize(width: 1100, height: 700)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(Color(red: 0.05, green: 0.06, blue: 0.1)).environment(\.colorScheme, .dark))
@@ -383,12 +582,12 @@ final class GalleryTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let host = NSHostingView(rootView: VideoEditorView(url: url, onCancel: {}, onSaved: { _ in }).frame(width: 1100, height: 700).background(Color.white).environment(\.colorScheme, .dark))
+        let host = NSHostingView(rootView: VideoEditorView(url: url, tool: .format, onCancel: {}, onSaved: { _ in }).frame(width: 1100, height: 700).background(Color.white).environment(\.colorScheme, .dark))
         window.contentView = host
         window.orderFrontRegardless()
         try await Task.sleep(nanoseconds: 1_500_000_000)
         func surface(_ v: NSView) -> VideoSurface.Surface? { (v as? VideoSurface.Surface) ?? v.subviews.lazy.compactMap(surface).first }
-        for (name, x, y) in [("vertical", 612.0, 75.0), ("origine", 490, 19)] {
+        for (name, x, y) in [("vertical", 236.0, 541.0), ("origine", 122, 541)] {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 700 - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
@@ -422,7 +621,7 @@ final class GalleryTests: XCTestCase {
         }
     }
 
-    /// Real clicks on "Raccourcir", then on the cross: the video grows from its place in the gallery and goes back to it.
+    /// Real clicks on "Modifier", then on the cross: the video grows from its place in the gallery and goes back to it.
     private func cuttingOpens(_ folder: URL, _ items: [CaptureItem], to out: String) async throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -438,7 +637,7 @@ final class GalleryTests: XCTestCase {
         let gallery = try XCTUnwrap(all(host, AVPlayerView.self).first), home = place(gallery)
         await gallery.player?.seek(to: CMTime(seconds: 1.5, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         // Taking a picture of the page stops everything for a moment: one is taken per opening, after the measured one.
-        for (name, x, y, shot) in [("ouvre", 905.0, 640.0, 0), ("ferme", 53, 75, 0)] + [4, 9, 14, 20].flatMap({ [("ouvre", 905.0, 640.0, $0), ("ferme", 53, 75, $0)] }) {
+        for (name, x, y, shot) in [("ouvre", 905.0, 640.0, 0), ("ferme", 69, 19, 0)] + [4, 9, 14, 20].flatMap({ [("ouvre", 905.0, 640.0, $0), ("ferme", 69, 19, $0)] }) {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 700 - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
