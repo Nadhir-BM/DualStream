@@ -18,7 +18,7 @@ hole punching, RUDP, crypto flows) is a Swift port of parts of
 
 ## AMD FidelityFX Super Resolution 1.0 (FSR 1)
 
-The EASU upscaling and RCAS sharpening passes in `App/Media/FrameEnhancer.swift` are ported to Metal
+The EASU upscaling and RCAS sharpening passes in `App/App/Media/FrameEnhancer.swift` are ported to Metal
 from [AMD FidelityFX FSR 1.0](https://github.com/GPUOpen-Effects/FidelityFX-FSR).
 
 ```

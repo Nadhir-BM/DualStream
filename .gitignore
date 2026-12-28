@@ -3,9 +3,16 @@
 build/
 DerivedData/
 *.xcresult
-*.xcuserdata
+xcuserdata/
 *.xcuserstate
 .build-venv/
 
-# Site web (local uniquement, jamais envoyé sur GitHub)
-docs/
+# Gardés sur le Mac, jamais envoyés sur GitHub : l'app n'en a pas besoin pour marcher
+/App/Tests/
+/App/Scripts/icon-sources/
+/App/Scripts/make_app_icons.swift
+/.github/
+/.claude/
+/assets/screenshots/*/controller.png
+/Site/
+/docs/

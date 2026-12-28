@@ -1,0 +1,1 @@
+Do not move or delete `AppIcon-Violet.png`. The versions of DualStream already published load it from this address on GitHub to show the app's icon on Discord. The app's own resources are in `App/App/Resources`.

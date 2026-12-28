@@ -229,8 +229,7 @@ La réception se fait sans allocation : les paquets sont déchiffrés sur place,
 Nécessite macOS 14+ et Xcode 15+ pour compiler. L'app fonctionne à partir de macOS 13, sur Apple Silicon et Intel.
 
 ```bash
-# Lancer les tests
-swift test
+cd App
 
 # Build Release, DMG et ZIP
 ./Scripts/build_dmg.sh 1.0.8

@@ -229,8 +229,7 @@ The receive path is allocation-free: packets are decrypted in place, frames are 
 Requires macOS 14+ and Xcode 15+ to build. The app itself runs on macOS 13+, Apple Silicon and Intel.
 
 ```bash
-# Run the tests
-swift test
+cd App
 
 # Release build, DMG and ZIP
 ./Scripts/build_dmg.sh 1.0.8

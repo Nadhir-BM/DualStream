@@ -1,0 +1,981 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C4EB253452925BF4302871F3 /* AppState.swift in DualStream */ = {isa = PBXBuildFile; fileRef = CA6D67E9A2F09AFBF1DADBE7 /* AppState.swift */; };
+		EC669367231B1475A7F1F871 /* DualStreamApp.swift in DualStream */ = {isa = PBXBuildFile; fileRef = FD87B4F35BF568878A2AF74E /* DualStreamApp.swift */; };
+		9DF03610737C84624338F26A /* GameControllerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */; };
+		0C54F9A8DC2185116208CA63 /* InputMapping.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 09AC26070AB1F7DFDFB811CF /* InputMapping.swift */; };
+		1F8495F1EF76AB6A7ECA0BC3 /* KeyboardMouseMapper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */; };
+		C90757560B97AFB474750C3D /* AudioOutputEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */; };
+		CAF0D93A2E9F24E7A39A5379 /* FrameEnhancer.swift in DualStream */ = {isa = PBXBuildFile; fileRef = E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */; };
+		B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */; };
+		42E51A632999DB0ADD5A591F /* ConnectionQualityTester.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 17BC8F6AEBF5D2D7D400FD57 /* ConnectionQualityTester.swift */; };
+		6D2E8F3B0C4A5B7F9E1D2C3B /* NetworkFingerprint.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */; };
+		BE0126DEACA41A433708033B /* GameProfileMatcher.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */; };
+		2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in DualStream */ = {isa = PBXBuildFile; fileRef = DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */; };
+		7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */; };
+		A11CE00000000000000000E1 /* LatencyProbe.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000E2 /* LatencyProbe.swift */; };
+		A11CE0000000000000000001 /* VSyncClock.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000002 /* VSyncClock.swift */; };
+		A11CE0000000000000000013 /* ScreenshotWriter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000014 /* ScreenshotWriter.swift */; };
+		A11CE0000000000000000015 /* BackgroundPresence.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000016 /* BackgroundPresence.swift */; };
+		A11CE0000000000000000017 /* CapturesSettingsView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000018 /* CapturesSettingsView.swift */; };
+		A11CE000000000000000001D /* SocialStore.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001E /* SocialStore.swift */; };
+		A11CE000000000000000001F /* SocialView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000020 /* SocialView.swift */; };
+		A11CE0000000000000000023 /* HomeView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000024 /* HomeView.swift */; };
+		A11CE00000000000000000F1 /* GameConsoleCard.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000F2 /* GameConsoleCard.swift */; };
+		A11CE0000000000000000019 /* DualSenseTriggerEffect.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001A /* DualSenseTriggerEffect.swift */; };
+		A11CE0000000000000000011 /* StreamBitrate.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000012 /* StreamBitrate.swift */; };
+		A11CE0000000000000000003 /* BackwardCompatibility.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000004 /* BackwardCompatibility.swift */; };
+		211A0B7E849171A7C63BC654 /* VideoRendererView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */; };
+		BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */; };
+		44CC335B5D278014BA8AA30A /* ConsoleHost.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */; };
+		726B022A62C87BCD7C00F272 /* AWDLSuppressor.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 379AA4684ACC1CA7621B62C9 /* AWDLSuppressor.swift */; };
+		7A509A5DC3A3EC28E1469E0D /* FreeboxClient.swift in DualStream */ = {isa = PBXBuildFile; fileRef = BCC49380DD2DD10C4608619D /* FreeboxClient.swift */; };
+		96DA62EB271B0E4341BBCAD6 /* RemoteAccessHelper.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */; };
+		4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 7B79D5AC399575770C8B81A9 /* SettingsStore.swift */; };
+		82704B33CE3016061EC8C880 /* MacPowerManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */; };
+		71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */; };
+		7601540267942B2EE56E19EC /* DiscordPresence.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 8DE63B8BD254897FB85512FA /* DiscordPresence.swift */; };
+		91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */; };
+		5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */; };
+		8B323245D2140CDD68C360EB /* SpatialControls.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4094A81A7F6E69D42C761F28 /* SpatialControls.swift */; };
+		428244F8256F027DFF154EDD /* ControllerArt.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0D8EC6FF53436EBE57B8B33D /* ControllerArt.swift */; };
+		1B259889230C60301C3AECBA /* ManualEndpointModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */; };
+		DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */; };
+		1B65767E1D620EDCE2E928DA /* StreamStageView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */; };
+		60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */; };
+		1E58868705708F8E8AF8F42E /* DualStreamCrypto.c in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */; };
+		2860E38D057A81D1B6FA5491 /* ConsoleDiscoveryAndPairing.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */; };
+		4A9F666C293D437D461BC568 /* DualStreamTypes.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7290161F6657D08017A99056 /* DualStreamTypes.swift */; };
+		4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */; };
+		364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */; };
+		F60C08ADA448633D24C1B2A8 /* PSNHolepunch.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = CE11BEFB08060753690A1486 /* PSNHolepunch.swift */; };
+		6EBF8247FFE80A6443290B15 /* PSNRemoteConnection.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 53DD11253BA721237B4A0DC5 /* PSNRemoteConnection.swift */; };
+		27117DD1AF713B98F1E61EC4 /* RUDPChannel.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 92FE1E9F5AA55AD106D078B1 /* RUDPChannel.swift */; };
+		CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */; };
+		9996FBEFDFD6D361DF7384B2 /* RemotePortMap.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 2A66AEF12E8284D596F1E573 /* RemotePortMap.swift */; };
+		04EE50968B19CA411F695BA0 /* SessionCipher.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 16E62C9804285F5777DE776F /* SessionCipher.swift */; };
+		F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */; };
+		9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7195FE8462C9AF755678C4A3 /* TakionTransport.swift */; };
+		A11CE000000000000000001B /* HapticsRumble.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001C /* HapticsRumble.swift */; };
+		A11CE0000000000000000021 /* PSNSocialService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000022 /* PSNSocialService.swift */; };
+		A11CE00000000000000000F3 /* PSNGameStatsService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000F4 /* PSNGameStatsService.swift */; };
+		D61572E6356F7475163F741A /* TelemetryLogger.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 98B018191D1FF681CBFA838F /* TelemetryLogger.swift */; };
+		1A8024EC6A1611D27C93864B /* UnfairLock.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */; };
+		4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */; };
+		7DC872504CB6A8BBB2659CCC /* AppIcon-Violet.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 18C3233B52FAE149CA1B7828 /* AppIcon-Violet.png */; };
+		D189E3CDFD25147BC5092E09 /* Controller-Xbox.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */; };
+		07A452165B3239FE98DA5677 /* Controller-DualShock4-Light.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */; };
+		31AC1B377180CFC991A07D2D /* Controller-DualShock4.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */; };
+		A8776FE3DE96642D4B62E367 /* Controller-DualSense-Light.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */; };
+		9CB92AD4CC1FB134A6428697 /* Controller-DualSense.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */; };
+		0EB251CC05602B190B793532 /* AppIcon-Red.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = 65435E9E5D87C51C35359EFC /* AppIcon-Red.png */; };
+		7B966A27E092E2AB5C554D9E /* AppIcon-Green.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */; };
+		89B517763362600CAE685B44 /* AppIcon-Blue.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */; };
+		09160D0CA4C7408A09717164 /* AppIcon-Amber.png in DualStream_res */ = {isa = PBXBuildFile; fileRef = E0EBBDD1346D7D64205B0188 /* AppIcon-Amber.png */; };
+		84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in DualStream_res */ = {isa = PBXBuildFile; fileRef = AF7463A94F0C1411B2A00070 /* AppIcon.icns */; };
+		3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */; };
+		A1B2C3D4E5F60718293A4B01 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B02 /* Localization.swift */; };
+		A1B2C3D4E5F60718293A4B03 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B04 /* Localizable.strings */; };
+		D5C0DE000000000000000002 /* GameRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000001 /* GameRecorder.swift */; };
+		D5C0DE000000000000000004 /* BatterySaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000003 /* BatterySaver.swift */; };
+		D5C0DE000000000000000006 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000005 /* SettingsBackup.swift */; };
+		D5C0DE000000000000000008 /* PlayExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000007 /* PlayExtras.swift */; };
+		D5C0DE000000000000000010 /* ShortcutIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000009 /* ShortcutIntents.swift */; };
+		D5C0DE000000000000000012 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000011 /* WidgetSnapshot.swift */; };
+		D5C0DE000000000000000013 /* WidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000011 /* WidgetSnapshot.swift */; };
+		D5C0DE000000000000000015 /* WidgetFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000014 /* WidgetFeed.swift */; };
+		D5C0DE000000000000000017 /* MiniWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000016 /* MiniWindow.swift */; };
+		D5C0DE000000000000000019 /* WidgetStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000018 /* WidgetStatusView.swift */; };
+		D5C0DE000000000000000020 /* WidgetStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000018 /* WidgetStatusView.swift */; };
+		D5C0DE000000000000000022 /* DualStreamWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000021 /* DualStreamWidget.swift */; };
+		D5C0DE000000000000000026 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000025 /* Localizable.strings */; };
+		D5C0DE000000000000000028 /* DualStreamWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000027 /* DualStreamWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D5C0DE000000000000000902 /* ConnectionVerdictView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000901 /* ConnectionVerdictView.swift */; };
+		D5C0DE000000000000000904 /* GameAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000903 /* GameAlerts.swift */; };
+		D5C0DE000000000000000911 /* CaptureLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000910 /* CaptureLibrary.swift */; };
+		D5C0DE000000000000000E29 /* VideoTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E28 /* VideoTracker.swift */; };
+		D5C0DE000000000000000E3B /* WhatsNewEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E3A /* WhatsNewEditing.swift */; };
+		D5C0DE000000000000000E37 /* PhotoEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E36 /* PhotoEditorView.swift */; };
+		D5C0DE000000000000000E35 /* PhotoEditorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E34 /* PhotoEditorTools.swift */; };
+		D5C0DE000000000000000E39 /* Watermark.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E38 /* Watermark.swift */; };
+		D5C0DE000000000000000E33 /* PhotoLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E32 /* PhotoLab.swift */; };
+		D5C0DE000000000000000E31 /* PhotoEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E30 /* PhotoEdit.swift */; };
+		D5C0DE000000000000000E27 /* VideoEditorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E26 /* VideoEditorTools.swift */; };
+		D5C0DE000000000000000E25 /* VideoEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E24 /* VideoEditorView.swift */; };
+		D5C0DE000000000000000E23 /* VideoExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E22 /* VideoExport.swift */; };
+		D5C0DE000000000000000E21 /* VideoEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E20 /* VideoEdit.swift */; };
+		D5C0DE000000000000000913 /* GalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000912 /* GalleryView.swift */; };
+		D5C0DE000000000000000915 /* Reconnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000914 /* Reconnection.swift */; };
+		D5C0DE000000000000000917 /* WidgetBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000916 /* WidgetBoard.swift */; };
+		D5C0DE000000000000000918 /* WidgetBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000916 /* WidgetBoard.swift */; };
+		D5C0DE000000000000000920 /* WidgetBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000919 /* WidgetBoardView.swift */; };
+		D5C0DE000000000000000921 /* WidgetBoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000919 /* WidgetBoardView.swift */; };
+		D5C0DE000000000000000923 /* AppLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000922 /* AppLink.swift */; };
+		D5C0DE000000000000000925 /* WidgetBoardFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000924 /* WidgetBoardFeed.swift */; };
+		D5C0DE000000000000000927 /* BoardWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000926 /* BoardWidgets.swift */; };
+		D5C0DE000000000000000929 /* WhatsNewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000928 /* WhatsNewView.swift */; };
+		D5C0DE000000000000000931 /* News-photo.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000930 /* News-photo.jpg */; };
+		D5C0DE000000000000000933 /* News-video.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000932 /* News-video.jpg */; };
+		D5C0DE000000000000000935 /* News-replay.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000934 /* News-replay.jpg */; };
+		D5C0DE000000000000000939 /* News-walk.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000938 /* News-walk.jpg */; };
+		D5C0DE000000000000000941 /* News-car.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000940 /* News-car.jpg */; };
+		D5C0DE000000000000000943 /* News-road.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000942 /* News-road.jpg */; };
+		D5C0DE000000000000000951 /* News-photo.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000950 /* News-photo.mp4 */; };
+		D5C0DE000000000000000953 /* News-walk.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000952 /* News-walk.mp4 */; };
+		D5C0DE000000000000000955 /* News-drive.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000954 /* News-drive.mp4 */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		00FFE15BEFCB5B94934265CE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7840C624B6A2F7BB33435CD7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8F554817047AE837B31B881;
+			remoteInfo = DualStreamKit;
+		};
+		D5C0DE000000000000000034 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7840C624B6A2F7BB33435CD7 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D5C0DE000000000000000032;
+			remoteInfo = DualStreamWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D5C0DE000000000000000031 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D5C0DE000000000000000028 /* DualStreamWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		CA6D67E9A2F09AFBF1DADBE7 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppState.swift"; path = "App/AppState.swift"; sourceTree = "<group>"; };
+		91DE6DDE08AF6E2E38C47F9A /* DualStream.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "DualStream.entitlements"; path = "App/DualStream.entitlements"; sourceTree = "<group>"; };
+		FD87B4F35BF568878A2AF74E /* DualStreamApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamApp.swift"; path = "App/DualStreamApp.swift"; sourceTree = "<group>"; };
+		36291340F8E26B93BEB58318 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "App/Info.plist"; sourceTree = "<group>"; };
+		B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameControllerManager.swift"; path = "App/Input/GameControllerManager.swift"; sourceTree = "<group>"; };
+		09AC26070AB1F7DFDFB811CF /* InputMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InputMapping.swift"; path = "App/Input/InputMapping.swift"; sourceTree = "<group>"; };
+		53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeyboardMouseMapper.swift"; path = "App/Input/KeyboardMouseMapper.swift"; sourceTree = "<group>"; };
+		D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AudioOutputEngine.swift"; path = "App/Media/AudioOutputEngine.swift"; sourceTree = "<group>"; };
+		E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FrameEnhancer.swift"; path = "App/Media/FrameEnhancer.swift"; sourceTree = "<group>"; };
+		06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MicrophoneCaptureEngine.swift"; path = "App/Media/MicrophoneCaptureEngine.swift"; sourceTree = "<group>"; };
+		17BC8F6AEBF5D2D7D400FD57 /* ConnectionQualityTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConnectionQualityTester.swift"; path = "App/Network/ConnectionQualityTester.swift"; sourceTree = "<group>"; };
+		5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkFingerprint.swift"; path = "App/Network/NetworkFingerprint.swift"; sourceTree = "<group>"; };
+		0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameProfileMatcher.swift"; path = "App/Input/GameProfileMatcher.swift"; sourceTree = "<group>"; };
+		DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseMuteButton.swift"; path = "App/Input/DualSenseMuteButton.swift"; sourceTree = "<group>"; };
+		F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccessibilityColorFilter.swift"; path = "App/Media/AccessibilityColorFilter.swift"; sourceTree = "<group>"; };
+		A11CE00000000000000000E2 /* LatencyProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LatencyProbe.swift"; path = "App/Media/LatencyProbe.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000002 /* VSyncClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VSyncClock.swift"; path = "App/Media/VSyncClock.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000014 /* ScreenshotWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ScreenshotWriter.swift"; path = "App/Media/ScreenshotWriter.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000016 /* BackgroundPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackgroundPresence.swift"; path = "App/System/BackgroundPresence.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000018 /* CapturesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CapturesSettingsView.swift"; path = "App/Views/CapturesSettingsView.swift"; sourceTree = "<group>"; };
+		A11CE000000000000000001E /* SocialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SocialStore.swift"; path = "App/Network/SocialStore.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000020 /* SocialView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SocialView.swift"; path = "App/Views/SocialView.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000024 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeView.swift"; path = "App/Views/HomeView.swift"; sourceTree = "<group>"; };
+		A11CE00000000000000000F2 /* GameConsoleCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameConsoleCard.swift"; path = "App/Views/GameConsoleCard.swift"; sourceTree = "<group>"; };
+		A11CE000000000000000001A /* DualSenseTriggerEffect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseTriggerEffect.swift"; path = "App/Input/DualSenseTriggerEffect.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000012 /* StreamBitrate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamBitrate.swift"; path = "App/Network/StreamBitrate.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000004 /* BackwardCompatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackwardCompatibility.swift"; path = "App/Views/BackwardCompatibility.swift"; sourceTree = "<group>"; };
+		22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoRendererView.swift"; path = "App/Media/VideoRendererView.swift"; sourceTree = "<group>"; };
+		0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoToolboxDecoder.swift"; path = "App/Media/VideoToolboxDecoder.swift"; sourceTree = "<group>"; };
+		2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsoleHost.swift"; path = "App/Models/ConsoleHost.swift"; sourceTree = "<group>"; };
+		379AA4684ACC1CA7621B62C9 /* AWDLSuppressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AWDLSuppressor.swift"; path = "App/Network/AWDLSuppressor.swift"; sourceTree = "<group>"; };
+		BCC49380DD2DD10C4608619D /* FreeboxClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FreeboxClient.swift"; path = "App/Network/FreeboxClient.swift"; sourceTree = "<group>"; };
+		43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemoteAccessHelper.swift"; path = "App/Network/RemoteAccessHelper.swift"; sourceTree = "<group>"; };
+		18C3233B52FAE149CA1B7828 /* AppIcon-Violet.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Violet.png"; path = "App/Resources/AppIcon-Violet.png"; sourceTree = "<group>"; };
+		24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-Xbox.png"; path = "App/Resources/Controller-Xbox.png"; sourceTree = "<group>"; };
+		101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualShock4-Light.png"; path = "App/Resources/Controller-DualShock4-Light.png"; sourceTree = "<group>"; };
+		3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualShock4.png"; path = "App/Resources/Controller-DualShock4.png"; sourceTree = "<group>"; };
+		2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualSense-Light.png"; path = "App/Resources/Controller-DualSense-Light.png"; sourceTree = "<group>"; };
+		A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "Controller-DualSense.png"; path = "App/Resources/Controller-DualSense.png"; sourceTree = "<group>"; };
+		65435E9E5D87C51C35359EFC /* AppIcon-Red.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Red.png"; path = "App/Resources/AppIcon-Red.png"; sourceTree = "<group>"; };
+		DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Green.png"; path = "App/Resources/AppIcon-Green.png"; sourceTree = "<group>"; };
+		FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Blue.png"; path = "App/Resources/AppIcon-Blue.png"; sourceTree = "<group>"; };
+		E0EBBDD1346D7D64205B0188 /* AppIcon-Amber.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "AppIcon-Amber.png"; path = "App/Resources/AppIcon-Amber.png"; sourceTree = "<group>"; };
+		AF7463A94F0C1411B2A00070 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = "AppIcon.icns"; path = "App/Resources/AppIcon.icns"; sourceTree = "<group>"; };
+		7B79D5AC399575770C8B81A9 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsStore.swift"; path = "App/SettingsStore.swift"; sourceTree = "<group>"; };
+		6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MacPowerManager.swift"; path = "App/System/MacPowerManager.swift"; sourceTree = "<group>"; };
+		8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateManager.swift"; path = "App/System/UpdateManager.swift"; sourceTree = "<group>"; };
+		8DE63B8BD254897FB85512FA /* DiscordPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiscordPresence.swift"; path = "App/System/DiscordPresence.swift"; sourceTree = "<group>"; };
+		5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsolePairingModal.swift"; path = "App/Views/ConsolePairingModal.swift"; sourceTree = "<group>"; };
+		1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ControlsMappingView.swift"; path = "App/Views/ControlsMappingView.swift"; sourceTree = "<group>"; };
+		4094A81A7F6E69D42C761F28 /* SpatialControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SpatialControls.swift"; path = "App/Views/SpatialControls.swift"; sourceTree = "<group>"; };
+		0D8EC6FF53436EBE57B8B33D /* ControllerArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ControllerArt.swift"; path = "App/Views/ControllerArt.swift"; sourceTree = "<group>"; };
+		D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualEndpointModal.swift"; path = "App/Views/ManualEndpointModal.swift"; sourceTree = "<group>"; };
+		4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNAuthModal.swift"; path = "App/Views/PSNAuthModal.swift"; sourceTree = "<group>"; };
+		3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamStageView.swift"; path = "App/Views/StreamStageView.swift"; sourceTree = "<group>"; };
+		1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StudioWorkspaceView.swift"; path = "App/Views/StudioWorkspaceView.swift"; sourceTree = "<group>"; };
+		70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "DualStreamCrypto.c"; path = "Sources/DualStreamCrypto/DualStreamCrypto.c"; sourceTree = "<group>"; };
+		F3C1D64703D38115C6D8B57D /* DualStreamCrypto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "DualStreamCrypto.h"; path = "Sources/DualStreamCrypto/include/DualStreamCrypto.h"; sourceTree = "<group>"; };
+		440D8EF02AE6ECB1A4521757 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = text; name = "module.modulemap"; path = "Sources/DualStreamCrypto/include/module.modulemap"; sourceTree = "<group>"; };
+		49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConsoleDiscoveryAndPairing.swift"; path = "Sources/DualStreamKit/ConsoleDiscoveryAndPairing.swift"; sourceTree = "<group>"; };
+		7290161F6657D08017A99056 /* DualStreamTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamTypes.swift"; path = "Sources/DualStreamKit/DualStreamTypes.swift"; sourceTree = "<group>"; };
+		01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OpusAudioPipeline.swift"; path = "Sources/DualStreamKit/OpusAudioPipeline.swift"; sourceTree = "<group>"; };
+		3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNCloudService.swift"; path = "Sources/DualStreamKit/PSNCloudService.swift"; sourceTree = "<group>"; };
+		CE11BEFB08060753690A1486 /* PSNHolepunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNHolepunch.swift"; path = "Sources/DualStreamKit/PSNHolepunch.swift"; sourceTree = "<group>"; };
+		53DD11253BA721237B4A0DC5 /* PSNRemoteConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNRemoteConnection.swift"; path = "Sources/DualStreamKit/PSNRemoteConnection.swift"; sourceTree = "<group>"; };
+		92FE1E9F5AA55AD106D078B1 /* RUDPChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RUDPChannel.swift"; path = "Sources/DualStreamKit/RUDPChannel.swift"; sourceTree = "<group>"; };
+		E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemotePlaySession.swift"; path = "Sources/DualStreamKit/RemotePlaySession.swift"; sourceTree = "<group>"; };
+		2A66AEF12E8284D596F1E573 /* RemotePortMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemotePortMap.swift"; path = "Sources/DualStreamKit/RemotePortMap.swift"; sourceTree = "<group>"; };
+		16E62C9804285F5777DE776F /* SessionCipher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SessionCipher.swift"; path = "Sources/DualStreamKit/SessionCipher.swift"; sourceTree = "<group>"; };
+		37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionProtobufCodec.swift"; path = "Sources/DualStreamKit/TakionProtobufCodec.swift"; sourceTree = "<group>"; };
+		7195FE8462C9AF755678C4A3 /* TakionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionTransport.swift"; path = "Sources/DualStreamKit/TakionTransport.swift"; sourceTree = "<group>"; };
+		A11CE000000000000000001C /* HapticsRumble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HapticsRumble.swift"; path = "Sources/DualStreamKit/HapticsRumble.swift"; sourceTree = "<group>"; };
+		A11CE0000000000000000022 /* PSNSocialService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNSocialService.swift"; path = "Sources/DualStreamKit/PSNSocialService.swift"; sourceTree = "<group>"; };
+		A11CE00000000000000000F4 /* PSNGameStatsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNGameStatsService.swift"; path = "Sources/DualStreamKit/PSNGameStatsService.swift"; sourceTree = "<group>"; };
+		98B018191D1FF681CBFA838F /* TelemetryLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryLogger.swift"; path = "Sources/DualStreamKit/TelemetryLogger.swift"; sourceTree = "<group>"; };
+		5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UnfairLock.swift"; path = "Sources/DualStreamKit/UnfairLock.swift"; sourceTree = "<group>"; };
+		6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoFrameAssembler.swift"; path = "Sources/DualStreamKit/VideoFrameAssembler.swift"; sourceTree = "<group>"; };
+		BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libDualStreamKit.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		D6F4E47D6F8E9BCB9BE87B58 /* DualStream.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DualStream.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D4E5F60718293A4B02 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Localization.swift"; path = "App/System/Localization.swift"; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B05 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "App/Resources/en.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B06 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = "App/Resources/fr.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		D5C0DE000000000000000001 /* GameRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameRecorder.swift"; path = "App/Media/GameRecorder.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000003 /* BatterySaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BatterySaver.swift"; path = "App/System/BatterySaver.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000005 /* SettingsBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsBackup.swift"; path = "App/System/SettingsBackup.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000007 /* PlayExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PlayExtras.swift"; path = "App/System/PlayExtras.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000009 /* ShortcutIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ShortcutIntents.swift"; path = "App/System/ShortcutIntents.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000011 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetSnapshot.swift"; path = "App/System/WidgetSnapshot.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000014 /* WidgetFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetFeed.swift"; path = "App/System/WidgetFeed.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000016 /* MiniWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MiniWindow.swift"; path = "App/Views/MiniWindow.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000018 /* WidgetStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetStatusView.swift"; path = "App/Views/WidgetStatusView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000021 /* DualStreamWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualStreamWidget.swift"; path = "Widget/DualStreamWidget.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000023 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = "Widget/en.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		D5C0DE000000000000000024 /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = "Widget/fr.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		D5C0DE000000000000000027 /* DualStreamWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = DualStreamWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D5C0DE000000000000000901 /* ConnectionVerdictView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConnectionVerdictView.swift"; path = "App/Views/ConnectionVerdictView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000903 /* GameAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameAlerts.swift"; path = "App/System/GameAlerts.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000910 /* CaptureLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CaptureLibrary.swift"; path = "App/Media/CaptureLibrary.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E28 /* VideoTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoTracker.swift"; path = "App/Media/VideoTracker.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E3A /* WhatsNewEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WhatsNewEditing.swift"; path = "App/Views/WhatsNewEditing.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E36 /* PhotoEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEditorView.swift"; path = "App/Views/PhotoEditorView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E34 /* PhotoEditorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEditorTools.swift"; path = "App/Views/PhotoEditorTools.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E38 /* Watermark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Watermark.swift"; path = "App/Media/Watermark.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E32 /* PhotoLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoLab.swift"; path = "App/Media/PhotoLab.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E30 /* PhotoEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEdit.swift"; path = "App/Media/PhotoEdit.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E26 /* VideoEditorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoEditorTools.swift"; path = "App/Views/VideoEditorTools.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E24 /* VideoEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoEditorView.swift"; path = "App/Views/VideoEditorView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E22 /* VideoExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoExport.swift"; path = "App/Media/VideoExport.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E20 /* VideoEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoEdit.swift"; path = "App/Media/VideoEdit.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000912 /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GalleryView.swift"; path = "App/Views/GalleryView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000914 /* Reconnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Reconnection.swift"; path = "App/System/Reconnection.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000916 /* WidgetBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetBoard.swift"; path = "App/System/WidgetBoard.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000919 /* WidgetBoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetBoardView.swift"; path = "App/Views/WidgetBoardView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000922 /* AppLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppLink.swift"; path = "App/System/AppLink.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000924 /* WidgetBoardFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetBoardFeed.swift"; path = "App/System/WidgetBoardFeed.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000926 /* BoardWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BoardWidgets.swift"; path = "Widget/BoardWidgets.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000928 /* WhatsNewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WhatsNewView.swift"; path = "App/Views/WhatsNewView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000930 /* News-photo.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-photo.jpg"; path = "App/Resources/News-photo.jpg"; sourceTree = "<group>"; };
+		D5C0DE000000000000000932 /* News-video.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-video.jpg"; path = "App/Resources/News-video.jpg"; sourceTree = "<group>"; };
+		D5C0DE000000000000000934 /* News-replay.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-replay.jpg"; path = "App/Resources/News-replay.jpg"; sourceTree = "<group>"; };
+		D5C0DE000000000000000938 /* News-walk.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-walk.jpg"; path = "App/Resources/News-walk.jpg"; sourceTree = "<group>"; };
+		D5C0DE000000000000000940 /* News-car.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-car.jpg"; path = "App/Resources/News-car.jpg"; sourceTree = "<group>"; };
+		D5C0DE000000000000000942 /* News-road.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-road.jpg"; path = "App/Resources/News-road.jpg"; sourceTree = "<group>"; };
+		D5C0DE000000000000000950 /* News-photo.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-photo.mp4"; path = "App/Resources/News-photo.mp4"; sourceTree = "<group>"; };
+		D5C0DE000000000000000952 /* News-walk.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-walk.mp4"; path = "App/Resources/News-walk.mp4"; sourceTree = "<group>"; };
+		D5C0DE000000000000000954 /* News-drive.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-drive.mp4"; path = "App/Resources/News-drive.mp4"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E3C131F3C7F3D6054B1C4248 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3F574B48813D7E716756DECE /* libDualStreamKit.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B9340614599AB78F485950C7 = {
+			isa = PBXGroup;
+			children = (
+				D1D0524B025E57AFFF263442 /* App */,
+				35124D1949EDE40AF4B6C19D /* DualStreamKit */,
+				D793BF05BB0B0EF09E42055F /* DualStreamCrypto */,
+				2F3A6B1E78F896718625FF06 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D1D0524B025E57AFFF263442 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				CA6D67E9A2F09AFBF1DADBE7 /* AppState.swift */,
+				FD87B4F35BF568878A2AF74E /* DualStreamApp.swift */,
+				B7D9220BF8A56079E64774A6 /* GameControllerManager.swift */,
+				09AC26070AB1F7DFDFB811CF /* InputMapping.swift */,
+				53897DDFAC4AECE81EB2B1A1 /* KeyboardMouseMapper.swift */,
+				D739BCF3B3FE42BE3A800F95 /* AudioOutputEngine.swift */,
+				E2DF86DA6824BD20079AFA35 /* FrameEnhancer.swift */,
+				06DD12B90D5D6AA2815A0CAD /* MicrophoneCaptureEngine.swift */,
+				17BC8F6AEBF5D2D7D400FD57 /* ConnectionQualityTester.swift */,
+				5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */,
+				0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */,
+				DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */,
+				F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */,
+				A11CE00000000000000000E2 /* LatencyProbe.swift */,
+				A11CE0000000000000000002 /* VSyncClock.swift */,
+				A11CE0000000000000000012 /* StreamBitrate.swift */,
+				A11CE000000000000000001E /* SocialStore.swift */,
+				A11CE0000000000000000020 /* SocialView.swift */,
+				A11CE0000000000000000024 /* HomeView.swift */,
+				A11CE00000000000000000F2 /* GameConsoleCard.swift */,
+				A11CE000000000000000001A /* DualSenseTriggerEffect.swift */,
+				A11CE0000000000000000018 /* CapturesSettingsView.swift */,
+				A11CE0000000000000000016 /* BackgroundPresence.swift */,
+				A11CE0000000000000000014 /* ScreenshotWriter.swift */,
+				D5C0DE000000000000000928 /* WhatsNewView.swift */,
+				D5C0DE000000000000000926 /* BoardWidgets.swift */,
+				D5C0DE000000000000000924 /* WidgetBoardFeed.swift */,
+				D5C0DE000000000000000922 /* AppLink.swift */,
+				D5C0DE000000000000000919 /* WidgetBoardView.swift */,
+				D5C0DE000000000000000916 /* WidgetBoard.swift */,
+				D5C0DE000000000000000914 /* Reconnection.swift */,
+				D5C0DE000000000000000912 /* GalleryView.swift */,
+				D5C0DE000000000000000910 /* CaptureLibrary.swift */,
+				D5C0DE000000000000000E28 /* VideoTracker.swift */,
+				D5C0DE000000000000000E3A /* WhatsNewEditing.swift */,
+				D5C0DE000000000000000E36 /* PhotoEditorView.swift */,
+				D5C0DE000000000000000E34 /* PhotoEditorTools.swift */,
+				D5C0DE000000000000000E38 /* Watermark.swift */,
+				D5C0DE000000000000000E32 /* PhotoLab.swift */,
+				D5C0DE000000000000000E30 /* PhotoEdit.swift */,
+				D5C0DE000000000000000E26 /* VideoEditorTools.swift */,
+				D5C0DE000000000000000E24 /* VideoEditorView.swift */,
+				D5C0DE000000000000000E22 /* VideoExport.swift */,
+				D5C0DE000000000000000E20 /* VideoEdit.swift */,
+				D5C0DE000000000000000903 /* GameAlerts.swift */,
+				D5C0DE000000000000000901 /* ConnectionVerdictView.swift */,
+				D5C0DE000000000000000001 /* GameRecorder.swift */,
+				D5C0DE000000000000000003 /* BatterySaver.swift */,
+				D5C0DE000000000000000005 /* SettingsBackup.swift */,
+				D5C0DE000000000000000007 /* PlayExtras.swift */,
+				D5C0DE000000000000000009 /* ShortcutIntents.swift */,
+				D5C0DE000000000000000011 /* WidgetSnapshot.swift */,
+				D5C0DE000000000000000014 /* WidgetFeed.swift */,
+				D5C0DE000000000000000016 /* MiniWindow.swift */,
+				D5C0DE000000000000000018 /* WidgetStatusView.swift */,
+				D5C0DE000000000000000021 /* DualStreamWidget.swift */,
+				D5C0DE000000000000000025 /* Localizable.strings */,
+				A11CE0000000000000000004 /* BackwardCompatibility.swift */,
+				22AC01219BCF527BD338ECA8 /* VideoRendererView.swift */,
+				0D0E5C1C294486B50A7410CB /* VideoToolboxDecoder.swift */,
+				2248B19CC0E4CEFF341C1A8B /* ConsoleHost.swift */,
+				379AA4684ACC1CA7621B62C9 /* AWDLSuppressor.swift */,
+				BCC49380DD2DD10C4608619D /* FreeboxClient.swift */,
+				43AC3B7B7B4DD2E525E09E73 /* RemoteAccessHelper.swift */,
+				7B79D5AC399575770C8B81A9 /* SettingsStore.swift */,
+				6B7C4BEF3149D5617AF20B0F /* MacPowerManager.swift */,
+				8B2C146A39E8D2CC005D4AC7 /* UpdateManager.swift */,
+				8DE63B8BD254897FB85512FA /* DiscordPresence.swift */,
+				A1B2C3D4E5F60718293A4B02 /* Localization.swift */,
+				5C9F867EE555B9A19A0C588E /* ConsolePairingModal.swift */,
+				1A8120CA0BABDFAFC1EA6BD6 /* ControlsMappingView.swift */,
+				4094A81A7F6E69D42C761F28 /* SpatialControls.swift */,
+				0D8EC6FF53436EBE57B8B33D /* ControllerArt.swift */,
+				D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */,
+				4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */,
+				3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */,
+				1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */,
+				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
+				A1B2C3D4E5F60718293A4B04 /* Localizable.strings */,
+				18C3233B52FAE149CA1B7828 /* AppIcon-Violet.png */,
+				D5C0DE000000000000000954 /* News-drive.mp4 */,
+				D5C0DE000000000000000952 /* News-walk.mp4 */,
+				D5C0DE000000000000000950 /* News-photo.mp4 */,
+				D5C0DE000000000000000942 /* News-road.jpg */,
+				D5C0DE000000000000000940 /* News-car.jpg */,
+				D5C0DE000000000000000938 /* News-walk.jpg */,
+				D5C0DE000000000000000934 /* News-replay.jpg */,
+				D5C0DE000000000000000932 /* News-video.jpg */,
+				D5C0DE000000000000000930 /* News-photo.jpg */,
+				24C6B356F0D9B0F3632CC91C /* Controller-Xbox.png */,
+				101DDA6A7A505FEA33EFA4ED /* Controller-DualShock4-Light.png */,
+				3BBF6B40B3BB154F197F53A7 /* Controller-DualShock4.png */,
+				2B9BDFFBC02AA726FE6B7347 /* Controller-DualSense-Light.png */,
+				A0B063E1772417E4BF7C0B3E /* Controller-DualSense.png */,
+				65435E9E5D87C51C35359EFC /* AppIcon-Red.png */,
+				DB9C1A9D685F163C9D38A235 /* AppIcon-Green.png */,
+				FD88442ECF009696B4F2AAE0 /* AppIcon-Blue.png */,
+				E0EBBDD1346D7D64205B0188 /* AppIcon-Amber.png */,
+				36291340F8E26B93BEB58318 /* Info.plist */,
+				91DE6DDE08AF6E2E38C47F9A /* DualStream.entitlements */,
+			);
+			name = App;
+			sourceTree = "<group>";
+		};
+		35124D1949EDE40AF4B6C19D /* DualStreamKit */ = {
+			isa = PBXGroup;
+			children = (
+				49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */,
+				7290161F6657D08017A99056 /* DualStreamTypes.swift */,
+				01B627D973CDE9FE95E33C9A /* OpusAudioPipeline.swift */,
+				3C1243C1AA2EB02D22FF53CB /* PSNCloudService.swift */,
+				CE11BEFB08060753690A1486 /* PSNHolepunch.swift */,
+				53DD11253BA721237B4A0DC5 /* PSNRemoteConnection.swift */,
+				92FE1E9F5AA55AD106D078B1 /* RUDPChannel.swift */,
+				E473D321AF74DDAF0A97B5C1 /* RemotePlaySession.swift */,
+				2A66AEF12E8284D596F1E573 /* RemotePortMap.swift */,
+				16E62C9804285F5777DE776F /* SessionCipher.swift */,
+				37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */,
+				7195FE8462C9AF755678C4A3 /* TakionTransport.swift */,
+				98B018191D1FF681CBFA838F /* TelemetryLogger.swift */,
+				A11CE0000000000000000022 /* PSNSocialService.swift */,
+				A11CE00000000000000000F4 /* PSNGameStatsService.swift */,
+				A11CE000000000000000001C /* HapticsRumble.swift */,
+				5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */,
+				6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */,
+			);
+			name = DualStreamKit;
+			sourceTree = "<group>";
+		};
+		D793BF05BB0B0EF09E42055F /* DualStreamCrypto */ = {
+			isa = PBXGroup;
+			children = (
+				70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */,
+				F3C1D64703D38115C6D8B57D /* DualStreamCrypto.h */,
+				440D8EF02AE6ECB1A4521757 /* module.modulemap */,
+			);
+			name = DualStreamCrypto;
+			sourceTree = "<group>";
+		};
+		2F3A6B1E78F896718625FF06 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D6F4E47D6F8E9BCB9BE87B58 /* DualStream.app */,
+				BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B8F554817047AE837B31B881 /* DualStreamKit */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 21E6AAC292E198500DE14190 /* Build configuration list for PBXNativeTarget "DualStreamKit" */;
+			buildPhases = (
+				C0ECDD3B66971DB2383D5696 /* Sources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = DualStreamKit;
+			productName = DualStreamKit;
+			productReference = BB5C75EAE2400831DB2D97C8 /* libDualStreamKit.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		D233D4F32C2CF6699C1B1735 /* DualStream */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0C957CBBBEC7063C7F40C776 /* Build configuration list for PBXNativeTarget "DualStream" */;
+			buildPhases = (
+				637120AEED1ACE10E4BCA2C8 /* Sources */,
+				E3C131F3C7F3D6054B1C4248 /* Frameworks */,
+				31DAE4ED80C8C734D25019BC /* Resources */,
+				D5C0DE000000000000000031 /* Embed Foundation Extensions */,
+			);
+			buildRules = ();
+			dependencies = (
+				358E7065B6D231D5D9097B16 /* PBXTargetDependency */,
+				D5C0DE000000000000000033 /* PBXTargetDependency */,
+			);
+			name = DualStream;
+			productName = DualStream;
+			productReference = D6F4E47D6F8E9BCB9BE87B58 /* DualStream.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D5C0DE000000000000000032 /* DualStreamWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D5C0DE000000000000000035 /* Build configuration list for PBXNativeTarget "DualStreamWidget" */;
+			buildPhases = (
+				D5C0DE000000000000000029 /* Sources */,
+				D5C0DE000000000000000030 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = DualStreamWidget;
+			productName = DualStreamWidget;
+			productReference = D5C0DE000000000000000027 /* DualStreamWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7840C624B6A2F7BB33435CD7 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 7EF2517A8FE63F4681EC5EEA /* Build configuration list for PBXProject "DualStream" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = fr;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				fr,
+				en,
+				Base,
+			);
+			mainGroup = B9340614599AB78F485950C7;
+			productRefGroup = 2F3A6B1E78F896718625FF06 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D233D4F32C2CF6699C1B1735 /* DualStream */,
+				D5C0DE000000000000000032 /* DualStreamWidget */,
+				B8F554817047AE837B31B881 /* DualStreamKit */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		31DAE4ED80C8C734D25019BC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				84E6A2E8E2D752EDEB4005C7 /* AppIcon.icns in Resources */,
+				A1B2C3D4E5F60718293A4B03 /* Localizable.strings in Resources */,
+				7DC872504CB6A8BBB2659CCC /* AppIcon-Violet.png in Resources */,
+				D5C0DE000000000000000955 /* News-drive.mp4 in Resources */,
+				D5C0DE000000000000000953 /* News-walk.mp4 in Resources */,
+				D5C0DE000000000000000951 /* News-photo.mp4 in Resources */,
+				D5C0DE000000000000000943 /* News-road.jpg in Resources */,
+				D5C0DE000000000000000941 /* News-car.jpg in Resources */,
+				D5C0DE000000000000000939 /* News-walk.jpg in Resources */,
+				D5C0DE000000000000000935 /* News-replay.jpg in Resources */,
+				D5C0DE000000000000000933 /* News-video.jpg in Resources */,
+				D5C0DE000000000000000931 /* News-photo.jpg in Resources */,
+				D189E3CDFD25147BC5092E09 /* Controller-Xbox.png in Resources */,
+				07A452165B3239FE98DA5677 /* Controller-DualShock4-Light.png in Resources */,
+				31AC1B377180CFC991A07D2D /* Controller-DualShock4.png in Resources */,
+				A8776FE3DE96642D4B62E367 /* Controller-DualSense-Light.png in Resources */,
+				9CB92AD4CC1FB134A6428697 /* Controller-DualSense.png in Resources */,
+				0EB251CC05602B190B793532 /* AppIcon-Red.png in Resources */,
+				7B966A27E092E2AB5C554D9E /* AppIcon-Green.png in Resources */,
+				89B517763362600CAE685B44 /* AppIcon-Blue.png in Resources */,
+				09160D0CA4C7408A09717164 /* AppIcon-Amber.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D5C0DE000000000000000030 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5C0DE000000000000000026 /* Localizable.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C0ECDD3B66971DB2383D5696 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1E58868705708F8E8AF8F42E /* DualStreamCrypto.c in Sources */,
+				2860E38D057A81D1B6FA5491 /* ConsoleDiscoveryAndPairing.swift in Sources */,
+				4A9F666C293D437D461BC568 /* DualStreamTypes.swift in Sources */,
+				4F5B5E16DEFAD11F02414007 /* OpusAudioPipeline.swift in Sources */,
+				364E24CF9AAF3916F3BED806 /* PSNCloudService.swift in Sources */,
+				F60C08ADA448633D24C1B2A8 /* PSNHolepunch.swift in Sources */,
+				6EBF8247FFE80A6443290B15 /* PSNRemoteConnection.swift in Sources */,
+				27117DD1AF713B98F1E61EC4 /* RUDPChannel.swift in Sources */,
+				CFBA3980E6DD37B0C1A95898 /* RemotePlaySession.swift in Sources */,
+				9996FBEFDFD6D361DF7384B2 /* RemotePortMap.swift in Sources */,
+				04EE50968B19CA411F695BA0 /* SessionCipher.swift in Sources */,
+				F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in Sources */,
+				9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in Sources */,
+				D61572E6356F7475163F741A /* TelemetryLogger.swift in Sources */,
+				A11CE0000000000000000021 /* PSNSocialService.swift in Sources */,
+				A11CE00000000000000000F3 /* PSNGameStatsService.swift in Sources */,
+				A11CE000000000000000001B /* HapticsRumble.swift in Sources */,
+				1A8024EC6A1611D27C93864B /* UnfairLock.swift in Sources */,
+				4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		637120AEED1ACE10E4BCA2C8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C4EB253452925BF4302871F3 /* AppState.swift in Sources */,
+				EC669367231B1475A7F1F871 /* DualStreamApp.swift in Sources */,
+				9DF03610737C84624338F26A /* GameControllerManager.swift in Sources */,
+				0C54F9A8DC2185116208CA63 /* InputMapping.swift in Sources */,
+				1F8495F1EF76AB6A7ECA0BC3 /* KeyboardMouseMapper.swift in Sources */,
+				C90757560B97AFB474750C3D /* AudioOutputEngine.swift in Sources */,
+				CAF0D93A2E9F24E7A39A5379 /* FrameEnhancer.swift in Sources */,
+				B24D1E16E2423A29A92AE39F /* MicrophoneCaptureEngine.swift in Sources */,
+				42E51A632999DB0ADD5A591F /* ConnectionQualityTester.swift in Sources */,
+				6D2E8F3B0C4A5B7F9E1D2C3B /* NetworkFingerprint.swift in Sources */,
+				BE0126DEACA41A433708033B /* GameProfileMatcher.swift in Sources */,
+				2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in Sources */,
+				7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in Sources */,
+				A11CE00000000000000000E1 /* LatencyProbe.swift in Sources */,
+				A11CE0000000000000000001 /* VSyncClock.swift in Sources */,
+				A11CE0000000000000000011 /* StreamBitrate.swift in Sources */,
+				A11CE000000000000000001D /* SocialStore.swift in Sources */,
+				A11CE000000000000000001F /* SocialView.swift in Sources */,
+				A11CE0000000000000000023 /* HomeView.swift in Sources */,
+				A11CE00000000000000000F1 /* GameConsoleCard.swift in Sources */,
+				A11CE0000000000000000019 /* DualSenseTriggerEffect.swift in Sources */,
+				A11CE0000000000000000017 /* CapturesSettingsView.swift in Sources */,
+				A11CE0000000000000000015 /* BackgroundPresence.swift in Sources */,
+				A11CE0000000000000000013 /* ScreenshotWriter.swift in Sources */,
+				D5C0DE000000000000000929 /* WhatsNewView.swift in Sources */,
+				D5C0DE000000000000000925 /* WidgetBoardFeed.swift in Sources */,
+				D5C0DE000000000000000923 /* AppLink.swift in Sources */,
+				D5C0DE000000000000000920 /* WidgetBoardView.swift in Sources */,
+				D5C0DE000000000000000917 /* WidgetBoard.swift in Sources */,
+				D5C0DE000000000000000915 /* Reconnection.swift in Sources */,
+				D5C0DE000000000000000913 /* GalleryView.swift in Sources */,
+				D5C0DE000000000000000911 /* CaptureLibrary.swift in Sources */,
+				D5C0DE000000000000000E29 /* VideoTracker.swift in Sources */,
+				D5C0DE000000000000000E3B /* WhatsNewEditing.swift in Sources */,
+				D5C0DE000000000000000E37 /* PhotoEditorView.swift in Sources */,
+				D5C0DE000000000000000E35 /* PhotoEditorTools.swift in Sources */,
+				D5C0DE000000000000000E39 /* Watermark.swift in Sources */,
+				D5C0DE000000000000000E33 /* PhotoLab.swift in Sources */,
+				D5C0DE000000000000000E31 /* PhotoEdit.swift in Sources */,
+				D5C0DE000000000000000E27 /* VideoEditorTools.swift in Sources */,
+				D5C0DE000000000000000E25 /* VideoEditorView.swift in Sources */,
+				D5C0DE000000000000000E23 /* VideoExport.swift in Sources */,
+				D5C0DE000000000000000E21 /* VideoEdit.swift in Sources */,
+				D5C0DE000000000000000904 /* GameAlerts.swift in Sources */,
+				D5C0DE000000000000000902 /* ConnectionVerdictView.swift in Sources */,
+				D5C0DE000000000000000002 /* GameRecorder.swift in Sources */,
+				D5C0DE000000000000000004 /* BatterySaver.swift in Sources */,
+				D5C0DE000000000000000006 /* SettingsBackup.swift in Sources */,
+				D5C0DE000000000000000008 /* PlayExtras.swift in Sources */,
+				D5C0DE000000000000000010 /* ShortcutIntents.swift in Sources */,
+				D5C0DE000000000000000012 /* WidgetSnapshot.swift in Sources */,
+				D5C0DE000000000000000015 /* WidgetFeed.swift in Sources */,
+				D5C0DE000000000000000017 /* MiniWindow.swift in Sources */,
+				D5C0DE000000000000000019 /* WidgetStatusView.swift in Sources */,
+				A11CE0000000000000000003 /* BackwardCompatibility.swift in Sources */,
+				211A0B7E849171A7C63BC654 /* VideoRendererView.swift in Sources */,
+				BFABA982C16430991A1B9D47 /* VideoToolboxDecoder.swift in Sources */,
+				44CC335B5D278014BA8AA30A /* ConsoleHost.swift in Sources */,
+				726B022A62C87BCD7C00F272 /* AWDLSuppressor.swift in Sources */,
+				7A509A5DC3A3EC28E1469E0D /* FreeboxClient.swift in Sources */,
+				96DA62EB271B0E4341BBCAD6 /* RemoteAccessHelper.swift in Sources */,
+				4D66EA52CA1AFD49C38063C1 /* SettingsStore.swift in Sources */,
+				82704B33CE3016061EC8C880 /* MacPowerManager.swift in Sources */,
+				71FAA7DAD85B7A88A7047B87 /* UpdateManager.swift in Sources */,
+				7601540267942B2EE56E19EC /* DiscordPresence.swift in Sources */,
+				A1B2C3D4E5F60718293A4B01 /* Localization.swift in Sources */,
+				91809DDA878ED19C42C0BD02 /* ConsolePairingModal.swift in Sources */,
+				5A43E2D0215747BD0346EF2F /* ControlsMappingView.swift in Sources */,
+				8B323245D2140CDD68C360EB /* SpatialControls.swift in Sources */,
+				428244F8256F027DFF154EDD /* ControllerArt.swift in Sources */,
+				1B259889230C60301C3AECBA /* ManualEndpointModal.swift in Sources */,
+				DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in Sources */,
+				1B65767E1D620EDCE2E928DA /* StreamStageView.swift in Sources */,
+				60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D5C0DE000000000000000029 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5C0DE000000000000000013 /* WidgetSnapshot.swift in Sources */,
+				D5C0DE000000000000000020 /* WidgetStatusView.swift in Sources */,
+				D5C0DE000000000000000022 /* DualStreamWidget.swift in Sources */,
+				D5C0DE000000000000000927 /* BoardWidgets.swift in Sources */,
+				D5C0DE000000000000000921 /* WidgetBoardView.swift in Sources */,
+				D5C0DE000000000000000918 /* WidgetBoard.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		358E7065B6D231D5D9097B16 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8F554817047AE837B31B881 /* DualStreamKit */;
+			targetProxy = 00FFE15BEFCB5B94934265CE /* PBXContainerItemProxy */;
+		};
+		D5C0DE000000000000000033 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D5C0DE000000000000000032 /* DualStreamWidget */;
+			targetProxy = D5C0DE000000000000000034 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		A1B2C3D4E5F60718293A4B04 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A1B2C3D4E5F60718293A4B05 /* en */,
+				A1B2C3D4E5F60718293A4B06 /* fr */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		D5C0DE000000000000000025 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D5C0DE000000000000000023 /* en */,
+				D5C0DE000000000000000024 /* fr */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		969595A508627F35A110362C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ENABLE_TESTABILITY = YES;
+				ONLY_ACTIVE_ARCH = YES;
+			};
+			name = Debug;
+		};
+		4C95F91A6D5CD87BB5DB8FDD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				CLANG_ENABLE_MODULES = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				GCC_OPTIMIZATION_LEVEL = 3;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				DEAD_CODE_STRIPPING = YES;
+				DEPLOYMENT_POSTPROCESSING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			};
+			name = Release;
+		};
+		5E094BF5793A87172351472B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
+					"$(inherited)",
+				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_INCLUDE_PATHS = (
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
+					"$(inherited)",
+				);
+			};
+			name = Debug;
+		};
+		098198A7F174C615D07AABA0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
+					"$(inherited)",
+				);
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_INCLUDE_PATHS = (
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
+					"$(inherited)",
+				);
+			};
+			name = Release;
+		};
+		78AFFF9377A855C68F6953B8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = App/DualStream.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("@executable_path/../Frameworks", "$(inherited)");
+				OTHER_LDFLAGS = (
+					"-framework",
+					"AudioToolbox",
+					"-framework",
+					"CoreServices",
+					"-framework",
+					"Security",
+					"-framework",
+					"SystemConfiguration",
+					"-framework",
+					"SwiftUI",
+					"-framework",
+					"AppKit",
+					"-framework",
+					"AVFoundation",
+					"-framework",
+					"CoreMedia",
+					"-framework",
+					"CoreVideo",
+					"-framework",
+					"VideoToolbox",
+					"-framework",
+					"GameController",
+					"-framework",
+					"CoreHaptics",
+					"-framework",
+					"IOKit",
+					"-framework",
+					"UserNotifications",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_INCLUDE_PATHS = (
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
+					"$(inherited)",
+				);
+			};
+			name = Debug;
+		};
+		84929DFA7C8A80615D33E1A3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = App/DualStream.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("@executable_path/../Frameworks", "$(inherited)");
+				OTHER_LDFLAGS = (
+					"-framework",
+					"AudioToolbox",
+					"-framework",
+					"CoreServices",
+					"-framework",
+					"Security",
+					"-framework",
+					"SystemConfiguration",
+					"-framework",
+					"SwiftUI",
+					"-framework",
+					"AppKit",
+					"-framework",
+					"AVFoundation",
+					"-framework",
+					"CoreMedia",
+					"-framework",
+					"CoreVideo",
+					"-framework",
+					"VideoToolbox",
+					"-framework",
+					"GameController",
+					"-framework",
+					"CoreHaptics",
+					"-framework",
+					"IOKit",
+					"-framework",
+					"UserNotifications",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_INCLUDE_PATHS = (
+					"$(SRCROOT)/Sources/DualStreamCrypto/include",
+					"$(inherited)",
+				);
+			};
+			name = Release;
+		};
+		D5C0DE000000000000000036 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widget/DualStreamWidget.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("@executable_path/../Frameworks", "@executable_path/../../../../Frameworks", "$(inherited)");
+				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		D5C0DE000000000000000037 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Widget/DualStreamWidget.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("@executable_path/../Frameworks", "@executable_path/../../../../Frameworks", "$(inherited)");
+				PRODUCT_BUNDLE_IDENTIFIER = com.nadhir.dualstream.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7EF2517A8FE63F4681EC5EEA /* Build configuration list for PBXProject "DualStream" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				969595A508627F35A110362C /* Debug */,
+				4C95F91A6D5CD87BB5DB8FDD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		21E6AAC292E198500DE14190 /* Build configuration list for PBXNativeTarget "DualStreamKit" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5E094BF5793A87172351472B /* Debug */,
+				098198A7F174C615D07AABA0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0C957CBBBEC7063C7F40C776 /* Build configuration list for PBXNativeTarget "DualStream" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				78AFFF9377A855C68F6953B8 /* Debug */,
+				84929DFA7C8A80615D33E1A3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D5C0DE000000000000000035 /* Build configuration list for PBXNativeTarget "DualStreamWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D5C0DE000000000000000036 /* Debug */,
+				D5C0DE000000000000000037 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+	};
+	rootObject = 7840C624B6A2F7BB33435CD7 /* Project object */;
+}
