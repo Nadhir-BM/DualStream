@@ -134,6 +134,8 @@ public final class AppState: ObservableObject {
     /// The Touches page is open (it reads the controller): PS there must not start a game.
     public var isMappingControls = false
     var screenshotInFlight = false
+    /// Counts the screenshots, so that the time limit of one never ends the next.
+    var screenshotNumber = 0
     /// Unplugged with 20 % of charge or less: the picture is lightened (Réglages › Général).
     @Published var isSavingBattery = false
     let batteryMonitor = BatteryMonitor()
@@ -425,7 +427,7 @@ public final class AppState: ObservableObject {
                 micEngine.setPreferredDevice(uid: prefs.microphoneDeviceUID)
                 if isMicEnabled {
                     if !micEngine.restartIfCapturing() {
-                        lastError = L("Aucun microphone d'entrée disponible ou compatible sur ce Mac.")
+                        lastError = L("Aucun micro utilisable sur ce Mac.")
                     }
                     micUsesFallbackDevice = micEngine.isUsingFallbackDevice
                 }
@@ -574,7 +576,7 @@ public final class AppState: ObservableObject {
         if let cached = settings.preferences.psnProfile, cached.avatarURL != nil, cached.checksProfilePicture == true,
            Date().timeIntervalSince(cached.fetchedAt) < 86_400 { return }
         guard let profile = await DSPSNCloudService.fetchProfile(accessToken: accessToken, userIDDecimal: userID) else {
-            telemetryLogger.info("Profil PSN indisponible (pseudo et photo non récupérés)", subsystem: "PSN")
+            telemetryLogger.info("Impossible de récupérer votre pseudo et votre photo PSN", subsystem: "PSN")
             return
         }
         // The account may have been removed or changed while the request was running.
@@ -678,7 +680,7 @@ public final class AppState: ObservableObject {
             return
         }
         guard let paired = card.pairedConsole else {
-            lastError = L("Veuillez d'abord associer cette console avant de la réveiller.")
+            lastError = L("Associez d'abord cette console, puis réveillez-la.")
             return
         }
         guard card.hasReachableHost else {
@@ -879,7 +881,7 @@ public final class AppState: ObservableObject {
     static func wakeFailureMessage(_ outcome: WakeOutcome, name: String, isPS5: Bool) -> String? {
         switch outcome {
         case .awake: return nil
-        case .failed(let detail): return detail.isEmpty ? nil : L("Échec du réveil : %@", detail)
+        case .failed(let detail): return detail.isEmpty ? nil : L("La console ne s'est pas réveillée : %@", detail)
         case .ignored:
             return isPS5
                 ? L("%@ répond, mais refuse de s'allumer. Allumez-la à la main, puis : Paramètres › Système › Économie d'énergie › Fonctions disponibles en mode repos › activez « Rester connecté à Internet » et « Activer l'allumage de la PS5 depuis le réseau ». Si c'est déjà fait, associez-la de nouveau à DualStream.", name)
@@ -921,7 +923,7 @@ public final class AppState: ObservableObject {
                 self.statusMessage = L("%@ est réveillée", card.title)
                 self.refreshPSNCloudConsoles()
             case .failure(let error):
-                self.lastError = L("Échec du réveil : %@", error.localizedDescription)
+                self.lastError = L("La console ne s'est pas réveillée : %@", error.localizedDescription)
                 self.statusMessage = L("Réveil impossible")
             }
         }
@@ -1286,6 +1288,7 @@ public final class AppState: ObservableObject {
         wakeAndPlayTask = nil
         connectionTestTask?.cancel()
         connectionTestTask = nil
+        connectionTestProgress = nil
         pendingConnectionAdvice = nil
 
         // Connection test before the game: by itself on a network not tested yet (local network: console round
@@ -1553,7 +1556,7 @@ public final class AppState: ObservableObject {
         accountIDOverride: Data? = nil
     ) async throws -> DSPairedConsole {
         guard let accountIDBytes = accountIDOverride ?? settings.activeAccountIDBytes else {
-            throw DualStreamError.pairingFailed(L("Compte PSN non configuré. Connectez votre compte PSN dans la barre latérale."))
+            throw DualStreamError.pairingFailed(L("Connectez d'abord votre compte PSN dans la barre latérale."))
         }
         let digits = pinCodeString.filter(\.isNumber)
         guard digits.count == 8, let pinCode = UInt32(digits) else {
@@ -1676,7 +1679,7 @@ public final class AppState: ObservableObject {
                 lastError = L("PS4 hors de votre réseau : connectez votre compte PSN pour joindre votre PS4 principale via Internet, ou, depuis le réseau de la PS4, cliquez sur « Tout configurer automatiquement » pour la joindre par son adresse publique.")
                 return
             }
-            lastError = L("Adresse IP non détectée pour %@ (hors réseau local). Connectez votre compte PSN pour jouer à distance, ou ajoutez son IP manuelle.", card.title)
+            lastError = L("DualStream ne trouve pas %@ sur ce réseau. Connectez votre compte PSN pour jouer à distance, ou ajoutez l'adresse IP de la console.", card.title)
             return
         }
 
@@ -2534,11 +2537,11 @@ public final class AppState: ObservableObject {
                     self.showMicrophoneNotice()
                 case .permissionDenied:
                     self.isMicEnabled = false
-                    self.lastError = L("Autorisation microphone refusée par macOS.")
-                    self.showStreamNotice(L("Micro indisponible : autorisation refusée"), systemImage: "mic.slash.fill")
+                    self.lastError = L("macOS n'a pas autorisé l'accès au micro.")
+                    self.showStreamNotice(L("Micro indisponible : macOS n'a pas donné l'autorisation"), systemImage: "mic.slash.fill")
                 case .hardwareUnavailable:
                     self.isMicEnabled = false
-                    self.lastError = L("Aucun microphone d'entrée disponible ou compatible sur ce Mac.")
+                    self.lastError = L("Aucun micro utilisable sur ce Mac.")
                     self.showStreamNotice(L("Micro indisponible"), systemImage: "mic.slash.fill")
                 }
             }

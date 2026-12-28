@@ -584,7 +584,7 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
-/// Colours of the backdrop, taken from the app icon chosen in Langue & Style.
+/// Colours of the backdrop, taken from the app icon chosen in Langue et style.
 struct BackdropPalette {
     let sky: [Color]
     let glow: Color

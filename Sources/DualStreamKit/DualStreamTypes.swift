@@ -446,14 +446,14 @@ public enum DSSessionTerminationReason: Sendable, Equatable {
         switch self {
         case .userStopped: return DSL("Session arrêtée")
         case .consoleEnteredSleep: return DSL("La console s'est mise en mode repos")
-        case .sessionRefused: return DSL("Connexion refusée par la console (vérifiez que le Remote Play est activé)")
-        case .remotePlayAlreadyInUse: return DSL("Une session Remote Play est déjà active sur cette console")
+        case .sessionRefused: return DSL("La console a refusé la connexion. Vérifiez que la Lecture à distance est activée.")
+        case .remotePlayAlreadyInUse: return DSL("Une partie à distance est déjà en cours sur cette console")
         case .remotePlayCrashedOnConsole: return DSL("Le service Remote Play de la console doit redémarrer")
-        case .protocolVersionMismatch: return DSL("Version du protocole incompatible avec le firmware de la console")
+        case .protocolVersionMismatch: return DSL("Le logiciel de la console n'est pas compatible avec cette version du protocole")
         case .controlChannelFailed: return DSL("Échec du canal de contrôle sécurisé (port TCP 9295)")
-        case .streamTransportDisconnected, .closedByConsole: return DSL("Flux audio/vidéo interrompu par la console")
-        case .pairingFailed: return DSL("Échec de l'association avec la console")
-        case .networkFailure: return DSL("Hôte injoignable sur le réseau")
+        case .streamTransportDisconnected, .closedByConsole: return DSL("La console a coupé l'image et le son")
+        case .pairingFailed: return DSL("La console n'a pas pu être associée")
+        case .networkFailure: return DSL("La console ne répond pas sur le réseau")
         }
     }
 }

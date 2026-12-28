@@ -116,7 +116,7 @@ public struct ConsoleCardModel: Identifiable, Hashable, Sendable {
                 return L("Compte PSN • Jeu à distance")
             }
             if isManual {
-                return L("Hôte manuel")
+                return L("Ajoutée par adresse IP")
             }
             return isPaired ? L("Enregistrée • Hors réseau local") : L("Hors ligne")
         }

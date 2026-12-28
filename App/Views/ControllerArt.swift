@@ -26,7 +26,7 @@ struct ArtRGB: Equatable {
     /// Xbox green, a little brighter than the brand #107C10 so the halo reads on the dark page.
     static let xboxGreen = ArtRGB(r: 40 / 255, g: 180 / 255, b: 40 / 255)
 
-    /// The app's accent colour: the one of the icon chosen in Langue & Style.
+    /// The app's accent colour: the one of the icon chosen in Langue et style.
     static var appAccent: ArtRGB { AppIconStyle.applied.accentRGB }
 
     /// Neutral grey used for the backdrop when the light is switched off.

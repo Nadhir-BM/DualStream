@@ -573,7 +573,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         }
         guard let result else {
             task.cancel()
-            throw DualStreamError.timeout("Délai dépassé lors d'une requête PSN")
+            throw DualStreamError.timeout("PSN n'a pas répondu à temps")
         }
         return result
     }
@@ -764,7 +764,7 @@ final class DSPSNHolepunchSession: NSObject, URLSessionWebSocketDelegate, @unche
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             let remaining = deadline.timeIntervalSinceNow
-            guard remaining > 0 else { throw DualStreamError.timeout("Délai dépassé pendant l'échange avec la console") }
+            guard remaining > 0 else { throw DualStreamError.timeout("La console n'a pas répondu à temps") }
             let notif = try waitForNotification([.sessionMessageCreated], timeout: remaining, what: "un message de la console")
             guard let msg = Self.parseSessionMessage(notif.json) else { continue }
             if msg.action == "TERMINATE" {

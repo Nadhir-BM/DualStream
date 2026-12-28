@@ -33,7 +33,7 @@ public enum AppIconStyle: Int, Codable, CaseIterable, Identifiable, Sendable {
     }
 
     public var subtitle: String {
-        self == Self.defaultStyle ? L("Par défaut") : L("Verre dépoli & halo néon")
+        self == Self.defaultStyle ? L("Par défaut") : L("Verre dépoli et halo néon")
     }
 
     public var resourceName: String {
@@ -118,9 +118,9 @@ public enum MacPerformancePreset: String, Codable, CaseIterable, Identifiable, S
     public var summary: String {
         switch self {
         case .appleSiliconUltraLowLatency:
-            return L("1080p, 22 Mbps (PS4 : 15 Mbps). Bon compromis qualité / stabilité.")
+            return L("1080p, 22 Mbps (PS4 : 15 Mbps). Un bon équilibre entre netteté et stabilité.")
         case .maximumQuality:
-            return L("1080p, 30 Mbps (PS4 : 20 Mbps). Image la plus nette, idéal en Ethernet ou Wi-Fi 6.")
+            return L("1080p, 30 Mbps (PS4 : 20 Mbps). L'image la plus nette, à choisir en Ethernet ou en Wi-Fi 6.")
         case .hdrCinema:
             return L("1080p HDR, 28 Mbps (PS4 : 20 Mbps, sans HDR). Pour les écrans HDR (MacBook Pro XDR…).")
         case .unstableWiFi:

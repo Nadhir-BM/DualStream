@@ -202,6 +202,9 @@ final class GameRecorder: @unchecked Sendable {
     /// Frames not recorded because the encoder was late, since the start.
     var droppedFrames: Int { gate.withLock { $0.dropped } }
 
+    /// Frames handed over and not yet back from the encoder.
+    var waitingFrames: Int { gate.withLock { $0.waiting } }
+
     private func updateGate() {
         let open = keepsReplay || movie != nil || pendingURL != nil
         gate.withLock { $0.isOpen = open }

@@ -94,7 +94,7 @@ public struct ConsolePairingModal: View {
             }
 
             Form {
-                TextField("Adresse IP de la console", text: $hostAddress, prompt: Text("ex. 192.168.1.42 (vide = broadcast LAN)"))
+                TextField("Adresse IP de la console", text: $hostAddress, prompt: Text("ex. 192.168.1.42 (vide : tout le réseau local)"))
                 Picker("Modèle de console", selection: $platform) {
                     Text("PlayStation 5").tag(DSConsolePlatform.ps5)
                     Text("PlayStation 4").tag(DSConsolePlatform.ps4Modern)
@@ -117,7 +117,7 @@ public struct ConsolePairingModal: View {
             .formStyle(.grouped)
 
             if appState.settings.activeAccountIDBytes == nil && otherAccountIDBytes == nil {
-                Label("Aucun Account ID PSN détecté. Connectez d'abord votre compte PSN dans l'onglet « Compte PSN ».", systemImage: "exclamationmark.triangle.fill")
+                Label("DualStream n'a pas encore votre Account ID PSN. Connectez d'abord votre compte dans l'onglet « Compte PSN ».", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .padding(10)

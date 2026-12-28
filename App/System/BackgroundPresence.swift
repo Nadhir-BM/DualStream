@@ -201,6 +201,8 @@ extension AppState {
     func takeScreenshot(ifConfirmed confirmation: Task<Bool, Never>?) {
         guard isStreaming, !screenshotInFlight else { return }
         screenshotInFlight = true
+        screenshotNumber += 1
+        let number = screenshotNumber
         let console = activeConsoleName
         let folder = screenshotFolder
         let renderer = videoRenderer
@@ -223,7 +225,7 @@ extension AppState {
         // A stream sends many frames a second; none in 1.5 s means the picture is frozen.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard let self, self.screenshotInFlight else { return }
+            guard let self, self.screenshotInFlight, self.screenshotNumber == number else { return }
             renderer.cancelFrameCapture()
             self.screenshotInFlight = false
             self.showStreamNotice(L("Capture impossible : aucune image reçue de la console"), systemImage: "camera.badge.exclamationmark")

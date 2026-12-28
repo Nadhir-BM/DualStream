@@ -212,7 +212,7 @@ public struct StreamStageView: View {
                     Button(L("Appliquer et jouer")) { appState.resolveConnectionAdvice(apply: true) }
                     Button(L("Garder mes réglages")) { appState.resolveConnectionAdvice(apply: false) }
                 } message: { advice in
-                    Text(L("%@ Réglages actuels : %@p %@ à %ld Mb/s. Annulable dans Général › Revenir à la configuration précédente.",
+                    Text(L("%@ Vos réglages actuels : %@p %@ à %ld Mb/s. Pour revenir en arrière : Général › Revenir à la configuration précédente.",
                            advice.recommendation.summary, String(advice.current.resolution.dimensions.height),
                            advice.current.frameRate.displayName, Int(advice.current.bitrateKbps / 1000)))
                 }
@@ -603,7 +603,7 @@ public struct StreamStageView: View {
             Text("Scène protégée par la console")
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text("La PlayStation masque temporairement l'affichage vidéo sur cet écran.")
+            Text("La PlayStation cache l'image pour le moment.")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.75))
         }
@@ -646,7 +646,7 @@ public struct StreamStageView: View {
                 .font(.headline)
                 .foregroundStyle(.white)
             if appState.passcodeError {
-                Text("Code incorrect, veuillez réessayer.")
+                Text("Code incorrect. Réessayez.")
                     .font(.caption)
                     .foregroundStyle(.red)
             }

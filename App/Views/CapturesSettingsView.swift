@@ -67,7 +67,7 @@ struct CapturesSettingsView: View {
             } header: {
                 Text("Vidéo")
             } footer: {
-                Text("Pendant le jeu, le bouton Filmer (⇧⌘E) démarre et arrête une vidéo. Le bouton 30 s (⇧⌘K) enregistre ce qui vient de se passer. Les deux gardent le son du jeu. Votre voix s'y ajoute si vous l'avez choisi et si le micro est activé dans le jeu ; micro coupé, rien n'est enregistré. Comptez environ 180 Mo par minute en 1080p 60 FPS. Les 30 dernières secondes occupent environ 100 Mo de mémoire pendant le jeu.")
+                Text("Pendant le jeu, le bouton Filmer (⇧⌘E) démarre et arrête une vidéo. Le bouton 30 s (⇧⌘K) enregistre ce qui vient de se passer. Les deux gardent le son du jeu. Votre voix s'y ajoute si vous l'avez choisi et si le micro est activé dans le jeu. S'il est coupé, votre voix n'est pas enregistrée. Comptez environ 180 Mo par minute en 1080p 60 FPS. Les 30 dernières secondes occupent environ 100 Mo de mémoire pendant le jeu.")
             }
         }
         .formStyle(.grouped)

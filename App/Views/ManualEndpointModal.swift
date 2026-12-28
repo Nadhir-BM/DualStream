@@ -22,9 +22,9 @@ public struct ManualEndpointModal: View {
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Ajouter un hôte manuel")
+                    Text("Ajouter une console par son adresse")
                         .font(.title3.weight(.semibold))
-                    Text("Utile pour les sous-réseaux distincts, VPN ou accès distant par IP fixe.")
+                    Text("Pour une console qui est sur un autre réseau, derrière un VPN, ou qui a une adresse IP fixe.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

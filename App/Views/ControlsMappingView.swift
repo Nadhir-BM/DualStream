@@ -368,7 +368,7 @@ private struct ControlsMappingScreen: View {
         .confirmationDialog(L("Restaurer tous les profils par défaut ?"), isPresented: $confirmRestoreAll) {
             Button(L("Restaurer"), role: .destructive) { restoreAll() }
         } message: {
-            Text("Les profils intégrés retrouvent leurs touches d'origine. Vos propres profils sont conservés.")
+            Text("Les profils intégrés retrouvent leurs touches d'origine. Vous gardez vos propres profils.")
         }
     }
 
@@ -703,7 +703,7 @@ private struct ControlsMappingScreen: View {
         } header: {
             Text("Profils par jeu")
         } footer: {
-            Text("DualStream se fie au jeu que la console indique sur le réseau local (pas en jeu à distance par Internet). Le profil change quand la console a signalé le jeu deux fois de suite (≈ 5 s), et une seule fois par jeu. Si vous choisissez un profil à la main pendant la partie, il est gardé. Sans association, ou sur l'écran d'accueil, le profil actuel reste en place. Les profils ne sont jamais modifiés ni supprimés.")
+            Text("C'est la console qui indique le jeu en cours, et seulement sur le réseau local (pas à distance par Internet). Le profil change quand elle a signalé le jeu deux fois de suite, soit environ 5 secondes, et une seule fois par jeu. Si vous choisissez un autre profil pendant la partie, DualStream le garde. Sur l'écran d'accueil, ou pour un jeu sans profil associé, rien ne change. Vos profils ne sont jamais modifiés ni supprimés.")
         }
     }
 
@@ -953,9 +953,9 @@ private struct ControlsMappingScreen: View {
             Toggle(L("Inverser l'axe horizontal"), isOn: mouseBinding(\.invertX))
             Toggle(L("Inverser l'axe vertical"), isOn: mouseBinding(\.invertY))
         } header: {
-            Text("Souris — réglages avancés")
+            Text("Souris : réglages avancés")
         } footer: {
-            Text("La zone morte compensée envoie tout de suite un petit mouvement du stick, pour franchir la zone morte du jeu. L'accélération rend les gestes rapides plus amples ; le lissage adoucit la caméra au prix d'un léger délai.")
+            Text("La zone morte compensée envoie tout de suite un petit mouvement du stick, pour franchir la zone morte du jeu. L'accélération rend les gestes rapides plus amples. Le lissage adoucit la caméra, mais ajoute un petit retard.")
         }
     }
 

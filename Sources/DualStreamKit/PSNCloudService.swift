@@ -263,7 +263,7 @@ public enum DSPSNCloudService {
             throw DualStreamError.networkFailure("Réponse réseau invalide lors du renouvellement PSN")
         }
         if http.statusCode == 400 || http.statusCode == 401 || http.statusCode == 403 {
-            throw DualStreamError.authenticationFailed("Session PSN expirée, veuillez vous reconnecter")
+            throw DualStreamError.authenticationFailed("Votre session PSN a expiré. Reconnectez-vous.")
         }
         guard (200...299).contains(http.statusCode),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],

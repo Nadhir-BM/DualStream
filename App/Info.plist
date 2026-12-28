@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.9</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>DSDiscordApplicationID</key>
 	<string>1580920722556067872</string>
 	<key>CFBundleURLTypes</key>
@@ -60,6 +60,6 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>DualStream recherche vos consoles PS4 et PS5 sur le réseau local.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>DualStream a besoin du micro pour le chat vocal PlayStation en Remote Play.</string>
+	<string>DualStream a besoin du micro pour le chat vocal PlayStation en Remote Play, et pour ajouter votre voix à vos vidéos.</string>
 </dict>
 </plist>

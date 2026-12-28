@@ -1,16 +1,20 @@
 import AVFoundation
 import SwiftUI
 
-/// Presentation of a new version, shown once to those who update: captures and widgets of the 1.0.9.
+/// Presentation of a new version, shown once to those who update: the editors of its
+/// second build, then the captures and widgets of the first one.
 enum WhatsNew {
     /// Version these pages talk about.
-    static let version = "1.0.9"
-    private static let key = "DualStreamPresentedVersion"
+    static let version = "1.0.9", build = 2
+    private static let key = "DualStreamPresentedVersion", buildKey = "DualStreamPresentedBuild"
 
     /// Someone who updates sees it at the first launch; a new user does not: everything is new to them.
-    static func isDue(hadSettings: Bool, presented: String?, installed: String) -> Bool {
-        hadSettings && !UpdateManager.isRemoteVersionNewer(version, than: installed)
-            && (presented.map { UpdateManager.isRemoteVersionNewer(version, than: $0) } ?? true)
+    static func isDue(hadSettings: Bool, presented: (version: String, build: Int)?, installed: (version: String, build: Int)) -> Bool {
+        /// These pages are newer than `other`.
+        func isNewer(than other: (version: String, build: Int)) -> Bool {
+            UpdateManager.isRemoteVersionNewer(version, than: other.version) || (!UpdateManager.isRemoteVersionNewer(other.version, than: version) && build > other.build)
+        }
+        return hadSettings && !isNewer(than: installed) && (presented.map(isNewer) ?? true)
     }
 
     /// A copy started for a test has its own settings: nothing is noted for the real one.
@@ -18,19 +22,28 @@ enum WhatsNew {
 
     @MainActor static func isDue(_ settings: SettingsStore) -> Bool {
         guard settings.hadSettings else { markPresented(); return false }
-        return isDue(hadSettings: true, presented: isTest ? nil : UserDefaults.standard.string(forKey: key), installed: UpdateManager.shared.currentAppVersion)
+        // The first build noted its version only.
+        let seen = isTest ? nil : UserDefaults.standard.string(forKey: key).map { (version: $0, build: UserDefaults.standard.object(forKey: buildKey) as? Int ?? 1) }
+        return isDue(hadSettings: true, presented: seen, installed: (UpdateManager.shared.currentAppVersion, UpdateManager.shared.currentAppBuild))
     }
 
     static func markPresented() {
-        if !isTest { UserDefaults.standard.set(version, forKey: key) }
+        guard !isTest else { return }
+        UserDefaults.standard.set(version, forKey: key)
+        UserDefaults.standard.set(build, forKey: buildKey)
     }
 
     enum Page: Int, CaseIterable, Identifiable {
-        case photo, video, replay, gallery, widgets
+        case editPhoto, editVideo, photo, video, replay, gallery, widgets
         var id: Int { rawValue }
+
+        /// What it came with.
+        var release: String { self == .editPhoto || self == .editVideo ? "\(WhatsNew.version) - Build \(WhatsNew.build)" : WhatsNew.version }
 
         var title: String {
             switch self {
+            case .editPhoto: return L("Retouchez vos photos")
+            case .editVideo: return L("Montez vos vidéos")
             case .photo: return L("Prenez une photo")
             case .video: return L("Filmez votre partie")
             case .replay: return L("Gardez les 30 dernières secondes")
@@ -41,10 +54,12 @@ enum WhatsNew {
 
         func text(photoShortcut: String) -> String {
             switch self {
+            case .editPhoto: return L("Changez les couleurs, ajoutez un texte ou un sticker, cachez un pseudo. Ouvrez une photo dans la Galerie, puis cliquez sur Modifier. Votre photo d'origine ne change pas.")
+            case .editVideo: return L("Gardez le meilleur moment, accélérez-le, mettez une musique ou passez en vertical pour votre téléphone. Ouvrez une vidéo dans la Galerie, puis cliquez sur Modifier.")
             case .photo: return L("Pendant le jeu, appuyez brièvement sur Create (Share sur PS4) ou faites %@. L'image est rangée dans le dossier de votre console.", photoShortcut)
-            case .video: return L("Pendant le jeu, le bouton Filmer (⇧⌘E) démarre la vidéo. Refaites-le pour l'arrêter. Le son du jeu est gardé.")
+            case .video: return L("Pendant le jeu, le bouton Filmer (⇧⌘E) démarre la vidéo. Appuyez encore pour l'arrêter. Le son du jeu est enregistré aussi.")
             case .replay: return L("Une belle action ? Appuyez deux fois sur Create ou faites ⇧⌘K. L'option doit être activée avant l'action. Elle prend environ 100 Mo de mémoire pendant le jeu.")
-            case .gallery: return L("La page Galerie regroupe vos captures. Vous pouvez y raccourcir une vidéo ou la passer en vertical pour votre téléphone.")
+            case .gallery: return L("La page Galerie regroupe vos photos et vos vidéos. C'est là que vous pouvez les revoir, les modifier ou les supprimer.")
             case .widgets: return L("Dernier jeu, trophées, amis, captures, consoles ou batterie de la manette : faites un clic droit sur le bureau, puis « Modifier les widgets ».")
             }
         }
@@ -151,12 +166,14 @@ struct NewsQuietButton: View {
     }
 }
 
-/// Five pages over the blurred window.
+/// The pages, over the blurred window.
 struct WhatsNewView: View {
     let photoShortcut: String
     @Binding var keepsReplay: Bool
     let onClose: () -> Void
-    @State var page: WhatsNew.Page = .photo
+    @State var page: WhatsNew.Page = .editPhoto
+    /// The pages on screen just before this one, the latest first.
+    @State private var trail: [WhatsNew.Page] = []
     @State private var pictures: [String: CGImage] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -179,12 +196,11 @@ struct WhatsNewView: View {
             }
         } picture: { size in
             ZStack {
-                // Like a stack of cards: the next one slides over, the previous one is found again below.
+                // Like a stack of cards: the next one slides over, the previous one sinks and is found again below.
                 // Every page keeps its own side, so going back is always the reverse of going on.
                 ForEach(WhatsNew.Page.allCases) { p in
                     WhatsNewPicture(page: p, isCurrent: p == page, pictures: pictures, size: size)
-                        .offset(x: reduceMotion ? 0 : side(p) > 0 ? size.width + 40 : side(p) < 0 ? -size.width * 0.3 : 0)
-                        .opacity(side(p) < 0 || (reduceMotion && side(p) > 0) ? 0 : 1)
+                        .modifier(NewsCard(place: Double(side(p)), width: size.width + 40, isDrawn: isDrawn(p), fades: reduceMotion))
                         .zIndex(Double(p.rawValue))
                 }
             }
@@ -203,6 +219,14 @@ struct WhatsNewView: View {
 
     /// -1 for the pages already seen, 1 for the next ones.
     private func side(_ p: WhatsNew.Page) -> Int { (p.rawValue - page.rawValue).signum() }
+
+    /// With a jump from the dots, the pages in between stay out of it.
+    private func isDrawn(_ p: WhatsNew.Page) -> Bool {
+        guard p != page, p != trail.first else { return true }
+        // Two quick steps: the first card is still sinking while the third one comes.
+        guard trail.count > 1, p == trail[1] else { return false }
+        return side(p) == (p.rawValue - trail[0].rawValue).signum()
+    }
 
     private var dots: some View {
         HStack(spacing: 7) {
@@ -231,7 +255,39 @@ struct WhatsNewView: View {
 
     private func go(to next: WhatsNew.Page) {
         guard next != page else { return }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.6, dampingFraction: 0.88)) { page = next }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.52, dampingFraction: 0.96)) {
+            trail = [page] + trail.prefix(1)
+            page = next
+        }
+    }
+}
+
+/// A picture in the stack. 1: past the right edge, 0: on screen, -1: under the next one.
+private struct NewsCard: ViewModifier, Animatable {
+    var place: Double
+    let width: CGFloat
+    let isDrawn: Bool
+    /// Reduced motion: nothing moves.
+    let fades: Bool
+    var animatableData: Double { get { place } set { place = newValue } }
+
+    func body(content: Content) -> some View {
+        let coming = fades ? 0 : max(0, place), under = fades ? 0 : max(0, -place)
+        /// Square at rest: the frame of the page has its own corners.
+        let edge = min(1, coming * 8)
+        content
+            .opacity(isDrawn || fades ? 1 : 0).animation(nil, value: isDrawn)
+            // It moves less than its frame: the picture is uncovered rather than pushed.
+            .offset(x: -coming * width * 0.35)
+            .overlay(Color.black.opacity(under * 0.6))
+            .clipShape(RoundedRectangle(cornerRadius: 22 * max(edge, min(1, under * 8))))
+            .background(alignment: .leading) {
+                LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 60).offset(x: -44).opacity(isDrawn ? edge : 0)
+            }
+            .scaleEffect(1 - under * 0.07)
+            .offset(x: coming * (width + 44) - under * width * 0.16)
+            .opacity(fades ? 1 - min(1, abs(place)) : 1)
     }
 }
 
@@ -247,7 +303,7 @@ struct WhatsNewWords: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: L("Nouveau dans la %@", WhatsNew.version)).font(.system(size: 15)).modifier(arrival(0))
+            Text(verbatim: L("Nouveau dans la %@", page.release)).font(.system(size: 15)).modifier(arrival(0))
             Text(verbatim: page.title).font(.system(size: titleSize, weight: .bold)).tracking(-0.6)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
                 .accessibilityAddTraits(.isHeader).modifier(arrival(1))
@@ -260,15 +316,15 @@ struct WhatsNewWords: View {
     }
 
     private func arrival(_ i: Int) -> Arrival {
-        Arrival(side: side, distance: reduceMotion ? 0 : 60, delay: reduceMotion || side != 0 ? 0 : 0.1 + Double(i) * 0.07)
+        Arrival(side: side, distance: reduceMotion ? 0 : 34, blur: reduceMotion ? 0 : 7, delay: reduceMotion || side != 0 ? 0 : 0.09 + Double(i) * 0.05)
     }
 
     /// The words leave at once, and arrive line by line.
     private struct Arrival: ViewModifier {
-        let side: Int, distance: CGFloat, delay: Double
+        let side: Int, distance: CGFloat, blur: CGFloat, delay: Double
         func body(content: Content) -> some View {
-            content.offset(x: CGFloat(side) * distance).opacity(side == 0 ? 1 : 0)
-                .animation(side == 0 ? .spring(response: 0.55, dampingFraction: 0.85).delay(delay) : .easeOut(duration: 0.18), value: side)
+            content.blur(radius: side == 0 ? 0 : blur).offset(x: CGFloat(side) * distance).opacity(side == 0 ? 1 : 0)
+                .animation(side == 0 ? .spring(response: 0.46, dampingFraction: 0.95).delay(delay) : .easeOut(duration: 0.18), value: side)
         }
     }
 
@@ -302,6 +358,11 @@ private struct WhatsNewPicture: View {
     var body: some View {
         Group {
             switch page {
+            case .editPhoto: NewsPhotoEditing(picture: pictures["News-photo"], isCurrent: isCurrent, size: size)
+            case .editVideo:
+                NewsVideoEditing(pictures: ["News-video", "News-car", "News-walk", "News-replay"].compactMap { pictures[$0] }, isCurrent: isCurrent, size: size) {
+                    image("News-video").overlay { if !reduceMotion { NewsClip(name: "News-walk", isPlaying: isCurrent, loops: true) } }
+                }
             case .photo: photo
             case .video: video
             case .replay: replay
@@ -322,6 +383,9 @@ private struct WhatsNewPicture: View {
                 return
             }
             guard !isOn else { return }
+            // The card is well on its way before its scene begins.
+            if !reduceMotion { try? await Task.sleep(nanoseconds: 120_000_000) }
+            guard !Task.isCancelled else { return }
             start = Date()
             isOn = true
             guard !reduceMotion else { isFilled = true; isShot = true; return }
@@ -409,7 +473,8 @@ private struct WhatsNewPicture: View {
     }
 
     private func tile(_ name: String, _ i: Int) -> some View {
-        image(name).scaleEffect(isOn ? 1 : 0.7).opacity(isOn ? 1 : 0).animation(pop(0.2 + Double(i) * 0.09), value: isOn)
+        // Already there while the card slides: an empty one would come in otherwise.
+        image(name).clipShape(RoundedRectangle(cornerRadius: isOn ? 0 : 14)).scaleEffect(isOn ? 1 : 0.84).animation(pop(Double(i) * 0.07), value: isOn)
     }
 
     // MARK: Widgets, with the covers of games

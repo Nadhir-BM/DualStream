@@ -528,7 +528,7 @@ public final class DSTakionTransport: @unchecked Sendable {
     }
 
     @inline(__always)
-    private func recordVideoPacketSequence(_ seq: UInt16, byteCount: Int = 0) {
+    func recordVideoPacketSequence(_ seq: UInt16, byteCount: Int = 0) {
         congestionLock.lock()
         defer { congestionLock.unlock() }
 
@@ -537,7 +537,8 @@ public final class DSTakionTransport: @unchecked Sendable {
         if !packetWindowInitialized {
             packetWindowInitialized = true
             highestVideoPacketSeq = seq
-            slidingReceivedBitmap = (1, 0, 0, 0)
+            // Nothing is missing before the first packet: an empty window counted 255 lost packets at each start.
+            slidingReceivedBitmap = (.max, .max, .max, .max)
             intervalReceivedCount &+= 1
             return
         }

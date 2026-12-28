@@ -78,4 +78,31 @@ final class PresenterStressTests: XCTestCase {
         run(600)
         XCTAssertLessThan(AppState.physicalFootprintMB() - before, 20, "MB after 600 more frames")
     }
+
+    /// Reconnections while pictures are being drawn. Most useful with `swift test --sanitize=thread`.
+    func testResetWhileDrawing() throws {
+        guard !NSScreen.screens.isEmpty, let presenter = MetalVideoPresenter() else { throw XCTSkip("no screen or no Metal") }
+        let layer = CAMetalLayer()
+        layer.drawableSize = CGSize(width: 640, height: 360)
+        presenter.streamFPS = 60
+        presenter.screenMaxFPS = 60
+        presenter.attach(layer: layer)
+        let frames = (0..<4).map { frame(640, 360, $0) }, done = DispatchGroup(), end = Date().addingTimeInterval(3)
+        var drawn = 0
+        DispatchQueue.global(qos: .userInteractive).async(group: done) {
+            var n = 0
+            while Date() < end { presenter.submit(frames[n % 4], slots: 1); n += 1; usleep(8_000) }
+        }
+        DispatchQueue.global().async(group: done) {
+            var n = 0
+            while Date() < end { usleep(300); n += 1; if n % 100 == 0 { presenter.reset() } else { presenter.releaseGPUResources() } }
+        }
+        while done.wait(timeout: .now()) != .success {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            if presenter.diagnostics.outputWidth > 0 { drawn += 1 }
+        }
+        presenter.stopDisplayLink()
+        presenter.releaseGPUResources()
+        XCTAssertGreaterThan(drawn, 0, "pictures were drawn during the test")
+    }
 }

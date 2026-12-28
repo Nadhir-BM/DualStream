@@ -109,6 +109,44 @@ final class NetworkRobustnessTests: XCTestCase {
         }
     }
 
+    /// A stream without any loss reports none, from its very first packet, and a real loss still counts.
+    func testLossCounterStartsClean() {
+        let transport = DSTakionTransport(protocolVersion: 12, hostAddress: "127.0.0.1", port: 9296, expectCrypto: false)
+        for first in [UInt16(0), 500, 65_400] {
+            let stream = DSTakionTransport(protocolVersion: 12, hostAddress: "127.0.0.1", port: 9296, expectCrypto: false)
+            for i in 0..<2_000 { stream.recordVideoPacketSequence(first &+ UInt16(i), byteCount: 100) }
+            let c = stream.drainCongestionCountersWithBytes()
+            XCTAssertEqual(c.lost, 0, "from \(first)")
+            XCTAssertEqual(c.received, 2_000)
+        }
+        // 1 packet out of 100 missing, two others swapped, then a gap wider than the window.
+        for i in 0..<1_000 where i % 100 != 50 { transport.recordVideoPacketSequence(UInt16(i % 100 == 10 ? i + 1 : i % 100 == 11 ? i - 1 : i)) }
+        for i in 1_400..<2_000 { transport.recordVideoPacketSequence(UInt16(i)) }
+        let c = transport.drainCongestionCountersWithBytes()
+        XCTAssertEqual(c.received, 990 + 600)
+        XCTAssertEqual(c.lost, 10 + 400)
+    }
+
+    /// The control channel of a finished session leaves memory.
+    func testControlChannelIsReleased() async throws {
+        let key = Data(repeating: 1, count: 16)
+        let session = DSRemotePlaySession(configuration: DSSessionConfiguration(
+            platform: .ps5, hostAddress: "127.0.0.1", registKey: key, morningKey: key,
+            videoProfile: DSVideoEncodingProfile(resolution: .p720, frameRate: .fps60, bitrateKbps: 10_000, codec: .avc)))
+        let cipher = try DSHandshakeCipher(authPlatform: .ps5, nonce: key, morningKey: key)
+        let connecting = Task { try await session.connectControlChannelAndAwaitSessionKey(cipher: cipher, internet: nil) }
+        weak var channel: DSControlChannel?
+        for _ in 0..<100 where channel == nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            channel = session.openControlChannel
+        }
+        XCTAssertNotNil(channel)
+        session.stop()
+        _ = try? await connecting.value
+        for _ in 0..<200 where channel != nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertNil(channel)
+    }
+
     /// A console that is not here must not keep the Mac searching the whole network every few seconds.
     func testNetworkSearchSlowsDown() {
         XCTAssertEqual(DSConsoleBeaconScanner.sweepInterval(after: 0), 2)

@@ -101,6 +101,17 @@
 		D5C0DE000000000000000902 /* ConnectionVerdictView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000901 /* ConnectionVerdictView.swift */; };
 		D5C0DE000000000000000904 /* GameAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000903 /* GameAlerts.swift */; };
 		D5C0DE000000000000000911 /* CaptureLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000910 /* CaptureLibrary.swift */; };
+		D5C0DE000000000000000E29 /* VideoTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E28 /* VideoTracker.swift */; };
+		D5C0DE000000000000000E3B /* WhatsNewEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E3A /* WhatsNewEditing.swift */; };
+		D5C0DE000000000000000E37 /* PhotoEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E36 /* PhotoEditorView.swift */; };
+		D5C0DE000000000000000E35 /* PhotoEditorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E34 /* PhotoEditorTools.swift */; };
+		D5C0DE000000000000000E39 /* Watermark.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E38 /* Watermark.swift */; };
+		D5C0DE000000000000000E33 /* PhotoLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E32 /* PhotoLab.swift */; };
+		D5C0DE000000000000000E31 /* PhotoEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E30 /* PhotoEdit.swift */; };
+		D5C0DE000000000000000E27 /* VideoEditorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E26 /* VideoEditorTools.swift */; };
+		D5C0DE000000000000000E25 /* VideoEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E24 /* VideoEditorView.swift */; };
+		D5C0DE000000000000000E23 /* VideoExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E22 /* VideoExport.swift */; };
+		D5C0DE000000000000000E21 /* VideoEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E20 /* VideoEdit.swift */; };
 		D5C0DE000000000000000913 /* GalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000912 /* GalleryView.swift */; };
 		D5C0DE000000000000000915 /* Reconnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000914 /* Reconnection.swift */; };
 		D5C0DE000000000000000917 /* WidgetBoard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000916 /* WidgetBoard.swift */; };
@@ -261,6 +272,17 @@
 		D5C0DE000000000000000901 /* ConnectionVerdictView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ConnectionVerdictView.swift"; path = "App/Views/ConnectionVerdictView.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000903 /* GameAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameAlerts.swift"; path = "App/System/GameAlerts.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000910 /* CaptureLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CaptureLibrary.swift"; path = "App/Media/CaptureLibrary.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E28 /* VideoTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoTracker.swift"; path = "App/Media/VideoTracker.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E3A /* WhatsNewEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WhatsNewEditing.swift"; path = "App/Views/WhatsNewEditing.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E36 /* PhotoEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEditorView.swift"; path = "App/Views/PhotoEditorView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E34 /* PhotoEditorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEditorTools.swift"; path = "App/Views/PhotoEditorTools.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E38 /* Watermark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Watermark.swift"; path = "App/Media/Watermark.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E32 /* PhotoLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoLab.swift"; path = "App/Media/PhotoLab.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E30 /* PhotoEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEdit.swift"; path = "App/Media/PhotoEdit.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E26 /* VideoEditorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoEditorTools.swift"; path = "App/Views/VideoEditorTools.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E24 /* VideoEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoEditorView.swift"; path = "App/Views/VideoEditorView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E22 /* VideoExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoExport.swift"; path = "App/Media/VideoExport.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000E20 /* VideoEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoEdit.swift"; path = "App/Media/VideoEdit.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000912 /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GalleryView.swift"; path = "App/Views/GalleryView.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000914 /* Reconnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Reconnection.swift"; path = "App/System/Reconnection.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000916 /* WidgetBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetBoard.swift"; path = "App/System/WidgetBoard.swift"; sourceTree = "<group>"; };
@@ -347,6 +369,17 @@
 				D5C0DE000000000000000914 /* Reconnection.swift */,
 				D5C0DE000000000000000912 /* GalleryView.swift */,
 				D5C0DE000000000000000910 /* CaptureLibrary.swift */,
+				D5C0DE000000000000000E28 /* VideoTracker.swift */,
+				D5C0DE000000000000000E3A /* WhatsNewEditing.swift */,
+				D5C0DE000000000000000E36 /* PhotoEditorView.swift */,
+				D5C0DE000000000000000E34 /* PhotoEditorTools.swift */,
+				D5C0DE000000000000000E38 /* Watermark.swift */,
+				D5C0DE000000000000000E32 /* PhotoLab.swift */,
+				D5C0DE000000000000000E30 /* PhotoEdit.swift */,
+				D5C0DE000000000000000E26 /* VideoEditorTools.swift */,
+				D5C0DE000000000000000E24 /* VideoEditorView.swift */,
+				D5C0DE000000000000000E22 /* VideoExport.swift */,
+				D5C0DE000000000000000E20 /* VideoEdit.swift */,
 				D5C0DE000000000000000903 /* GameAlerts.swift */,
 				D5C0DE000000000000000901 /* ConnectionVerdictView.swift */,
 				D5C0DE000000000000000001 /* GameRecorder.swift */,
@@ -659,6 +692,17 @@
 				D5C0DE000000000000000915 /* Reconnection.swift in Sources */,
 				D5C0DE000000000000000913 /* GalleryView.swift in Sources */,
 				D5C0DE000000000000000911 /* CaptureLibrary.swift in Sources */,
+				D5C0DE000000000000000E29 /* VideoTracker.swift in Sources */,
+				D5C0DE000000000000000E3B /* WhatsNewEditing.swift in Sources */,
+				D5C0DE000000000000000E37 /* PhotoEditorView.swift in Sources */,
+				D5C0DE000000000000000E35 /* PhotoEditorTools.swift in Sources */,
+				D5C0DE000000000000000E39 /* Watermark.swift in Sources */,
+				D5C0DE000000000000000E33 /* PhotoLab.swift in Sources */,
+				D5C0DE000000000000000E31 /* PhotoEdit.swift in Sources */,
+				D5C0DE000000000000000E27 /* VideoEditorTools.swift in Sources */,
+				D5C0DE000000000000000E25 /* VideoEditorView.swift in Sources */,
+				D5C0DE000000000000000E23 /* VideoExport.swift in Sources */,
+				D5C0DE000000000000000E21 /* VideoEdit.swift in Sources */,
 				D5C0DE000000000000000904 /* GameAlerts.swift in Sources */,
 				D5C0DE000000000000000902 /* ConnectionVerdictView.swift in Sources */,
 				D5C0DE000000000000000002 /* GameRecorder.swift in Sources */,

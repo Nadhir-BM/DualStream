@@ -356,11 +356,15 @@ final class PlayExtrasTests: XCTestCase {
     }
 
     func testThePresentationComesOnceAfterAnUpdate() throws {
-        XCTAssertTrue(WhatsNew.isDue(hadSettings: true, presented: nil, installed: "1.0.9"), "from 1.0.8, which noted nothing")
-        XCTAssertFalse(WhatsNew.isDue(hadSettings: true, presented: "1.0.9", installed: "1.0.9"), "once")
-        XCTAssertFalse(WhatsNew.isDue(hadSettings: false, presented: nil, installed: "1.0.9"), "new user")
-        XCTAssertFalse(WhatsNew.isDue(hadSettings: true, presented: nil, installed: "1.0.8"))
-        XCTAssertTrue(WhatsNew.isDue(hadSettings: true, presented: nil, installed: "1.0.10"), "a version was skipped")
+        XCTAssertTrue(WhatsNew.isDue(hadSettings: true, presented: nil, installed: ("1.0.9", 2)), "from 1.0.8, which noted nothing")
+        XCTAssertTrue(WhatsNew.isDue(hadSettings: true, presented: ("1.0.9", 1), installed: ("1.0.9", 2)), "from the first build, already presented")
+        XCTAssertFalse(WhatsNew.isDue(hadSettings: true, presented: ("1.0.9", 2), installed: ("1.0.9", 2)), "once")
+        XCTAssertFalse(WhatsNew.isDue(hadSettings: true, presented: ("1.0.9", 2), installed: ("1.0.10", 1)), "seen in the version before")
+        XCTAssertFalse(WhatsNew.isDue(hadSettings: false, presented: nil, installed: ("1.0.9", 2)), "new user")
+        XCTAssertFalse(WhatsNew.isDue(hadSettings: true, presented: nil, installed: ("1.0.8", 3)))
+        XCTAssertFalse(WhatsNew.isDue(hadSettings: true, presented: nil, installed: ("1.0.9", 1)))
+        XCTAssertTrue(WhatsNew.isDue(hadSettings: true, presented: nil, installed: ("1.0.10", 1)), "a version was skipped")
+        XCTAssertEqual(WhatsNew.Page.allCases.prefix(2), [.editPhoto, .editVideo], "the newest first")
         let folder = dir.appendingPathComponent("neuf")
         XCTAssertFalse(SettingsStore(directory: folder, useUserDefaults: false).hadSettings)
         XCTAssertTrue(SettingsStore(directory: folder, useUserDefaults: false).hadSettings)
@@ -601,5 +605,38 @@ final class PlayExtrasTests: XCTestCase {
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out).appendingPathComponent("widget.png"))
+    }
+
+    /// "Jouer" pressed during the connection test of Réglages › Réseau: the test stops, and its button works again.
+    /// DS_SETTINGS_DIR (an empty folder) keeps the user's own settings out of it.
+    func testPlayingEndsTheConnectionTest() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["DS_SETTINGS_DIR"], !folder.isEmpty else { throw XCTSkip("set DS_SETTINGS_DIR") }
+        UserDefaults.standard.register(defaults: ["DualStreamAutoCheckUpdates": false])
+        let app = AppState(), card = card("127.0.0.1")
+        app.runConnectionTest(card: card, includeInternet: false)
+        XCTAssertTrue(app.isTestingConnection)
+        app.play(card)
+        XCTAssertFalse(app.isTestingConnection)
+        app.disconnect()
+    }
+
+    /// A second screenshot soon after the first one has its own 1.5 s to get a picture.
+    /// DS_SETTINGS_DIR (an empty folder) keeps the user's own settings out of it.
+    func testScreenshotsCloseTogether() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["DS_SETTINGS_DIR"], !folder.isEmpty else { throw XCTSkip("set DS_SETTINGS_DIR") }
+        UserDefaults.standard.register(defaults: ["DualStreamAutoCheckUpdates": false])
+        let app = AppState()
+        app.isStreaming = true
+        app.takeScreenshot()
+        app.screenshotInFlight = false // the first one is saved
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        app.takeScreenshot()
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertTrue(app.screenshotInFlight, "still waiting for its picture")
+        XCTAssertNil(app.streamNotice)
+        try await Task.sleep(nanoseconds: 1_200_000_000)
+        XCTAssertFalse(app.screenshotInFlight, "no picture came")
+        XCTAssertNotNil(app.streamNotice)
+        app.isStreaming = false
     }
 }

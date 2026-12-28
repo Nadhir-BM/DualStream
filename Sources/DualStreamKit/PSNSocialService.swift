@@ -138,7 +138,7 @@ public enum DSPSNSocialService {
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if [400, 401, 403].contains(status) {
-            throw DualStreamError.authenticationFailed("Session PSN expirée, veuillez vous reconnecter")
+            throw DualStreamError.authenticationFailed("Votre session PSN a expiré. Reconnectez-vous.")
         }
         guard status == 200, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let access = json["access_token"] as? String,
@@ -230,7 +230,7 @@ public enum DSPSNSocialService {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch status {
         case 200...299: break
-        case 401: throw DualStreamError.authenticationFailed("Session PSN expirée, veuillez vous reconnecter")
+        case 401: throw DualStreamError.authenticationFailed("Votre session PSN a expiré. Reconnectez-vous.")
         case 403: throw DualStreamError.networkFailure("PlayStation refuse l'accès à ces données (HTTP 403)")
         case 429: throw DualStreamError.networkFailure("Trop de demandes à PlayStation, réessayez dans quelques minutes")
         default: throw DualStreamError.networkFailure(DSLf("PlayStation ne répond pas correctement (HTTP %@)", "\(status)"))

@@ -701,7 +701,7 @@ public enum DSConsolePairingClient {
         }
         let cleanedHost = DSConsoleBeaconScanner.cleanHost(hostAddress)
         if !broadcast && cleanedHost.isEmpty {
-            throw DualStreamError.invalidInput("Veuillez saisir l'adresse IP ou le nom d'hôte de la console.")
+            throw DualStreamError.invalidInput("Entrez l'adresse IP ou le nom d'hôte de la console.")
         }
 
         return try await Task.detached(priority: .userInitiated) {

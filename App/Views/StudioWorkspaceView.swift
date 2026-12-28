@@ -16,7 +16,7 @@ public enum StudioSection: String, CaseIterable, Identifiable {
     case controls = "Touches"
     case captures = "Captures"
     case advanced = "Avancé"
-    case appearance = "Langue & Style"
+    case appearance = "Langue et style"
     case updates = "Mises à jour"
     case diagnostics = "Diagnostic"
 
@@ -365,7 +365,7 @@ public struct StudioWorkspaceView: View {
 
     @ViewBuilder private var addConsoleMenu: some View {
         Button("Associer (PIN)") { openPairing(host: "", platform: .ps5) }
-        Button("IP Manuelle") {
+        Button("Ajouter par IP") {
             manualRequest = ManualRequest()
         }
         if appState.settings.preferences.psnCredentials != nil {
@@ -539,7 +539,7 @@ public struct StudioWorkspaceView: View {
         if let category = section.category {
             Section {
                 HStack {
-                    Text("Remet les valeurs par défaut de cette page. Annulable depuis Général › Revenir à la configuration précédente.")
+                    Text("Remet les réglages de cette page par défaut. Pour revenir en arrière : Général › Revenir à la configuration précédente.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -589,7 +589,7 @@ public struct StudioWorkspaceView: View {
                         Button {
                             manualRequest = ManualRequest()
                         } label: {
-                            Label("IP Manuelle", systemImage: "plus")
+                            Label("Ajouter par IP", systemImage: "plus")
                         }
                         .buttonStyle(.bordered)
 
@@ -646,7 +646,7 @@ public struct StudioWorkspaceView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi")
                             .foregroundStyle(.green)
-                        Text("AirDrop / AWDL est coupé tant que DualStream est ouvert : plus de micro-coupures Wi-Fi. Il sera réactivé à la fermeture de DualStream.")
+                        Text("AirDrop est coupé tant que DualStream est ouvert, pour éviter les petites coupures du Wi-Fi. Il revient quand vous quittez DualStream.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -660,13 +660,13 @@ public struct StudioWorkspaceView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi.exclamationmark")
                             .foregroundStyle(.orange)
-                        Text("AirDrop / Handoff est actif : le Wi-Fi s'interrompt ~100 ms deux fois par seconde, ce qui ajoute de la latence et des saccades. Coupez-le tant que DualStream est ouvert, ou branchez un câble Ethernet.")
+                        Text("AirDrop et Handoff interrompent le Wi-Fi environ 100 ms, deux fois par seconde. Le jeu prend du retard et saccade. Coupez-les tant que DualStream est ouvert, ou branchez un câble Ethernet.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("Couper") { appState.suppressAWDL() }
                             .controlSize(.small)
-                            .help("Installe une seule fois un petit service (mot de passe administrateur) ; AirDrop est réactivé à la fermeture de DualStream.")
+                            .help("DualStream installe une seule fois un petit service, avec votre mot de passe administrateur. AirDrop revient quand vous quittez l'app.")
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -698,13 +698,13 @@ public struct StudioWorkspaceView: View {
                 .foregroundStyle(.secondary)
             Text("Recherche de consoles PlayStation sur le réseau local…")
                 .font(.headline)
-            Text("Assurez-vous que votre PS5 ou PS4 est allumée ou en mode repos sur le même réseau Wi-Fi / Ethernet, ou ajoutez son adresse IP manuellement.")
+            Text("Vérifiez que votre PS5 ou PS4 est allumée ou en mode repos, sur le même réseau que ce Mac. Vous pouvez aussi ajouter son adresse IP.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
             HStack(spacing: 12) {
-                Button("Ajouter une IP manuelle") {
+                Button("Ajouter une adresse IP") {
                     manualRequest = ManualRequest()
                 }
                 .buttonStyle(.bordered)
@@ -905,7 +905,7 @@ public struct StudioWorkspaceView: View {
                         Image(systemName: "trash")
                     }
                     .buttonStyle(.bordered)
-                    .help("Supprimer l'hôte manuel")
+                    .help("Supprimer l'adresse IP")
                 }
             }
         }
@@ -968,7 +968,7 @@ public struct StudioWorkspaceView: View {
             }
         }
         if let manualID = card.manualEntryID {
-            Button("Supprimer l'adresse IP manuelle", role: .destructive) {
+            Button("Supprimer l'adresse IP", role: .destructive) {
                 appState.removeManualEndpoint(id: manualID)
             }
         }
@@ -1008,7 +1008,7 @@ public struct StudioWorkspaceView: View {
                 Image(systemName: "globe").foregroundStyle(.blue)
                 Text(appState.freeboxAudit != nil
                      ? L("Freebox détectée : l'accès à distance de %@ n'est pas complet. DualStream peut tout configurer (ports, adresse fixe). La première fois, validez sur l'écran de la Freebox Server.", card.title)
-                     : L("Hors de chez vous, DualStream joint %@ via PSN si c'est la PS4 principale de votre compte. Sinon, ou si votre réseau bloque PSN, la box doit ouvrir l'accès.", card.title))
+                     : L("Hors de chez vous, DualStream passe par PSN pour joindre %@ si c'est la PS4 principale de votre compte. Sinon, ou si votre réseau bloque PSN, il faut ouvrir l'accès sur la box.", card.title))
                     .font(.callout)
                 Spacer()
                 Button("Tout configurer automatiquement") { appState.setUpPS4RemoteAccess(card) }
@@ -1045,7 +1045,7 @@ public struct StudioWorkspaceView: View {
                                                   display.maxFPS, pixelSize(display.backingWidth, display.backingHeight)))
                 LabeledContent("Recommandé", value: L("Sortie %@ • profil %@ • performances automatiques", Self.outputName(rec.output, display: display), rec.profile.label))
                 if isAdvanced {
-                    caption(rec.reason + " " + L("C'est un point de départ, pas une garantie : si le Mac n'arrive pas à suivre en jeu, la résolution automatique baisse et cette mesure est retenue."))
+                    caption(rec.reason + " " + L("C'est un point de départ. Si le Mac n'arrive pas à suivre en jeu, DualStream baisse la résolution automatique et s'en souvient."))
                 }
                 HStack {
                     if appState.settings.isRecommendedConfiguration {
@@ -1162,7 +1162,7 @@ public struct StudioWorkspaceView: View {
 
             Section {
                 HStack {
-                    caption(L("Remet tous les réglages par défaut. Vos consoles, votre compte PSN et la langue sont conservés. Annulable avec « Revenir à la configuration précédente »."))
+                    caption(L("Remet tous les réglages par défaut. Vous gardez vos consoles, votre compte PSN et la langue. Pour revenir en arrière, cliquez sur « Revenir à la configuration précédente »."))
                     Spacer()
                     Button("Restaurer tous les réglages…", role: .destructive) {
                         confirmRestoreAll = true
@@ -1174,7 +1174,7 @@ public struct StudioWorkspaceView: View {
                     appState.settings.restoreDefaults(Set(SettingsCategory.allCases))
                 }
             } message: {
-                Text("Vos consoles, votre compte PSN et la langue sont conservés.")
+                Text("Vous gardez vos consoles, votre compte PSN et la langue.")
             }
             }
 
@@ -1215,7 +1215,7 @@ public struct StudioWorkspaceView: View {
                         Text(pictureResultText).foregroundStyle(.secondary)
                     }
                     if appState.isStreaming {
-                        caption(L("Une partie est en cours : une partie du changement s'applique à la prochaine connexion."))
+                        caption(L("Vous êtes en train de jouer : certains changements attendront la prochaine connexion."))
                     }
                 }
                 .modifier(PicturePanel())
@@ -1303,7 +1303,7 @@ public struct StudioWorkspaceView: View {
                 }
             }
             Toggle("Contraste élevé", isOn: $appState.settings.preferences.highContrastDisplay)
-            caption(L("Ces réglages ne touchent que l'affichage, dans la passe GPU finale. Le flux de la console n'est pas modifié et l'image d'origine revient dès que vous coupez l'option. Vous les trouvez aussi en jeu, dans le menu Streaming. Sans effet en HDR10, que macOS affiche directement."))
+            caption(L("Ces réglages changent seulement l'affichage sur votre Mac. La console envoie toujours la même image, et vous la retrouvez dès que vous coupez l'option. Ils sont aussi en jeu, dans le menu Streaming. Ils n'ont pas d'effet en HDR10, que macOS affiche directement."))
         } header: {
             Text("Accessibilité")
         }
@@ -1345,7 +1345,7 @@ public struct StudioWorkspaceView: View {
             if isAdvanced {
                 smoothnessSection
                 Section {
-                    Toggle("Abaisser la résolution de sortie automatique si le GPU sature", isOn: $appState.settings.preferences.allowOutputStepDown)
+                    Toggle("Baisser la résolution de sortie automatique si le GPU n'arrive plus à suivre", isOn: $appState.settings.preferences.allowOutputStepDown)
                     caption(L("Seulement avec la résolution de sortie « Automatique ». Si le GPU dépasse 80 % du temps d'un rafraîchissement et qu'au moins une image sur dix est abandonnée pendant 3 s, la sortie baisse d'un cran. L'app réessaie plus tard. Le flux de la console n'est jamais touché."))
                     if prefs.measuredOutputCeiling > 0 {
                         HStack {
@@ -1368,7 +1368,7 @@ public struct StudioWorkspaceView: View {
                 Section {
                     let caps = MacVideoCapabilities.current
                     LabeledContent("Décodage", value: L("Matériel (VideoToolbox), zéro copie vers Metal"))
-                    caption(L("Le décodage logiciel n'est pas proposé : sur Apple Silicon il serait plus lent, plus gourmand en énergie et n'améliorerait pas l'image."))
+                    caption(L("Le Mac décode la vidéo avec sa puce. Un décodage logiciel serait plus lent et consommerait plus sur Apple Silicon, sans améliorer l'image."))
                     LabeledContent("GPU", value: caps.summary)
                     LabeledContent("MetalFX spatial", value: caps.metalFXSpatial ? L("disponible") : L("indisponible (FSR 1 utilisé)"))
                     LabeledContent("Image affichée", value: L("10 bits par couleur (bgr10a2), espace sRGB, 3 images en file au plus"))
@@ -1454,7 +1454,7 @@ public struct StudioWorkspaceView: View {
                                    : out.name)
                 }
                 Toggle("Spatialisation pour casque (crossfeed)", isOn: $appState.settings.preferences.headphoneCrossfeed)
-                caption(L("Mélange un peu de chaque canal, filtré, dans l'autre oreille, comme avec des enceintes. Le son ne semble plus « dans la tête ». Aucun retard n'est ajouté et vous pouvez le désactiver à tout moment. Le Remote Play n'envoie que de la stéréo. Pour l'audio spatial avec suivi de la tête sur AirPods, activez « Spatialiser la stéréo » dans le Centre de contrôle de macOS : DualStream ne peut pas activer ce réglage du système lui-même."))
+                caption(L("Chaque oreille entend aussi un peu de l'autre côté, comme avec des enceintes. Le son ne semble plus « dans la tête », et aucun retard n'est ajouté. Le Remote Play n'envoie que de la stéréo. Pour l'audio spatial avec suivi de la tête sur AirPods, activez « Spatialiser la stéréo » dans le Centre de contrôle de macOS. DualStream ne peut pas le faire à votre place."))
             }
 
             Section {
@@ -1487,9 +1487,9 @@ public struct StudioWorkspaceView: View {
                     LabeledContent("État", value: appState.isMicMuted ? L("coupé : rien n'est envoyé à la console") : L("envoyé à la console"))
                 }
                 if appState.micUsesFallbackDevice {
-                    caption(L("Le microphone choisi est introuvable : l'entrée par défaut de macOS est utilisée."))
+                    caption(L("Le micro choisi est introuvable. DualStream utilise celui de macOS par défaut."))
                 }
-                caption(L("La voix est encodée en Opus et envoyée à la console par le Remote Play, pour le chat vocal du jeu et des groupes. Le bouton micro de la barre de jeu l'active ou la coupe. Avec des AirPods, macOS passe le casque en mode téléphone (son de moindre qualité) tant que leur micro est utilisé."))
+                caption(L("Votre voix est envoyée à la console pour le chat vocal du jeu et des groupes. Le bouton micro de la barre de jeu l'active ou la coupe. Avec des AirPods, macOS passe en mode téléphone tant que leur micro est utilisé, et le son du jeu est moins bon."))
             } header: {
                 Text("Microphone")
             }
@@ -1563,8 +1563,8 @@ public struct StudioWorkspaceView: View {
                     Text("Couper AirDrop / Handoff en Wi-Fi tant que DualStream est ouvert")
                 }
                 caption(isAdvanced
-                        ? L("AirDrop et Handoff font quitter au Wi-Fi le canal de votre box ~100 ms deux fois par seconde. C'est la cause n°1 des saccades. DualStream installe une seule fois un petit service, avec le mot de passe administrateur. Ce service les coupe dès l'ouverture de DualStream en Wi-Fi et les réactive à sa fermeture. Si vous désactivez cette option, il est retiré.")
-                        : L("Recommandé en Wi-Fi : évite la cause n°1 des saccades."))
+                        ? L("Avec AirDrop et Handoff, le Wi-Fi quitte le canal de votre box environ 100 ms, deux fois par seconde. C'est la première cause de saccades. DualStream installe une seule fois un petit service, avec votre mot de passe administrateur. En Wi-Fi, il les coupe quand vous ouvrez DualStream et les réactive quand vous le quittez. Il est retiré si vous désactivez cette option.")
+                        : L("Recommandé en Wi-Fi : évite la première cause de saccades."))
                 Toggle("Reprendre la partie après une coupure du réseau", isOn: $appState.settings.preferences.autoReconnect)
                 caption(L("Si la console ne répond plus pendant 5 secondes, DualStream essaie de reprendre la partie pendant une minute. Une vidéo en cours est arrêtée et enregistrée. Une console mise en veille n'est pas rallumée."))
                 if isAdvanced, appState.isStreaming, let rtt = appState.roundTripIfMeasured {
@@ -1686,7 +1686,7 @@ public struct StudioWorkspaceView: View {
                 connectionTestResults(report)
             }
             Toggle("Tester avant chaque partie sur le réseau local", isOn: $appState.settings.preferences.testConnectionBeforePlay)
-            caption(L("Environ 2 secondes de plus au lancement. Si la connexion semble trop juste pour vos réglages, DualStream propose des réglages adaptés ; rien ne change sans votre accord."))
+            caption(L("Ajoute environ 2 secondes au lancement. Si la connexion semble trop juste pour vos réglages, DualStream vous en propose d'autres. Rien ne change sans votre accord."))
         } header: {
             Text("Test de connexion")
         }
@@ -1738,9 +1738,9 @@ public struct StudioWorkspaceView: View {
                 }
                 Spacer()
             }
-            caption(L("Annulable dans Général › Revenir à la configuration précédente. Le débit Internet ne mesure pas le lien entre le Mac et la console ; sur le réseau local, seul le lien du Mac et la latence vers la console sont mesurés."))
+            caption(L("Pour annuler : Général › Revenir à la configuration précédente. Le débit Internet ne dit rien du lien entre le Mac et la console. Sur le réseau local, DualStream mesure seulement le lien du Mac et la latence vers la console."))
         } else {
-            caption(L("Mesures insuffisantes : aucune recommandation. Vérifiez que la console est allumée ou en mode repos sur le même réseau."))
+            caption(L("Pas assez de mesures pour vous conseiller. Vérifiez que la console est allumée ou en mode repos, sur le même réseau."))
         }
     }
 
@@ -1748,7 +1748,7 @@ public struct StudioWorkspaceView: View {
 
     private var controllerSettingsView: some View {
         Form {
-            Section("Manette DualSense / DualShock & Clavier") {
+            Section("Manette DualSense ou DualShock, et clavier") {
                 HStack {
                     Label("Manettes détectées", systemImage: "gamecontroller")
                     Spacer()
@@ -1757,7 +1757,7 @@ public struct StudioWorkspaceView: View {
                          : appState.controllerManager.connectedGamepads.map(\.name).joined(separator: ", "))
                         .foregroundStyle(.secondary)
                 }
-                Toggle("Activer les fonctions DualSense (vibrations & barre lumineuse)", isOn: $appState.settings.preferences.enableDualSenseFeatures)
+                Toggle("Activer les fonctions DualSense (vibrations et barre lumineuse)", isOn: $appState.settings.preferences.enableDualSenseFeatures)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Intensité des vibrations")
@@ -2133,7 +2133,7 @@ public struct StudioWorkspaceView: View {
                 .disabled(prefs.usesLowLatencyPacing)
             Text(prefs.strongFramePacing
                  ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images. L'image reste régulière, avec environ 10 à 20 ms de latence en plus.")
-                 : L("Désactivé : moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. Idéal pour les jeux compétitifs."))
+                 : L("Désactivé : moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. À choisir pour les jeux compétitifs."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -2141,7 +2141,7 @@ public struct StudioWorkspaceView: View {
         } header: {
             Text("Fluidité (détails)")
         } footer: {
-            Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : les images au-delà ne se voient pas. AMD FSR 3 Frame Generation ne marche pas sur un flux vidéo, car il a besoin des données internes du jeu. DualStream propose l'interpolation d'Apple ou son propre flux optique Metal (Motion Flow). Ces options sont ignorées en HDR10.", maxHz))
+            Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : au-delà, les images ne se voient pas. Vous pouvez choisir l'interpolation d'Apple ou Motion Flow, celle de DualStream. FSR 3 d'AMD ne marche pas ici, car il a besoin des données internes du jeu. Ces options sont ignorées en HDR10.", maxHz))
         }
     }
 
@@ -2188,7 +2188,7 @@ public struct StudioWorkspaceView: View {
                     Spacer()
                     ColorPicker("Autre", selection: lightBarBinding, supportsOpacity: false)
                 }
-                Text("La couleur s'applique tout de suite à la manette branchée ou appairée, et remplace celle demandée par les jeux.")
+                Text("La manette prend cette couleur tout de suite et la garde, même quand un jeu en demande une autre.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -2244,7 +2244,7 @@ public struct StudioWorkspaceView: View {
                         }
                     }
                 } else {
-                    Text("Aucun compte PSN connecté. Connectez-vous pour associer facilement vos consoles PS5/PS4 par code PIN.")
+                    Text("Aucun compte PSN connecté. Connectez-vous pour associer vos consoles PS5 et PS4 avec un code PIN.")
                         .foregroundStyle(.secondary)
                     Button("Connecter mon compte PSN…") {
                         showPSNSheet = true
@@ -2308,7 +2308,7 @@ public struct StudioWorkspaceView: View {
                         .padding(.vertical, 4)
                 }
             } header: {
-                Text(L("Notes de version — v%@", updateManager.installedVersionLabel))
+                Text(L("Notes de version v%@", updateManager.installedVersionLabel))
             }
         }
     }
@@ -2327,7 +2327,7 @@ public struct StudioWorkspaceView: View {
                 Toggle("Vérifier automatiquement les mises à jour au lancement", isOn: $updateManager.autoCheckEnabled)
             }
 
-            Section("État des mises à jour GitHub Releases") {
+            Section("État des mises à jour") {
                 switch updateManager.state {
                 case .idle:
                     if let last = updateManager.lastChecked {
@@ -2395,7 +2395,7 @@ public struct StudioWorkspaceView: View {
                         .foregroundStyle(.red)
                 }
 
-                Button("Télécharger manuellement depuis GitHub") {
+                Button("Télécharger depuis GitHub") {
                     NSWorkspace.shared.open(UpdateManager.releasesPageURL)
                 }
                 .buttonStyle(.link)
@@ -2506,7 +2506,7 @@ public struct StudioWorkspaceView: View {
             }
             .padding(24)
         }
-        .navigationTitle(L("Langue & Style"))
+        .navigationTitle(L("Langue et style"))
     }
 
     // MARK: - 5c. Language

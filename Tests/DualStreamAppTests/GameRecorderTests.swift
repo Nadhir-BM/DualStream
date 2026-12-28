@@ -229,4 +229,25 @@ final class GameRecorderTests: XCTestCase {
         print(String(format: "BENCH cpu: %.1f %% seul, %.1f %% avec 30 s, %.1f %% avec 30 s + vidéo • perdues %ld • %.1f Mb/s • PSNR %.1f dB",
                      idle, replay, both, recorder.droppedFrames, Double(size) * 8 / 10 / 1e6, psnr.reduce(0, +) / Double(max(psnr.count, 1))))
     }
+
+    /// The option turned off and on again while frames are still in the encoder: recording must go on working.
+    func testRecordingSurvivesManyInterruptions() async throws {
+        let recorder = GameRecorder(), url = dir.appendingPathComponent("suite.mp4"), pictures = (0..<4).map { frame($0 * 10) }
+        for round in 0..<30 {
+            recorder.prepare(streamFPS: 60, keepsReplay: true)
+            for i in 0..<5 { recorder.appendVideo(pictures[i % 4], receivedAt: Double(round * 10) + Double(i) / 60, slots: 1, isHDR: false) }
+            if round % 2 == 0 { usleep(2_000) }
+            recorder.setKeepsReplay(false)
+            usleep(20_000)
+        }
+        recorder.prepare(streamFPS: 60, keepsReplay: false)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(recorder.waitingFrames, 0, "every frame handed over has come back")
+        recorder.start(to: url)
+        play(recorder, seconds: 1)
+        let saved = await stop(recorder)
+        XCTAssertEqual(try saved.get(), url)
+        let length = try await AVURLAsset(url: url).load(.duration).seconds
+        XCTAssertGreaterThan(length, 0.7)
+    }
 }

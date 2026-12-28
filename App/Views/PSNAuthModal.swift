@@ -104,7 +104,7 @@ public struct PSNAuthModal: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Connexion PlayStation Network")
                         .font(.title3.weight(.semibold))
-                    Text("Nécessaire une seule fois pour associer vos consoles.")
+                    Text("À faire une seule fois, pour associer vos consoles.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -210,7 +210,7 @@ public struct PSNAuthModal: View {
 
     private func exchangeCode() {
         guard let code = DSPSNCloudService.extractAuthorizationCode(from: redirectInput) else {
-            errorMessage = L("Impossible d'extraire le paramètre « code » de cette URL.")
+            errorMessage = L("Il manque le « code » dans cette adresse. Copiez l'adresse complète de la page « redirect ».")
             return
         }
         exchange(code: code)
@@ -252,6 +252,6 @@ public struct PSNAuthModal: View {
             dismiss()
             return
         }
-        errorMessage = L("Format invalide. Entrez un User ID numérique 64 bits ou un Account ID Base64 de 8 octets.")
+        errorMessage = L("Cet identifiant n'est pas valide. Entrez un User ID numérique (64 bits) ou un Account ID en Base64 (8 octets).")
     }
 }

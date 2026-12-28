@@ -50,7 +50,7 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         case .off: return L("Désactivée")
         case .appleLowLatency: return "Apple Frame Generation (Metal + Neural Engine)"
         case .motionFlow: return L("DualStream Motion Flow (flux optique Metal)")
-        case .motionPredict: return L("DualStream Motion Predict (prédictif) — bêta")
+        case .motionPredict: return L("DualStream Motion Predict (prédictif, bêta)")
         }
     }
 
@@ -2041,7 +2041,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     private var _presentedFPS: Double = 0
     private var _sourcePresentedFPS: Double = 0
     private var _generatedFPS: Double = 0
-    /// Serialises frame encoding (display-link thread) with `releaseGPUResources()`.
+    /// Serialises frame encoding (display-link thread) with `releaseGPUResources()` and `reset()`.
     private let renderLock = NSLock()
     public var presentedFPS: Double {
         os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }
@@ -2059,15 +2059,20 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     public func releaseGPUResources() {
         os_unfair_lock_lock(lock)
         lastShown = nil
-        processedBuffer = nil
-        processedTexture = nil
-        processedSettings = nil
         previousSource = nil
         os_unfair_lock_unlock(lock)
         renderLock.lock()
+        forgetProcessedFrame()
         workingTexture = nil
         pipeline.releaseIntermediateTextures()
         renderLock.unlock()
+    }
+
+    /// Under `renderLock`: these belong to the thread that draws.
+    private func forgetProcessedFrame() {
+        processedBuffer = nil
+        processedTexture = nil
+        processedSettings = nil
     }
     private var _streamFPS: Int = 60
     public var streamFPS: Int {
@@ -2180,13 +2185,15 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     }
 
     public func reset() {
+        // Waits for a picture being drawn. Order everywhere: `renderLock`, then `lock`.
+        renderLock.lock()
+        defer { renderLock.unlock() }
+        forgetProcessedFrame()
+        pipeline.resetTemporalHistory()
         os_unfair_lock_lock(lock)
         pacer.reset()
         pacer.nominalInterval = 1.0 / Double(max(_streamFPS, 1))
         lastShown = nil
-        processedBuffer = nil
-        processedTexture = nil
-        processedSettings = nil
         emaGPUms = 0
         emaProcessedGPUms = 0
         emaLatencyMs = 0
@@ -2202,7 +2209,6 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         diagnosticsState = PresenterDiagnostics()
         latencyProbe.reset()
         decodedFrames = 0
-        pipeline.resetTemporalHistory()
         previousSource = nil
         governor = FrameGenerationGovernor()
         predictor = PredictionController(level: _settings.predictionLevel)

@@ -315,7 +315,7 @@ public final class UpdateManager: NSObject, ObservableObject {
 
         if lastHttpCode > 0 {
             throw NSError(domain: "UpdateManager", code: lastHttpCode, userInfo: [
-                NSLocalizedDescriptionKey: L("Serveur GitHub indisponible (code %ld).", Int(lastHttpCode))
+                NSLocalizedDescriptionKey: L("GitHub ne répond pas pour le moment (code %ld).", Int(lastHttpCode))
             ])
         } else {
             throw NSError(domain: "UpdateManager", code: -1, userInfo: [
@@ -361,7 +361,7 @@ public final class UpdateManager: NSObject, ObservableObject {
             }
 
             guard let tagName = json["tag_name"] as? String else {
-                state = manual ? .error(message: L("Données de version introuvables.")) : .idle
+                state = manual ? .error(message: L("GitHub n'a donné aucune information sur la version.")) : .idle
                 return
             }
 
@@ -434,7 +434,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 if !manual {
                     sendNotification(
                         identifier: "dualstream.update.available.\(remoteLabel)",
-                        title: L("DualStream — Mise à jour disponible"),
+                        title: L("Mise à jour disponible"),
                         subtitle: "Version \(remoteLabel)",
                         body: L("Une nouvelle version de DualStream est disponible. Cliquez pour mettre à jour.")
                     )
@@ -536,21 +536,21 @@ public final class UpdateManager: NSObject, ObservableObject {
 
             if let error = error {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: L("Échec du téléchargement : %@", error.localizedDescription))
+                    self?.state = .error(message: L("Le téléchargement a échoué : %@", error.localizedDescription))
                 }
                 return
             }
 
             if !isSuccessfulHttp {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: L("Erreur serveur GitHub (HTTP %ld).", Int(httpStatus)))
+                    self?.state = .error(message: L("GitHub a renvoyé une erreur (HTTP %ld).", Int(httpStatus)))
                 }
                 return
             }
 
             guard let tempUrl = tempUrl, validFile else {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: L("L'archive téléchargée est incomplète."))
+                    self?.state = .error(message: L("Le téléchargement est incomplet."))
                 }
                 return
             }
@@ -564,7 +564,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 try fileManager.moveItem(at: tempUrl, to: localArchive)
             } catch {
                 Task { @MainActor [weak self] in
-                    self?.state = .error(message: L("Erreur de préparation : %@", error.localizedDescription))
+                    self?.state = .error(message: L("Impossible de préparer la mise à jour : %@", error.localizedDescription))
                 }
                 return
             }
@@ -603,7 +603,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 ditto.waitUntilExit()
                 guard ditto.terminationStatus == 0 else {
                     throw NSError(domain: "UpdateManager", code: Int(ditto.terminationStatus), userInfo: [
-                        NSLocalizedDescriptionKey: L("Échec de décompression de l'archive ZIP (code %ld).", Int(ditto.terminationStatus))
+                        NSLocalizedDescriptionKey: L("Impossible de décompresser la mise à jour (code %ld).", Int(ditto.terminationStatus))
                     ])
                 }
             } else if fileExtension == "dmg" {
@@ -666,7 +666,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 self.state = .readyToRestart(version: version)
                 self.sendNotification(
                     identifier: "dualstream.update.ready.\(version)",
-                    title: L("DualStream — Prêt à redémarrer"),
+                    title: L("Prêt à redémarrer"),
                     subtitle: "Version \(version)",
                     body: L("La mise à jour est téléchargée. Cliquez pour redémarrer.")
                 )
@@ -674,7 +674,7 @@ public final class UpdateManager: NSObject, ObservableObject {
         } catch {
             try? fileManager.removeItem(at: tempDir)
             await MainActor.run {
-                self.state = .error(message: L("Erreur d'extraction : %@", error.localizedDescription))
+                self.state = .error(message: L("Impossible d'ouvrir la mise à jour téléchargée : %@", error.localizedDescription))
             }
         }
     }
@@ -868,7 +868,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 exit(0)
             }
         } catch {
-            state = .error(message: L("Erreur lors du redémarrage : %@", error.localizedDescription))
+            state = .error(message: L("DualStream n'a pas pu redémarrer : %@", error.localizedDescription))
         }
     }
 

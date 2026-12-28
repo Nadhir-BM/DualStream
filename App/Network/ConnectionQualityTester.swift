@@ -103,7 +103,7 @@ public struct StreamRecommendation: Equatable, Sendable {
     }
 
     public var summary: String {
-        L("Votre connexion semble compatible avec du %@ %@ à %ld Mb/s.", resolutionName, frameRate.displayName, bitrateKbps / 1000)
+        L("Votre connexion devrait tenir du %@ %@ à %ld Mb/s.", resolutionName, frameRate.displayName, bitrateKbps / 1000)
     }
 
     public var resolutionName: String { "\(resolution.dimensions.height)p" }
@@ -139,10 +139,10 @@ public enum StreamRecommender {
             // The console's own upload is not measurable from here: keep a wide margin on the Mac's download.
             guard let internet, internet.downloadMbps > 0 else { return nil }
             capacityKbps = min(capacityKbps, internet.downloadMbps * 1000 * 0.5)
-            reasons.append(L("Le débit montant de la box de la console n'est pas mesurable d'ici : une marge est gardée."))
+            reasons.append(L("DualStream ne peut pas mesurer d'ici le débit d'envoi de la box de la console. Il garde donc une marge."))
             if let rtt = internet.baseRTTMs, rtt > 60 {
                 capacityKbps *= 0.8
-                reasons.append(L("Latence Internet élevée (%.0f ms).", rtt))
+                reasons.append(L("Internet met du temps à répondre (%.0f ms).", rtt))
             }
         } else {
             guard let console, console.isReliable else { return nil }
@@ -150,7 +150,7 @@ public enum StreamRecommender {
                 if let rate = link.linkRateMbps, rate > 0 {
                     // Real Wi-Fi throughput is about half the link rate, and the console's own link is unknown.
                     capacityKbps = min(capacityKbps, rate * 1000 * 0.3)
-                    if rate < 150 { weakWiFi = true; reasons.append(L("Débit du lien Wi-Fi faible (%.0f Mb/s).", rate)) }
+                    if rate < 150 { weakWiFi = true; reasons.append(L("La liaison Wi-Fi est lente (%.0f Mb/s).", rate)) }
                 }
                 if let rssi = link.rssiDBm, rssi < -70 {
                     weakWiFi = true
@@ -164,10 +164,10 @@ public enum StreamRecommender {
             let loss = console.lossRatio
             if loss > 0.10 {
                 capacityKbps *= 0.4
-                reasons.append(L("Pertes importantes vers la console (%.0f %%).", loss * 100))
+                reasons.append(L("Beaucoup de données se perdent vers la console (%.0f %%).", loss * 100))
             } else if loss > 0.02 {
                 capacityKbps *= 0.7
-                reasons.append(L("Quelques pertes vers la console (%.0f %%).", loss * 100))
+                reasons.append(L("Quelques données se perdent vers la console (%.0f %%).", loss * 100))
             }
             if let jitter = console.jitterMs, jitter > 15 {
                 capacityKbps *= 0.6

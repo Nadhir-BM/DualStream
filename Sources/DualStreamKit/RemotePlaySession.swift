@@ -1268,6 +1268,8 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private var ecdhAgreement: DSECDHKeyAgreement?
 
     private var controlChannel: DSControlChannel?
+    /// For the tests.
+    var openControlChannel: DSControlChannel? { lock.withLock { controlChannel } }
     private var internetConnection: DSInternetConnection?
     private var onLoginPasscodeSubmitted: (() -> Void)?
     private var takionTransport: DSTakionTransport?
@@ -1849,11 +1851,11 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let code = UInt32(hex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
         switch code {
         case 0x80108b09:
-            return DSL("Console non associée à ce Mac. Relancez l'association PIN.")
+            return DSL("Cette console n'est pas associée à ce Mac. Associez-la de nouveau avec un code PIN.")
         case 0x80108b10:
-            return DSL("Une autre session Remote Play est déjà active sur cette PlayStation (si un PS Portal était connecté récemment, patientez ~30 s ou désactivez puis réactivez la Lecture à distance sur la console).")
+            return DSL("Une autre partie à distance est déjà en cours sur cette PlayStation. Si un PS Portal était connecté récemment, attendez environ 30 secondes, ou désactivez puis réactivez la Lecture à distance sur la console.")
         case 0x80108b15:
-            return DSL("La dernière session sur la console a planté ; patientez quelques secondes ou redémarrez la console.")
+            return DSL("La dernière partie à distance a planté sur la console. Attendez quelques secondes ou redémarrez la console.")
         case 0x80108b11:
             return DSL("Version du protocole Remote Play incompatible.")
         default:
@@ -1863,7 +1865,12 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         }
     }
 
-    private func connectControlChannelAndAwaitSessionKey(
+    private final class WeakControlChannel: @unchecked Sendable {
+        private(set) weak var value: DSControlChannel?
+        init(_ value: DSControlChannel) { self.value = value }
+    }
+
+    func connectControlChannelAndAwaitSessionKey(
         cipher: DSHandshakeCipher,
         internet: DSInternetConnection?
     ) async throws -> String {
@@ -1895,6 +1902,8 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             let resumeLock = DSUnfairLock()
             var resumed = false
             var timerGeneration = 0
+            // The callbacks below are kept by the channel itself: a strong reference would keep it in memory for good.
+            let channel = WeakControlChannel(ctrl)
 
             func finishOnce(_ result: Result<String, Error>) {
                 let shouldResume = resumeLock.withLock { () -> Bool in
@@ -1918,7 +1927,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 DispatchQueue.global().asyncAfter(deadline: .now() + fallbackSeconds) { [weak self] in
                     let stillValid = resumeLock.withLock { !resumed && gen == timerGeneration }
                     guard stillValid, let self, !self.checkStopped() else { return }
-                    ctrl.applyFallbackSessionID()
+                    channel.value?.applyFallbackSessionID()
                 }
                 DispatchQueue.global().asyncAfter(deadline: .now() + hardTimeoutSeconds) {
                     let stillValid = resumeLock.withLock { !resumed && gen == timerGeneration }
@@ -1950,7 +1959,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
                 // Pause both the fallback timer AND the hard timeout while the user enters their 4-digit passcode!
                 suspendTimersForUserPrompt()
                 if !incorrect, let savedPin = self.configuration.loginPasscode, !savedPin.isEmpty {
-                    ctrl.submitLoginPasscode(savedPin)
+                    channel.value?.submitLoginPasscode(savedPin)
                     scheduleSessionKeyTimers(fallbackSeconds: defaultFallback, hardTimeoutSeconds: 20.0)
                 } else {
                     self.onEvent?(.loginPasscodeRequested(previousIncorrect: incorrect))
