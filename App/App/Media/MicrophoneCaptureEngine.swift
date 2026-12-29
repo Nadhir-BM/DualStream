@@ -35,6 +35,10 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
     private var preferredDeviceUID = ""
     private var gain: Float = 1
     private var muted = false
+    /// Takes the echo, the fan and the keyboard away; nil when the player does not want it.
+    private var cleaner: VoiceCleaner?
+    private var cleans = false
+    private var echoReference: EchoReference?
     /// Highest sample level since the last `takePeakLevel()` (0...1).
     private var peakLevel: Float = 0
     /// UID of the device actually captured (nil = the macOS default input).
@@ -60,6 +64,30 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
     public func setGain(_ value: Float) {
         lock.withLock { gain = max(0, min(4, value)) }
     }
+
+    /// Cleans the voice before it is sent and recorded. `reference`: what the speakers play.
+    public func setCleaning(_ on: Bool) { setCleaning(on, reference: nil) }
+
+    func setCleaning(_ on: Bool, reference: EchoReference?) {
+        let needed = lock.withLock { () -> Bool in
+            if let reference { echoReference = reference }
+            cleans = on
+            if !on { cleaner = nil }
+            return on && isCapturing && cleaner == nil
+        }
+        if needed { prepareCleaner() }
+    }
+
+    /// Loading macOS's model takes a moment: never on the microphone's own thread.
+    private func prepareCleaner() {
+        let (wanted, reference) = lock.withLock { (cleans, echoReference) }
+        guard wanted else { return }
+        let new = VoiceCleaner(reference: reference)
+        lock.withLock { if cleans { cleaner = new } }
+    }
+
+    /// Delay added by the cleaning, in seconds (nil: off).
+    public var cleaningDelay: Double? { lock.withLock { cleaner?.latency } }
 
     /// Muted: nothing is handed to the encoder (the level meter keeps working so the user can check the mic).
     public func setMuted(_ value: Bool) {
@@ -238,6 +266,9 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
             self?.scheduleRestart()
         }
 
+        // A new one each time: what the last one knew of the room is no longer true.
+        prepareCleaner()
+
         lock.lock()
         guard generation == current else { // stopped or restarted meanwhile
             lock.unlock()
@@ -256,8 +287,8 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
 
         // Pass `format: nil` so AVAudioInputNode uses its native bus format; passing a cached
         // outputFormat throws an uncatchable NSException when Bluetooth/AirPods switch to HFP (16/24 kHz).
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-            self?.processInputBuffer(buffer, targetFormat: targetFormat, onFrame: onFrame)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, when in
+            self?.processInputBuffer(buffer, time: when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : nil, targetFormat: targetFormat, onFrame: onFrame)
         }
 
         do {
@@ -310,6 +341,7 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
         configObserver = nil
         isCapturing = false
         pendingSamples.removeAll()
+        cleaner = nil
         activeDeviceUID = nil
         peakLevel = 0
         lock.unlock()
@@ -323,6 +355,7 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
 
     private func processInputBuffer(
         _ inputBuffer: AVAudioPCMBuffer,
+        time: Double?,
         targetFormat: AVAudioFormat,
         onFrame: @escaping @Sendable (UnsafeMutablePointer<Int16>) -> Void
     ) {
@@ -380,16 +413,23 @@ public final class MicrophoneCaptureEngine: @unchecked Sendable {
         lock.lock()
         let frameGain = gain
         let isMuted = muted
+        let cleaner = cleaner
+        // The first piece starts with what was left of the buffer before.
+        let start = time.map { $0 - Double(pendingSamples.count) / Self.targetSampleRate }
         if isCapturing {
             pendingSamples.append(contentsOf: UnsafeBufferPointer(start: int16Ptr, count: totalSamples))
             while pendingSamples.count >= chunkSize {
-                var chunk = Array(pendingSamples.prefix(chunkSize))
+                framesToEmit.append(Array(pendingSamples.prefix(chunkSize)))
                 pendingSamples.removeFirst(chunkSize)
-                peakLevel = max(peakLevel, Self.applyGain(&chunk, gain: frameGain))
-                framesToEmit.append(chunk)
             }
         }
         lock.unlock()
+        var peak: Float = 0
+        for i in framesToEmit.indices {
+            cleaner?.process(&framesToEmit[i], time: start.map { $0 + Double(i * chunkSize) / Self.targetSampleRate })
+            peak = max(peak, Self.applyGain(&framesToEmit[i], gain: frameGain))
+        }
+        lock.withLock { if isCapturing { peakLevel = max(peakLevel, peak) } }
         // Muted: the voice never leaves the Mac (the console is also told the mic is muted).
         if isMuted { return }
 

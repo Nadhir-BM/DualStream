@@ -57,6 +57,9 @@ public final class AudioOutputEngine: @unchecked Sendable {
     private var pendingHoldFrames = 0
     private var stats = AudioDiagnostics()
 
+    /// What is played, for the microphone, which hears it too.
+    let echoReference = EchoReference()
+
     // MARK: Producer jitter estimator state (guarded by `jitterLock` so `configure` and `enqueuePCM` never race)
     private struct JitterEstimatorState {
         var firstArrival: CFTimeInterval = 0
@@ -190,9 +193,16 @@ public final class AudioOutputEngine: @unchecked Sendable {
             AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                                  &device, UInt32(MemoryLayout<AudioDeviceID>.size))
         }
-        let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
+        let node = AVAudioSourceNode(format: format) { [weak self] _, timestamp, frameCount, audioBufferList -> OSStatus in
             guard let self else { return noErr }
-            self.render(into: UnsafeMutableAudioBufferListPointer(audioBufferList), frames: Int(frameCount))
+            let buffers = UnsafeMutableAudioBufferListPointer(audioBufferList), frames = Int(frameCount)
+            self.render(into: buffers, frames: frames)
+            if sr == EchoReference.sampleRate, timestamp.pointee.mFlags.contains(.hostTimeValid) {
+                os_unfair_lock_lock(self.lock)
+                let latency = self.devicePresentationLatency
+                os_unfair_lock_unlock(self.lock)
+                self.echoReference.write(buffers, frames: frames, time: AVAudioTime.seconds(forHostTime: timestamp.pointee.mHostTime) + latency)
+            }
             return noErr
         }
         audioEngine.attach(node)
@@ -729,6 +739,74 @@ public struct AudioOutputDeviceInfo: Equatable, Sendable {
         return AudioOutputDeviceInfo(name: name, isBluetooth: bluetooth, isHeadphoneLike: headphoneLike,
                                      reportedLatencyMs: frames / rate * 1000)
     }
+}
+
+/// Tells when the headphones go away or come back: unplugged, disconnected, or taken off when macOS then moves the
+/// sound to another output. `onChange` is called at once, on its own queue, before the sound starts elsewhere.
+final class HeadphoneWatch: @unchecked Sendable {
+    enum Kind: Equatable { case headphones, usb, other }
+    struct Output: Equatable { var device: AudioDeviceID?; var kind: Kind }
+
+    /// USB: a headset or not, macOS does not say. Losing it counts, moving to it does not make up for lost headphones.
+    static func isLost(from old: Output, to new: Output) -> Bool { old != new && old.kind != .other && new.kind != .headphones }
+
+    static func current() -> Output {
+        guard let device = AudioOutputDeviceInfo.defaultDeviceID() else { return Output(device: nil, kind: .other) }
+        if AudioOutputDeviceInfo.current()?.isHeadphoneLike == true { return Output(device: device, kind: .headphones) }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var transport: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+        let known = AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr
+        return Output(device: device, kind: known && transport == kAudioDeviceTransportTypeUSB ? .usb : .other)
+    }
+
+    private let queue = DispatchQueue(label: "com.nadhir.dualstream.headphones", qos: .userInteractive)
+    private let read: @Sendable () -> Output
+    private let onChange: @Sendable (_ isLost: Bool) -> Void
+    // On `queue`.
+    private var output: Output
+    private var isLost = false
+    private var watched: AudioDeviceID?
+    private var listener: AudioObjectPropertyListenerBlock?
+    private static let system = AudioObjectID(kAudioObjectSystemObject)
+    private static let defaultOutput = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    /// On some Macs the jack and the speakers are the same device: only its source changes.
+    private static let source = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDataSource, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+
+    init(read: @escaping @Sendable () -> Output = { HeadphoneWatch.current() }, onChange: @escaping @Sendable (_ isLost: Bool) -> Void) {
+        (self.read, self.onChange, output) = (read, onChange, read())
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.update() }
+        self.listener = listener
+        var address = Self.defaultOutput
+        AudioObjectAddPropertyListenerBlock(Self.system, &address, queue, listener)
+        queue.sync { follow(output.device) }
+    }
+
+    deinit {
+        guard let listener else { return }
+        var address = Self.defaultOutput
+        AudioObjectRemovePropertyListenerBlock(Self.system, &address, queue, listener)
+        if let watched { address = Self.source; AudioObjectRemovePropertyListenerBlock(watched, &address, queue, listener) }
+    }
+
+    private func follow(_ device: AudioDeviceID?) {
+        guard device != watched, let listener else { return }
+        var address = Self.source
+        if let watched { AudioObjectRemovePropertyListenerBlock(watched, &address, queue, listener) }
+        watched = device
+        if let device { AudioObjectAddPropertyListenerBlock(device, &address, queue, listener) }
+    }
+
+    /// On `queue`.
+    private func update() {
+        let new = read(), old = output
+        guard new != old else { return }
+        output = new
+        follow(new.device)
+        if Self.isLost(from: old, to: new) { isLost = true; onChange(true) } else if isLost, new.kind != .other { isLost = false; onChange(false) }
+    }
+
+    /// Tests only.
+    func updateNow() { queue.sync { update() } }
 }
 
 /// Live audio figures for the diagnostics overlay.

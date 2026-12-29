@@ -5,10 +5,10 @@ import DualStreamKit
 // MARK: - Low battery
 
 extension AppState {
-    /// Picture settings really applied: the user's own, lightened on a nearly empty battery and in the
+    /// Picture settings really applied: the user's own, lightened on a nearly empty battery, on a hot Mac and in the
     /// mini window, where nobody could see the difference.
     func appliedEnhancement(_ prefs: SettingsStore.StoredPreferences) -> FrameEnhancementSettings {
-        isSavingBattery || isMiniWindow ? prefs.frameEnhancement.lightened : prefs.frameEnhancement
+        isSavingBattery || isCooling || isMiniWindow ? prefs.frameEnhancement.lightened : prefs.frameEnhancement
     }
 
     /// Called when the charge, the power source or the setting changes. The user's settings are never written.
@@ -22,6 +22,81 @@ extension AppState {
         guard isStreaming else { return }
         showStreamNotice(saves ? L("Batterie faible : image allégée") : L("Retour à l'image normale"),
                          systemImage: saves ? "battery.25" : "bolt.fill")
+    }
+}
+
+// MARK: - Heat
+
+extension AppState {
+    /// Called when the Mac gets hot, has cooled down, or when the setting changes. The user's settings are never written.
+    func updateCooling(_ prefs: SettingsStore.StoredPreferences) {
+        let cools = prefs.heatSaver && heatMonitor.guardian.isCooling
+        guard cools != isCooling else { return }
+        isCooling = cools
+        applyPicture(prefs)
+        telemetryLogger.info(cools ? "Mac chaud : image allégée" : "Mac refroidi : image normale", subsystem: "Video")
+        // Nothing changes on screen when the effects are off, or already off for the battery.
+        guard isStreaming, usesEnhancedPresentation, !isSavingBattery, !isMiniWindow, prefs.frameEnhancement != prefs.frameEnhancement.lightened else { return }
+        showStreamNotice(cools ? L("Le Mac chauffe : image allégée") : L("Retour à l'image normale"),
+                         systemImage: cools ? "thermometer.medium" : "sparkles", seconds: 3)
+    }
+}
+
+// MARK: - Headphones
+
+/// What is done when the headphones go away during a game.
+public enum HeadphoneLoss: String, Codable, CaseIterable, Sendable {
+    case nothing, mute, pause
+    var title: String {
+        switch self {
+        case .nothing: return L("Ne rien faire")
+        case .mute: return L("Couper le son")
+        case .pause: return L("Couper le son et appuyer sur Options")
+        }
+    }
+}
+
+extension AppState {
+    func startHeadphoneWatch() {
+        let isOn = settings.preferences.headphoneLoss != .nothing
+        mutesWithoutHeadphones.withLock { $0 = isOn }
+        let engine = audioEngine, mutes = mutesWithoutHeadphones
+        headphoneWatch = HeadphoneWatch { [weak self] isLost in
+            // At once: the main thread could come after the first sounds in the speakers.
+            if isLost, mutes.withLock({ $0 }) { engine.setMuted(true) }
+            Task { @MainActor in self?.headphonesChanged(isLost: isLost) }
+        }
+    }
+
+    func headphonesChanged(isLost: Bool) {
+        let choice = settings.preferences.headphoneLoss
+        guard isLost else {
+            guard isMutedForHeadphones else { return }
+            forgetHeadphoneLoss()
+            return showStreamNotice(L("Casque de retour : son rétabli"), systemImage: "headphones")
+        }
+        guard isStreaming, choice != .nothing, !isAudioMuted else { return audioEngine.setMuted(isAudioMuted) }
+        isMutedForHeadphones = true
+        isAudioMuted = true
+        audioEngine.setMuted(true)
+        telemetryLogger.info("Casque déconnecté : son coupé", subsystem: "Audio")
+        showStreamNotice(choice == .pause ? L("Casque déconnecté : son coupé, Options pressé") : L("Casque déconnecté : son coupé"), systemImage: "speaker.slash.fill", seconds: 4)
+        guard choice == .pause else { return }
+        let session = activeSession
+        Task { @MainActor [weak self] in
+            // Headphones that come back at once were only changing mode: the game goes on.
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self, self.isMutedForHeadphones, self.isStreaming, session === self.activeSession else { return }
+            self.controllerManager.router.press(.options)
+        }
+    }
+
+    /// Back to the player's own choice.
+    func forgetHeadphoneLoss() {
+        guard isMutedForHeadphones else { return }
+        isMutedForHeadphones = false
+        isAudioMuted = settings.preferences.isAudioMuted
+        audioEngine.setMuted(isAudioMuted)
     }
 }
 

@@ -138,7 +138,15 @@ public final class AppState: ObservableObject {
     var screenshotNumber = 0
     /// Unplugged with 20 % of charge or less: the picture is lightened (Réglages › Général).
     @Published var isSavingBattery = false
+    /// The Mac is hot: the picture is lightened until it has cooled down.
+    @Published var isCooling = false
+    let heatMonitor = HeatMonitor()
     let batteryMonitor = BatteryMonitor()
+    var headphoneWatch: HeadphoneWatch?
+    /// Read by the watch, on its queue.
+    let mutesWithoutHeadphones = OSAllocatedUnfairLock(initialState: false)
+    /// The sound was cut because the headphones went away: never saved in the settings.
+    var isMutedForHeadphones = false
     /// The game is in the small window that stays above the others.
     @Published var isMiniWindow = false
     /// Videos of the game (see PlayExtras.swift).
@@ -177,7 +185,7 @@ public final class AppState: ObservableObject {
     @Published public var showVideoContentProtected: Bool = false
 
     private var beaconScanner: DSConsoleBeaconScanner?
-    private var activeSession: DSRemotePlaySession?
+    private(set) var activeSession: DSRemotePlaySession?
     /// Read on the network thread for every audio packet, written on main: must be thread-safe.
     private let activeAudioChannels = OSAllocatedUnfairLock(initialState: 2)
     private let activeAudioRate = OSAllocatedUnfairLock(initialState: 48_000.0)
@@ -264,6 +272,12 @@ public final class AppState: ObservableObject {
             self.updateBatterySaving(self.settings.preferences)
         }
         batteryMonitor.start()
+        heatMonitor.onChange = { [weak self] in
+            guard let self else { return }
+            self.updateCooling(self.settings.preferences)
+        }
+        heatMonitor.start()
+        startHeadphoneWatch()
 
         videoRenderer.onStatsUpdated = { [weak self] stats in
             Task { @MainActor [weak self] in
@@ -422,6 +436,7 @@ public final class AppState: ObservableObject {
         if changes.audio {
             audioEngine.setCrossfeed(prefs.headphoneCrossfeed)
             micEngine.setGain(prefs.microphoneGain)
+            micEngine.setCleaning(prefs.cleansVoice, reference: audioEngine.echoReference)
             if appliedMicrophoneUID != prefs.microphoneDeviceUID {
                 appliedMicrophoneUID = prefs.microphoneDeviceUID
                 micEngine.setPreferredDevice(uid: prefs.microphoneDeviceUID)
@@ -433,8 +448,10 @@ public final class AppState: ObservableObject {
                 }
             }
             audioEngine.setVolume(prefs.audioVolume)
-            audioEngine.setMuted(prefs.isAudioMuted)
-            if isAudioMuted != prefs.isAudioMuted { isAudioMuted = prefs.isAudioMuted }
+            mutesWithoutHeadphones.withLock { $0 = prefs.headphoneLoss != .nothing }
+            let isMuted = prefs.isAudioMuted || isMutedForHeadphones
+            audioEngine.setMuted(isMuted)
+            if isAudioMuted != isMuted { isAudioMuted = isMuted }
         }
         if changes.input {
             keyboardMapper.setProfile(prefs.activeControlProfile)
@@ -456,6 +473,7 @@ public final class AppState: ObservableObject {
         // Image options apply live: no reconnection needed (stream resolution / bitrate excepted).
         if changes.presentation { applyPicture(prefs) }
         updateBatterySaving(prefs)
+        updateCooling(prefs)
         recorder.setRecordsVoice(prefs.recordVoice)
         if appliedKeepReplay != prefs.keepReplay {
             appliedKeepReplay = prefs.keepReplay
@@ -2033,7 +2051,7 @@ public final class AppState: ObservableObject {
             session.stop(enterConsoleStandby: enterStandby, synchronous: waitUntilClosed)
             finishRecordings(wait: waitUntilClosed)
         }
-        if reconnection == nil { MiniWindow.shared.leave(appState: self) }
+        if reconnection == nil { MiniWindow.shared.leave(appState: self); forgetHeadphoneLoss() }
 
         micEngine.stop()
         audioEngine.stop()
@@ -2251,7 +2269,7 @@ public final class AppState: ObservableObject {
     private func governOutputResolution(_ d: PresenterDiagnostics) {
         let prefs = settings.preferences
         // A lightened picture says nothing about what the Mac can hold.
-        guard prefs.outputResolution == .automatic, prefs.allowOutputStepDown, !isSavingBattery, !isMiniWindow else { outputGovernor.reset(); return }
+        guard prefs.outputResolution == .automatic, prefs.allowOutputStepDown, !isSavingBattery, !isCooling, !isMiniWindow else { outputGovernor.reset(); return }
         guard outputGovernor.update(processedGPUMs: d.processedGPUMs, refreshPeriodMs: d.refreshPeriodMs,
                                     droppedFrames: d.droppedFrames, interval: 0.5) else { return }
         let current = prefs.effectiveOutputResolution
@@ -2326,6 +2344,7 @@ public final class AppState: ObservableObject {
         case .streamConnected:
             directFallbackCardID = nil
             let resumed = reconnection
+            if resumed == nil { forgetHeadphoneLoss() }
             cancelReconnection()
             isConnecting = false
             isStreaming = true
@@ -2467,6 +2486,7 @@ public final class AppState: ObservableObject {
     }
 
     public func toggleAudioMute() {
+        isMutedForHeadphones = false
         isAudioMuted.toggle()
         settings.preferences.isAudioMuted = isAudioMuted
         audioEngine.setMuted(isAudioMuted)
@@ -2511,6 +2531,7 @@ public final class AppState: ObservableObject {
         guard let currentSession = activeSession else { return }
         micEngine.setPreferredDevice(uid: settings.preferences.microphoneDeviceUID)
         micEngine.setGain(settings.preferences.microphoneGain)
+        micEngine.setCleaning(settings.preferences.cleansVoice, reference: audioEngine.echoReference)
         micEngine.setMuted(false)
         Task { [weak self, weak currentSession] in
             guard let self else { return }

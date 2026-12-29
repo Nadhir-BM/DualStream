@@ -84,8 +84,121 @@ final class StreamFullScreenButton: NSObject {
     }
 }
 
-/// Panel at the bottom of the game, like the console's own: measurements, then large buttons with their names.
-/// Nothing is on the picture until the pointer reaches the bottom of it.
+/// Buttons of the panel over the game.
+public enum StreamButton: String, Codable, CaseIterable, Sendable {
+    case sound, microphone, refresh, screenshot, record, replay, ps, fullScreen, format, mini, rest, quit
+
+    /// Icon and name in the settings; over the game they follow what the button does next.
+    var icon: String {
+        switch self {
+        case .sound: return "speaker.wave.2.fill"
+        case .microphone: return "mic.fill"
+        case .refresh: return "arrow.clockwise"
+        case .screenshot: return "camera.fill"
+        case .record: return "record.circle"
+        case .replay: return "gobackward.30"
+        case .ps: return "playstation.logo"
+        case .fullScreen: return "arrow.up.left.and.arrow.down.right"
+        case .format: return "aspectratio"
+        case .mini: return "pip.enter"
+        case .rest: return "moon.zzz.fill"
+        case .quit: return "xmark"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .sound: return "Son"
+        case .microphone: return "Micro"
+        case .refresh: return "Rafraîchir"
+        case .screenshot: return "Capture"
+        case .record: return "Filmer"
+        case .replay: return "30 s"
+        case .ps: return "PS"
+        case .fullScreen: return "Plein écran"
+        case .format: return "Format"
+        case .mini: return "Mini"
+        case .rest: return "Repos"
+        case .quit: return "Quitter"
+        }
+    }
+}
+
+/// The player's own panel: which buttons, in which order, on which side of the picture.
+public struct StreamBar: Codable, Equatable, Sendable {
+    public enum Place: String, Codable, CaseIterable, Sendable {
+        case bottom, top, left, right
+        var title: String {
+            switch self {
+            case .bottom: return "Bas"
+            case .top: return "Haut"
+            case .left: return "Gauche"
+            case .right: return "Droite"
+            }
+        }
+        var isSide: Bool { self == .left || self == .right }
+        var alignment: Alignment {
+            switch self {
+            case .bottom: return .bottom
+            case .top: return .top
+            case .left: return .leading
+            case .right: return .trailing
+            }
+        }
+    }
+
+    public var place = Place.bottom
+    /// Every button, those out of the panel too: they keep their place.
+    public private(set) var order = StreamButton.allCases
+    public private(set) var hidden = Set<StreamButton>()
+
+    public init() {}
+
+    var shown: [StreamButton] { order.filter { !hidden.contains($0) } }
+
+    /// Without "Quit", a full-screen game would have no visible way out.
+    mutating func toggle(_ button: StreamButton) {
+        guard button != .quit else { return }
+        if hidden.remove(button) == nil { hidden.insert(button) }
+    }
+
+    /// `button` takes the place of `other`; the ones in between make room.
+    mutating func move(_ button: StreamButton, to other: StreamButton) {
+        guard button != other, let from = order.firstIndex(of: button), let to = order.firstIndex(of: other) else { return }
+        order.remove(at: from)
+        order.insert(button, at: to)
+    }
+
+    mutating func shift(_ button: StreamButton, by step: Int) {
+        let shown = shown
+        guard let i = shown.firstIndex(of: button), shown.indices.contains(i + step) else { return }
+        move(button, to: shown[i + step])
+    }
+
+    private enum CodingKeys: String, CodingKey { case place, order, hidden }
+
+    /// Buttons of a later version are ignored; those added since the file was written come before the last one.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        place = (try? c.decode(Place.self, forKey: .place)) ?? .bottom
+        hidden = Set(((try? c.decode([String].self, forKey: .hidden)) ?? []).compactMap(StreamButton.init(rawValue:))).subtracting([.quit])
+        var known: [StreamButton] = []
+        for button in ((try? c.decode([String].self, forKey: .order)) ?? []).compactMap(StreamButton.init(rawValue:)) where !known.contains(button) { known.append(button) }
+        guard !known.isEmpty else { return }
+        known.insert(contentsOf: StreamButton.allCases.filter { !known.contains($0) }, at: known.count - 1)
+        order = known
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(place, forKey: .place)
+        try c.encode(order, forKey: .order)
+        try c.encode(order.filter(hidden.contains), forKey: .hidden)
+    }
+}
+
+/// Panel at one edge of the game, like the console's own: measurements, then large buttons with their names.
+/// Nothing is on the picture until the pointer reaches that edge.
 struct StreamPanel: View {
     struct Item: Identifiable {
         let icon: String, label: String
@@ -104,28 +217,76 @@ struct StreamPanel: View {
     let loss: Double
     let details: [String]
     let buttons: [Item]
+    var place = StreamBar.Place.bottom
 
     static func warns(loss: Double) -> Bool { loss >= 1 }
     private var warningColor: Color { loss < 3 ? .yellow : .orange }
+
+    /// The same for any edge.
+    static func isReached(_ point: CGPoint, in size: CGSize, place: StreamBar.Place, isOpen: Bool) -> Bool {
+        switch place {
+        case .bottom: return isReached(y: point.y, height: size.height, isOpen: isOpen)
+        case .top: return isReached(y: size.height - point.y, height: size.height, isOpen: isOpen)
+        case .left: return size.width > 0 && point.x <= (isOpen ? 210 : 70)
+        case .right: return size.width > 0 && point.x >= size.width - (isOpen ? 210 : 70)
+        }
+    }
 
     /// The pointer opens the panel near the bottom, and keeps it open anywhere over it.
     static func isReached(y: CGFloat, height: CGFloat, isOpen: Bool) -> Bool {
         height > 0 && y >= height - (isOpen ? 150 : 90)
     }
 
-    var body: some View {
-        VStack(spacing: 14) {
-            state
-            HStack(alignment: .top, spacing: 0) { ForEach(buttons) { PanelButton(item: $0) } }
+    @ViewBuilder private var content: some View {
+        if place.isSide {
+            VStack(spacing: 16) {
+                sideState
+                // One column, then two, then without the names when the window is low.
+                ViewThatFits(in: .vertical) {
+                    columns(1, named: true)
+                    columns(2, named: true)
+                    columns(2, named: false)
+                }
+            }
+            .padding(.vertical, 24)
+            .padding(place == .left ? .leading : .trailing, 14)
+            .padding(place == .left ? .trailing : .leading, 44)
+            .frame(maxHeight: .infinity)
+        } else {
+            VStack(spacing: 14) {
+                if place == .bottom { state }
+                HStack(alignment: .top, spacing: 0) { ForEach(buttons) { PanelButton(item: $0) } }
+                if place == .top { state }
+            }
+            .padding(place == .bottom ? .top : .bottom, 56)
+            .padding(place == .bottom ? .bottom : .top, 20)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.top, 56)
-        .padding(.bottom, 20)
-        .padding(.horizontal, 18)
-        .frame(maxWidth: .infinity)
+    }
+
+    private func columns(_ count: Int, named: Bool) -> some View {
+        let height = (buttons.count + count - 1) / count
+        return HStack(alignment: .top, spacing: 0) {
+            ForEach(0..<count, id: \.self) { column in
+                VStack(spacing: 10) { ForEach(buttons.dropFirst(column * height).prefix(height)) { PanelButton(item: $0, isNamed: named) } }
+            }
+        }
+    }
+
+    private var startPoint: UnitPoint {
+        switch place { case .bottom: return .top; case .top: return .bottom; case .left: return .trailing; case .right: return .leading }
+    }
+    private var endPoint: UnitPoint {
+        switch place { case .bottom: return .bottom; case .top: return .top; case .left: return .leading; case .right: return .trailing }
+    }
+
+    var body: some View {
+        content
         // Plain gradient instead of a live blur: blurring the video costs GPU time every frame.
         .background {
             LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.62), location: 0.4), .init(color: .black.opacity(0.88), location: 1)],
-                           startPoint: .top, endPoint: .bottom)
+                           startPoint: startPoint, endPoint: endPoint)
                 .allowsHitTesting(false)
         }
         .environment(\.colorScheme, .dark)
@@ -138,10 +299,28 @@ struct StreamPanel: View {
             .environment(\.colorScheme, .dark)
     }
 
+    private var light: some View {
+        Circle().fill(!isStreaming ? .orange : rate != nil && Self.warns(loss: loss) ? warningColor : .green).frame(width: 6, height: 6)
+    }
+
+    /// Narrow: only what matters most, one under the other.
+    private var sideState: some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 6) { light; Text(verbatim: console).fontWeight(.semibold).foregroundStyle(.white.opacity(0.95)).lineLimit(1) }
+            if let rate {
+                Text(verbatim: rate).fixedSize().help(rateHelp)
+                if Self.warns(loss: loss) { Text(L("Perte %.1f%%", loss)).foregroundStyle(warningColor).fixedSize() }
+            }
+        }
+        .font(.system(size: 12, weight: .medium).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.7))
+        .frame(width: 120)
+        .accessibilityElement(children: .combine)
+    }
+
     private var state: some View {
         HStack(spacing: 8) {
-            Circle().fill(!isStreaming ? .orange : rate != nil && Self.warns(loss: loss) ? warningColor : .green)
-                .frame(width: 6, height: 6)
+            light
             Text(verbatim: console).fontWeight(.semibold).foregroundStyle(.white.opacity(0.95)).fixedSize()
             if let rate {
                 Text(verbatim: rate).fixedSize().help(rateHelp)
@@ -156,6 +335,7 @@ struct StreamPanel: View {
 
     private struct PanelButton: View {
         let item: Item
+        var isNamed = true
         @State private var isOver = false
         var body: some View {
             Button(action: item.action) {
@@ -165,7 +345,7 @@ struct StreamPanel: View {
                         .foregroundStyle(!item.isQuit && isOver ? .black : .white)
                         .frame(width: 44, height: 44)
                         .background(item.isQuit ? Color.red.opacity(isOver ? 1 : 0.8) : .white.opacity(isOver ? 0.95 : 0.16), in: Circle())
-                    Text(L(item.label)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(isOver ? 1 : 0.8)).lineLimit(1)
+                    if isNamed { Text(L(item.label)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(isOver ? 1 : 0.8)).lineLimit(1) }
                 }
                 .frame(width: 72)
                 .contentShape(Rectangle())
@@ -186,7 +366,7 @@ public struct StreamStageView: View {
 
     /// The panel is open: only while the pointer is at the bottom of the picture.
     @State private var showHUD = false
-    @State private var stageHeight: CGFloat = 0
+    @State private var stageSize = CGSize.zero
     @State private var passcodeDraft: String = ""
     @State private var keyboardDraft: String = ""
     @State private var streamWindow: NSWindow?
@@ -262,11 +442,10 @@ public struct StreamStageView: View {
             }
             .allowsHitTesting(false)
 
-            VStack {
-                Spacer()
-                SmoothPresence(isShown: showHUD, from: 40) { streamPanel }
-            }
-            .ignoresSafeArea()
+            SmoothPresence(isShown: showHUD, from: bar.place.isSide ? 0 : bar.place == .top ? -40 : 40, fromSide: bar.place == .left ? -40 : bar.place == .right ? 40 : 0) { streamPanel }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: bar.place.alignment)
+                // At the top, below the title of the window.
+                .ignoresSafeArea(edges: bar.place == .bottom ? .all : [.horizontal, .bottom])
             VStack {
                 Spacer()
                 SmoothPresence(isShown: keepsMeasurements && !showHUD && !appState.isMiniWindow, from: 0) { streamPanel.measurementsOnly.padding(.bottom, 12) }
@@ -316,7 +495,7 @@ public struct StreamStageView: View {
             }
         }
         .background(GeometryReader { geo in
-            Color.clear.onAppear { stageHeight = geo.size.height }.onValueChange(of: geo.size.height) { stageHeight = $0 }
+            Color.clear.onAppear { stageSize = geo.size }.onValueChange(of: geo.size) { stageSize = $0 }
         })
         .onValueChange(of: appState.isRemoteKeyboardOpen || appState.isMouseCaptured || appState.showPasscodePrompt) { busy in
             if busy { hudPointer(over: false) }
@@ -330,7 +509,7 @@ public struct StreamStageView: View {
         .onContinuousHover { phase in
             switch phase {
             case .active(let location):
-                hudPointer(over: StreamPanel.isReached(y: location.y, height: stageHeight, isOpen: showHUD))
+                hudPointer(over: StreamPanel.isReached(location, in: stageSize, place: bar.place, isOpen: showHUD))
                 pointerMoved(to: location)
             case .ended:
                 hudPointer(over: false)
@@ -442,6 +621,8 @@ public struct StreamStageView: View {
 
     private var keepsMeasurements: Bool { appState.settings.preferences.keepHUDVisible && showsStats }
 
+    private var bar: StreamBar { appState.settings.preferences.streamBar }
+
     /// What the picture button does next.
     private var nextDisplayMode: VideoDisplayMode { appState.settings.preferences.displayMode.next }
 
@@ -454,36 +635,53 @@ public struct StreamStageView: View {
                 ? L("%ld images générées par seconde (interpolation) : elles ne sont pas des images du jeu.", appState.generatedFPS) : "",
             loss: appState.packetLossPercent,
             details: showsStats ? barDetails : [],
-            buttons: [
-                .init(icon: appState.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: "Son", name: "Son") { appState.toggleAudioMute() },
-                .init(icon: (appState.isMicEnabled && !appState.isMicMuted) ? "mic.fill" : "mic.slash.fill", label: "Micro", name: "Microphone") { appState.toggleMicrophone() },
-                .init(icon: "arrow.clockwise", label: "Rafraîchir", name: "Rafraîchir l'image (Image clé IDR)") { appState.requestIDRKeyframe() },
-                .init(icon: "camera.fill", label: "Capture", name: "Capture d'écran") { appState.takeScreenshot() },
-                .init(icon: appState.recordingStartedAt == nil ? "record.circle" : "stop.circle.fill",
-                      label: appState.recordingStartedAt == nil ? "Filmer" : "Arrêter",
-                      name: appState.recordingStartedAt == nil ? "Enregistrer la partie en vidéo" : "Arrêter la vidéo") { appState.toggleRecording() },
-                .init(icon: "gobackward.30", label: "30 s", name: "Garder les 30 dernières secondes") { appState.saveReplay() },
-                .init(icon: "playstation.logo", label: "PS", name: "Bouton PS") { appState.sendPSButton() },
-                .init(icon: "arrow.up.left.and.arrow.down.right", label: "Plein écran", name: "Plein écran") {
-                    StreamFullScreenButton.shared.attach(streamWindow ?? NSApp.keyWindow)
-                    StreamFullScreenButton.shared.toggle()
-                },
-                .init(icon: nextDisplayMode.systemImage, label: nextDisplayMode.buttonLabel,
-                      name: "Format de l'image : entière, remplie ou étirée") { appState.cycleDisplayMode() },
-                .init(icon: "pip.enter", label: "Mini", name: "Mini-fenêtre toujours visible") {
-                    showHUD = false
-                    MiniWindow.shared.toggle(streamWindow ?? NSApp.keyWindow, appState: appState)
-                },
-                .init(icon: "moon.zzz.fill", label: "Repos", name: "Mettre la console en repos et quitter") {
-                    appState.disconnect(enterStandby: true)
-                    dismiss()
-                },
-                .init(icon: "xmark", label: "Quitter", name: "Quitter", isQuit: true) {
-                    appState.disconnect(enterStandby: false)
-                    dismiss()
-                },
-            ]
+            buttons: bar.shown.map(item),
+            place: bar.place
         )
+    }
+
+    private func item(_ button: StreamButton) -> StreamPanel.Item {
+        switch button {
+        case .sound:
+            return .init(icon: appState.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: "Son", name: "Son") { appState.toggleAudioMute() }
+        case .microphone:
+            return .init(icon: (appState.isMicEnabled && !appState.isMicMuted) ? "mic.fill" : "mic.slash.fill", label: "Micro", name: "Microphone") { appState.toggleMicrophone() }
+        case .refresh:
+            return .init(icon: "arrow.clockwise", label: "Rafraîchir", name: "Rafraîchir l'image (Image clé IDR)") { appState.requestIDRKeyframe() }
+        case .screenshot:
+            return .init(icon: "camera.fill", label: "Capture", name: "Capture d'écran") { appState.takeScreenshot() }
+        case .record:
+            return .init(icon: appState.recordingStartedAt == nil ? "record.circle" : "stop.circle.fill",
+                         label: appState.recordingStartedAt == nil ? "Filmer" : "Arrêter",
+                         name: appState.recordingStartedAt == nil ? "Enregistrer la partie en vidéo" : "Arrêter la vidéo") { appState.toggleRecording() }
+        case .replay:
+            return .init(icon: "gobackward.30", label: "30 s", name: "Garder les 30 dernières secondes") { appState.saveReplay() }
+        case .ps:
+            return .init(icon: "playstation.logo", label: "PS", name: "Bouton PS") { appState.sendPSButton() }
+        case .fullScreen:
+            return .init(icon: "arrow.up.left.and.arrow.down.right", label: "Plein écran", name: "Plein écran") {
+                StreamFullScreenButton.shared.attach(streamWindow ?? NSApp.keyWindow)
+                StreamFullScreenButton.shared.toggle()
+            }
+        case .format:
+            return .init(icon: nextDisplayMode.systemImage, label: nextDisplayMode.buttonLabel,
+                         name: "Format de l'image : entière, remplie ou étirée") { appState.cycleDisplayMode() }
+        case .mini:
+            return .init(icon: "pip.enter", label: "Mini", name: "Mini-fenêtre toujours visible") {
+                showHUD = false
+                MiniWindow.shared.toggle(streamWindow ?? NSApp.keyWindow, appState: appState)
+            }
+        case .rest:
+            return .init(icon: "moon.zzz.fill", label: "Repos", name: "Mettre la console en repos et quitter") {
+                appState.disconnect(enterStandby: true)
+                dismiss()
+            }
+        case .quit:
+            return .init(icon: "xmark", label: "Quitter", name: "Quitter", isQuit: true) {
+                appState.disconnect(enterStandby: false)
+                dismiss()
+            }
+        }
     }
 
     private var showsStats: Bool { appState.settings.preferences.showHUDStats && appState.isStreaming }
@@ -497,7 +695,7 @@ public struct StreamStageView: View {
     private var barDetails: [String] {
         let video = appState.videoStats, quality = appState.settings.preferences.resolvedQuality
         var out: [String] = []
-        if appState.usesEnhancedPresentation && quality.upscaler != .off && !appState.isSavingBattery { out.append(quality.upscaler == .fsr1 ? "FSR" : "MetalFX") }
+        if appState.usesEnhancedPresentation && quality.upscaler != .off && !appState.isSavingBattery, !appState.isCooling { out.append(quality.upscaler == .fsr1 ? "FSR" : "MetalFX") }
         if video.width > 0 { out.append("\(video.width)×\(video.height)") }
         out.append(video.codecName + (video.isHardwareAccelerated ? " HW" : ""))
         out.append(String(format: "%.1f ms", video.decodeTimeMs))
@@ -794,6 +992,8 @@ struct SmoothPresence<Content: View>: View {
     let isShown: Bool
     /// Where it comes from and goes back to, in points from its place (positive = below).
     let from: CGFloat
+    /// The same sideways (positive = from the right).
+    var fromSide: CGFloat = 0
     @ViewBuilder var content: Content
     @State private var isMounted = false
     @State private var isVisible = false
@@ -807,7 +1007,7 @@ struct SmoothPresence<Content: View>: View {
             if isMounted {
                 content
                     .opacity(isVisible ? 1 : 0)
-                    .offset(y: isVisible || reduceMotion ? 0 : from)
+                    .offset(x: isVisible || reduceMotion ? 0 : fromSide, y: isVisible || reduceMotion ? 0 : from)
                     .allowsHitTesting(isVisible)
                     .accessibilityHidden(!isVisible)
                     .transition(.identity)
@@ -857,5 +1057,205 @@ struct ScreenshotFlash: View {
                 withAnimation(.easeOut(duration: 0.7)) { opacity = 0 }
             }
         }
+    }
+}
+
+// MARK: - Settings of the panel
+
+/// The player arranges the panel on a small picture of the game: buttons are dragged to another place or down to the
+/// tray, a click does the same, and the panel itself is dragged to another edge.
+struct StreamBarEditor: View {
+    @Binding var bar: StreamBar
+    /// The one that follows the pointer, and where its centre is.
+    @State private var dragged: StreamButton?
+    @State private var centre = CGPoint.zero
+    /// From the pointer to the centre of what it holds.
+    @State private var grab = CGSize.zero
+    /// The panel is being moved to another edge.
+    @State private var isMovingPanel = false
+    @State private var hovered: StreamButton?
+    @State private var picture: CGImage?
+    private static let area = "barre"
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82) }
+
+    /// Where everything is, for a width.
+    struct Plan {
+        static let screenHeight: CGFloat = 300, trayTop: CGFloat = 350, height: CGFloat = 426
+        let screen: CGRect, tray: CGRect, panel: CGRect, cell: CGSize
+        let places: [StreamButton: CGPoint]
+
+        init(bar: StreamBar, width: CGFloat) {
+            let wide = min(width, Self.screenHeight * 16 / 9), shown = bar.shown, n = CGFloat(shown.count)
+            screen = CGRect(x: (width - wide) / 2, y: 0, width: wide, height: Self.screenHeight)
+            tray = CGRect(x: 0, y: Self.trayTop, width: width, height: Self.height - Self.trayTop)
+            // On a side: one column, then two, like the panel in a low window.
+            let columns = bar.place.isSide && n > 6 ? 2 : 1, rows = (shown.count + columns - 1) / columns
+            cell = bar.place.isSide ? CGSize(width: 54, height: 47) : CGSize(width: min(50, (wide - 32) / max(1, n)), height: 45)
+            let size = bar.place.isSide ? CGSize(width: CGFloat(columns) * cell.width + 8, height: CGFloat(rows) * cell.height + 8)
+                                        : CGSize(width: n * cell.width + 12, height: cell.height + 10)
+            let origin: CGPoint
+            switch bar.place {
+            case .bottom: origin = CGPoint(x: screen.midX - size.width / 2, y: screen.maxY - size.height - 8)
+            case .top: origin = CGPoint(x: screen.midX - size.width / 2, y: 8)
+            case .left: origin = CGPoint(x: screen.minX + 8, y: screen.midY - size.height / 2)
+            case .right: origin = CGPoint(x: screen.maxX - size.width - 8, y: screen.midY - size.height / 2)
+            }
+            panel = CGRect(origin: origin, size: size)
+            var places: [StreamButton: CGPoint] = [:]
+            for (i, button) in shown.enumerated() {
+                places[button] = bar.place.isSide
+                    ? CGPoint(x: panel.minX + 4 + (CGFloat(i / rows) + 0.5) * cell.width, y: panel.minY + 4 + (CGFloat(i % rows) + 0.5) * cell.height)
+                    : CGPoint(x: panel.minX + 6 + (CGFloat(i) + 0.5) * cell.width, y: panel.midY)
+            }
+            let hidden = bar.order.filter(bar.hidden.contains), step = min(58, (width - 20) / CGFloat(max(1, hidden.count)))
+            for (i, button) in hidden.enumerated() { places[button] = CGPoint(x: 10 + (CGFloat(i) + 0.5) * step, y: tray.midY) }
+            self.places = places
+        }
+
+        /// The edge the pointer is closest to.
+        func edge(_ point: CGPoint) -> StreamBar.Place {
+            let x = (point.x - screen.minX) / screen.width, y = point.y / screen.height
+            return [(StreamBar.Place.bottom, 1 - y), (.top, y), (.left, x), (.right, 1 - x)].min { $0.1 < $1.1 }!.0
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                Text("Place à l'écran")
+                Spacer()
+                SlidingPills(choice: $bar.place.animation(motion), values: StreamBar.Place.allCases, titles: StreamBar.Place.allCases.map { LocalizedStringKey($0.title) })
+            }
+            GeometryReader { geo in editor(Plan(bar: bar, width: geo.size.width)) }.frame(height: Plan.height)
+        }
+        .padding(.vertical, 4)
+        .task { if let image = await WhatsNew.picture("News-replay") { withAnimation(.easeOut(duration: 0.25)) { picture = image } } }
+    }
+
+    private func editor(_ plan: Plan) -> some View {
+        ZStack(alignment: .topLeading) {
+            screen(plan)
+            tray(plan)
+            // One view for each button, in the panel or in the tray: it travels from one to the other.
+            ForEach(StreamButton.allCases, id: \.self) { button in
+                let isHeld = button == dragged
+                chip(button, width: bar.hidden.contains(button) ? 56 : plan.cell.width)
+                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.area))
+                        .onChanged { drag(button, $0, plan) }
+                        .onEnded { _ in withAnimation(motion) { dragged = nil } })
+                    .position(isHeld ? centre : plan.places[button] ?? .zero)
+                    // Under the pointer at once: only the others take their time.
+                    .transaction { if isHeld { $0.animation = nil } }
+                    .zIndex(isHeld ? 1 : 0)
+            }
+        }
+        .coordinateSpace(name: Self.area)
+    }
+
+    /// The game, small, with the panel where it will open.
+    private func screen(_ plan: Plan) -> some View {
+        ZStack(alignment: .topLeading) {
+            LinearGradient(colors: [Color(red: 0.2, green: 0.24, blue: 0.5), Color(red: 0.55, green: 0.3, blue: 0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay { if let picture { Image(decorative: picture, scale: 1).resizable().scaledToFill().transition(.opacity) } }
+                .frame(width: plan.screen.width, height: plan.screen.height).clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.14)))
+                .offset(x: plan.screen.minX)
+                .accessibilityHidden(true)
+            RoundedRectangle(cornerRadius: 17).fill(Color.black.opacity(0.66))
+                .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(Color.white.opacity(isMovingPanel ? 0.7 : 0.16)))
+                .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                .frame(width: plan.panel.width, height: plan.panel.height)
+                .contentShape(RoundedRectangle(cornerRadius: 17))
+                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.area))
+                    .onChanged { drag in
+                        let edge = plan.edge(drag.location)
+                        withAnimation(motion) { isMovingPanel = true; if edge != bar.place { bar.place = edge } }
+                    }
+                    .onEnded { _ in withAnimation(motion) { isMovingPanel = false } })
+                .position(x: plan.panel.midX, y: plan.panel.midY)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// What is out of the panel, ready to come back.
+    private func tray(_ plan: Plan) -> some View {
+        let isTarget = dragged.map { bar.hidden.contains($0) } ?? false
+        return ZStack(alignment: .topLeading) {
+            HStack {
+                Text("Boutons retirés").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if bar != StreamBar() {
+                    Button { withAnimation(motion) { bar = StreamBar() } } label: { Label("Remettre la barre d'origine", systemImage: "arrow.uturn.backward") }
+                        .buttonStyle(PillStyle()).controlSize(.small).transition(.opacity)
+                }
+            }
+            .frame(width: plan.tray.width, height: 34).offset(y: Plan.screenHeight + 10)
+            RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(isTarget ? 0.12 : 0.05))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(isTarget ? 0.6 : 0.16), style: StrokeStyle(lineWidth: 1, dash: bar.hidden.isEmpty ? [5, 4] : [])))
+                .overlay {
+                    Text("Faites glisser ici les boutons qui ne vous servent pas").font(.callout).foregroundStyle(.secondary)
+                        .opacity(bar.hidden.isEmpty ? 1 : 0)
+                }
+                .frame(width: plan.tray.width, height: plan.tray.height).offset(y: plan.tray.minY)
+        }
+    }
+
+    /// The others make room while it passes over them; over the tray it leaves the panel.
+    private func drag(_ button: StreamButton, _ value: DragGesture.Value, _ plan: Plan) {
+        if dragged != button {
+            let from = plan.places[button] ?? value.startLocation
+            grab = CGSize(width: from.x - value.startLocation.x, height: from.y - value.startLocation.y)
+            dragged = button
+        }
+        centre = CGPoint(x: value.location.x + grab.width, y: value.location.y + grab.height)
+        var next = bar
+        if value.location.y > Plan.screenHeight + 20 {
+            if !bar.hidden.contains(button) { next.toggle(button) }
+        } else {
+            if bar.hidden.contains(button) { next.toggle(button) }
+            let places = Plan(bar: next, width: plan.tray.width).places
+            func distance(_ b: StreamButton) -> CGFloat { places[b].map { hypot($0.x - centre.x, $0.y - centre.y) } ?? .infinity }
+            if let target = next.shown.min(by: { distance($0) < distance($1) }) { next.move(button, to: target) }
+        }
+        if next != bar { withAnimation(motion) { bar = next } }
+    }
+
+    /// Not a `Button`: on the Mac it keeps the drags for itself.
+    private func chip(_ button: StreamButton, width: CGFloat) -> some View {
+        let isShown = !bar.hidden.contains(button), isHeld = button == dragged, isOver = hovered == button && dragged == nil
+        return VStack(spacing: 3) {
+            Image(systemName: button.icon).font(.system(size: 13, weight: .medium)).foregroundStyle(isOver && button != .quit ? .black : .white)
+                .frame(width: 28, height: 28)
+                .background(button == .quit ? Color.red.opacity(isOver ? 1 : 0.8) : .white.opacity(isOver ? 0.95 : 0.18), in: Circle())
+                .overlay(alignment: .topTrailing) {
+                    // In the panel, only under the pointer: it stays as it is in the game.
+                    Image(systemName: isShown ? "minus.circle.fill" : "plus.circle.fill")
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, isShown ? Color.red : Color.appAccent)
+                        .font(.system(size: 13)).offset(x: 5, y: -4)
+                        .opacity(button == .quit || isHeld || (isShown && !isOver) ? 0 : 1)
+                }
+            Text(L(button.label)).font(.system(size: width < 46 ? 7.5 : 9, weight: .medium)).foregroundStyle(.white.opacity(0.85)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(width: width, height: 45)
+        .contentShape(Rectangle())
+        .scaleEffect(isHeld ? 1.25 : 1)
+        .shadow(color: .black.opacity(isHeld ? 0.6 : 0), radius: 8, y: 4)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: isHeld)
+        .animation(.easeOut(duration: 0.12), value: isOver)
+        .onHover { if $0 { hovered = button } else if hovered == button { hovered = nil } }
+        .onTapGesture { withAnimation(motion) { bar.toggle(button) } }
+        .contextMenu {
+            Button("Vers l'avant") { withAnimation(motion) { bar.shift(button, by: -1) } }
+            Button("Vers l'arrière") { withAnimation(motion) { bar.shift(button, by: 1) } }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L(button.label))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isShown ? .isSelected : [])
+        .accessibilityAction { bar.toggle(button) }
+        .accessibilityAction(named: Text("Vers l'avant")) { bar.shift(button, by: -1) }
+        .accessibilityAction(named: Text("Vers l'arrière")) { bar.shift(button, by: 1) }
     }
 }

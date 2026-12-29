@@ -533,7 +533,7 @@ public struct PreferenceChanges: Equatable, Sendable {
         logging = old.verboseLogging != new.verboseLogging
         audio = old.audioVolume != new.audioVolume || old.isAudioMuted != new.isAudioMuted
             || old.headphoneCrossfeed != new.headphoneCrossfeed || old.microphoneGain != new.microphoneGain
-            || old.microphoneDeviceUID != new.microphoneDeviceUID
+            || old.microphoneDeviceUID != new.microphoneDeviceUID || old.headphoneLoss != new.headphoneLoss || old.cleansVoice != new.cleansVoice
         input = old.keyMap != new.keyMap || old.controllerMap != new.controllerMap
             || old.controlProfiles != new.controlProfiles || old.activeControlProfileID != new.activeControlProfileID || old.customLightBarColor != new.customLightBarColor
         consoles = old.manualEntries != new.manualEntries || old.pairedConsoles != new.pairedConsoles
@@ -832,8 +832,16 @@ public final class SettingsStore: ObservableObject {
         public var screenshotShortcut: CaptureShortcut = .default
         /// Controller icon in the menu bar; with it, closing the windows leaves the Dock.
         public var showMenuBarIcon: Bool = true
+        /// Takes the echo, the fan and the keyboard out of the microphone.
+        public var cleansVoice: Bool = true
+        /// What is done when the headphones go away during a game.
+        public var headphoneLoss: HeadphoneLoss = .nothing
         /// Lightens the picture while the Mac is unplugged with 20 % of charge or less.
         public var batterySaver: Bool = true
+        /// Lightens the picture while the Mac is hot.
+        public var heatSaver: Bool = true
+        /// Buttons of the panel over the game, and where it opens.
+        public var streamBar = StreamBar()
         /// Keeps the last 30 seconds of the game in memory, ready to be saved.
         public var keepReplay: Bool = false
         /// Adds the microphone to the videos, while it is on in the game.
@@ -1103,7 +1111,11 @@ public final class SettingsStore: ObservableObject {
             self.screenshotFolderPath = try? c.decodeIfPresent(String.self, forKey: .screenshotFolderPath)
             self.screenshotShortcut = (try? c.decodeIfPresent(CaptureShortcut.self, forKey: .screenshotShortcut)) ?? .default
             self.showMenuBarIcon = (try? c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon)) ?? true
+            self.cleansVoice = (try? c.decodeIfPresent(Bool.self, forKey: .cleansVoice)) ?? true
+            self.headphoneLoss = (try? c.decodeIfPresent(HeadphoneLoss.self, forKey: .headphoneLoss)) ?? .nothing
             self.batterySaver = (try? c.decodeIfPresent(Bool.self, forKey: .batterySaver)) ?? true
+            self.heatSaver = (try? c.decodeIfPresent(Bool.self, forKey: .heatSaver)) ?? true
+            self.streamBar = (try? c.decodeIfPresent(StreamBar.self, forKey: .streamBar)) ?? StreamBar()
             self.recordVoice = (try? c.decodeIfPresent(Bool.self, forKey: .recordVoice)) ?? false
             self.autoReconnect = (try? c.decodeIfPresent(Bool.self, forKey: .autoReconnect)) ?? true
             self.autoPictureByGame = (try? c.decodeIfPresent(Bool.self, forKey: .autoPictureByGame)) ?? true
@@ -1484,6 +1496,8 @@ public final class SettingsStore: ObservableObject {
                 target.screenshotFolderPath = source.screenshotFolderPath
                 target.screenshotShortcut = source.screenshotShortcut
                 target.batterySaver = source.batterySaver
+                target.heatSaver = source.heatSaver
+                target.streamBar = source.streamBar
                 target.keepReplay = source.keepReplay
                 target.recordVoice = source.recordVoice
                 target.autoPictureByGame = source.autoPictureByGame
@@ -1519,6 +1533,8 @@ public final class SettingsStore: ObservableObject {
                 target.microphoneDeviceUID = source.microphoneDeviceUID
                 target.microphoneGain = source.microphoneGain
                 target.headphoneCrossfeed = source.headphoneCrossfeed
+                target.headphoneLoss = source.headphoneLoss
+                target.cleansVoice = source.cleansVoice
             case .network:
                 target.autoSuppressAWDL = source.autoSuppressAWDL
                 target.requestIDROnFECFailure = source.requestIDROnFECFailure

@@ -27,12 +27,13 @@ final class DualStreamAppDelegate: NSObject, NSApplicationDelegate {
         let state = SharedAppState.instance
         appState = state
         SingleInstance.listenForHandOver()
+        TerminalLink.listen()
         DockPresence.shared.start(appState: state)
         WidgetFeed.shared.start(state)
         FriendAlerts.shared.start(state)
         let atLogin = LoginItem.launchedAtLogin
         LoginItem.applyDefaultOnce()
-        if atLogin { DockPresence.shared.startHidden() }
+        if atLogin || CommandLine.arguments.contains(TerminalLink.hiddenFlag) { DockPresence.shared.startHidden() }
         // Once the window is up: nothing waits for it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MetalVideoPresenter.prepareShaders() }
     }
@@ -129,6 +130,16 @@ enum SingleInstance {
 }
 
 @main
+enum Program {
+    @MainActor
+    static func main() {
+        let arguments = CommandLine.arguments
+        // The Terminal command: nothing of the app is started, not even its Dock icon.
+        if arguments.dropFirst().first == TerminalCommand.flag { TerminalLink.runCommand(Array(arguments.dropFirst(2))) }
+        DualStreamApp.main()
+    }
+}
+
 struct DualStreamApp: App {
     @NSApplicationDelegateAdaptor(DualStreamAppDelegate.self) private var appDelegate
     @StateObject private var appState: AppState

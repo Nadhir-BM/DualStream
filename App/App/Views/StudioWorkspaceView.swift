@@ -124,6 +124,8 @@ public struct StudioWorkspaceView: View {
     @State private var showPSNAccountDetails = false
     @State private var microphones: [AudioInputDevice] = []
     @State private var audioOutput: AudioOutputDeviceInfo?
+    @State private var commandInstalled = TerminalInstaller.isInstalled
+    @State private var commandMessage: String?
     @State private var connectionTestConsoleID: String?
     @State private var connectionTestIncludesInternet = false
 
@@ -1077,12 +1079,22 @@ public struct StudioWorkspaceView: View {
                     Toggle("Alléger l'image quand la batterie est faible", isOn: $appState.settings.preferences.batterySaver)
                     caption(L("Mac débranché et batterie à 20 % ou moins : le Mac arrête d'agrandir et de retoucher l'image, et de créer des images en plus. Tout redevient normal une fois le Mac branché. Vos réglages ne changent pas."))
                 }
+                Toggle("Alléger l'image quand le Mac chauffe", isOn: $appState.settings.preferences.heatSaver)
+                caption(L("Le Mac chaud ralentit et le jeu saccade. DualStream retire donc les effets d'image avant, puis les remet quand le Mac a refroidi pendant au moins une minute. Vos réglages ne changent pas."))
                 if isAdvanced {
                     Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
                         .disabled(!prefs.showHUDStats)
                     Toggle("Ouvrir l'accueil PlayStation au lancement", isOn: $appState.settings.preferences.openHomeOnConnect)
                     Toggle("Empêcher la mise en veille du Mac pendant le jeu", isOn: $appState.settings.preferences.preventMacSleepDuringStream)
                 }
+            }
+
+            Section {
+                StreamBarEditor(bar: $appState.settings.preferences.streamBar)
+            } header: {
+                Text("Barre de jeu")
+            } footer: {
+                Text("Faites glisser un bouton pour le déplacer, ou cliquez dessus pour le retirer ou le remettre. Vous pouvez aussi faire glisser la barre vers un autre bord. Quitter y reste toujours. Pendant le jeu, la barre s'ouvre quand la souris va au bord choisi.")
             }
 
             Section {
@@ -1109,6 +1121,21 @@ public struct StudioWorkspaceView: View {
                 } footer: {
                     Text("Vos amis Discord voient « Joue à DualStream », avec le jeu en cours et son image quand la console l'indique (réseau local). L'app Discord doit être ouverte sur ce Mac ; sans elle, rien n'est envoyé.")
                 }
+            }
+
+            Section {
+                HStack {
+                    Button(commandInstalled ? "Retirer la commande" : "Installer la commande") {
+                        commandMessage = commandInstalled ? TerminalInstaller.remove() : TerminalInstaller.install()
+                        commandInstalled = TerminalInstaller.isInstalled
+                    }
+                    if commandInstalled { Text(verbatim: "dualstream play ps5").font(.body.monospaced()).textSelection(.enabled).foregroundStyle(.secondary) }
+                }
+                if let commandMessage { caption(commandMessage) }
+            } header: {
+                Text("Terminal")
+            } footer: {
+                Text("Pour vos scripts : « dualstream play ps5 » lance le jeu, « dualstream standby » met la console en veille. macOS demande votre mot de passe pour installer la commande.")
             }
 
             Section {
@@ -1453,6 +1480,10 @@ public struct StudioWorkspaceView: View {
                                    ? L("%@ (Bluetooth, ~%.0f ms)", out.name, out.reportedLatencyMs)
                                    : out.name)
                 }
+                Picker("Si le casque se déconnecte en jeu", selection: $appState.settings.preferences.headphoneLoss) {
+                    ForEach(HeadphoneLoss.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                caption(L("Marche aussi quand vous retirez vos AirPods, si macOS passe alors le son sur une autre sortie. Le son revient quand vous remettez le casque. Options ne met pas tous les jeux en pause, et peut relancer un jeu déjà en pause."))
                 Toggle("Spatialisation pour casque (crossfeed)", isOn: $appState.settings.preferences.headphoneCrossfeed)
                 caption(L("Chaque oreille entend aussi un peu de l'autre côté, comme avec des enceintes. Le son ne semble plus « dans la tête », et aucun retard n'est ajouté. Le Remote Play n'envoie que de la stéréo. Pour l'audio spatial avec suivi de la tête sur AirPods, activez « Spatialiser la stéréo » dans le Centre de contrôle de macOS. DualStream ne peut pas le faire à votre place."))
             }
@@ -1479,6 +1510,8 @@ public struct StudioWorkspaceView: View {
                     }
                     Slider(value: $appState.settings.preferences.microphoneGain, in: 0...3, step: 0.05)
                 }
+                Toggle("Réduire le bruit et l'écho", isOn: $appState.settings.preferences.cleansVoice)
+                caption(L("Retire de votre voix le ventilateur, le clavier et le son du jeu qui revient par les haut-parleurs, dans le chat vocal et dans vos vidéos. Votre voix arrive environ 0,06 seconde plus tard. L'écho disparaît après quelques secondes de jeu."))
                 if appState.isMicEnabled {
                     LabeledContent("Niveau") {
                         ProgressView(value: Double(min(1, appState.micInputLevel)))

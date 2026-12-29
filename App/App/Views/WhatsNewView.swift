@@ -1,11 +1,11 @@
 import AVFoundation
 import SwiftUI
 
-/// Presentation of a new version, shown once to those who update: the editors of its
-/// second build, then the captures and widgets of the first one.
+/// Presentation of a new version, shown once to those who update: what its last build
+/// brings, then the editors of the second one, then the captures and widgets of the first.
 enum WhatsNew {
     /// Version these pages talk about.
-    static let version = "1.0.9", build = 2
+    static let version = "1.0.9", build = 3
     private static let key = "DualStreamPresentedVersion", buildKey = "DualStreamPresentedBuild"
 
     /// Someone who updates sees it at the first launch; a new user does not: everything is new to them.
@@ -34,14 +34,24 @@ enum WhatsNew {
     }
 
     enum Page: Int, CaseIterable, Identifiable {
-        case editPhoto, editVideo, photo, video, replay, gallery, widgets
+        case phone, voice, bar, care, editPhoto, editVideo, photo, video, replay, gallery, widgets
         var id: Int { rawValue }
 
         /// What it came with.
-        var release: String { self == .editPhoto || self == .editVideo ? "\(WhatsNew.version) - Build \(WhatsNew.build)" : WhatsNew.version }
+        var release: String {
+            switch self {
+            case .phone, .voice, .bar, .care: return "\(WhatsNew.version) - Build 3"
+            case .editPhoto, .editVideo: return "\(WhatsNew.version) - Build 2"
+            default: return WhatsNew.version
+            }
+        }
 
         var title: String {
             switch self {
+            case .phone: return L("Vos captures sur votre téléphone")
+            case .voice: return L("On vous entend mieux")
+            case .bar: return L("Arrangez la barre de jeu")
+            case .care: return L("Casque débranché, jeu en pause")
             case .editPhoto: return L("Retouchez vos photos")
             case .editVideo: return L("Montez vos vidéos")
             case .photo: return L("Prenez une photo")
@@ -54,6 +64,10 @@ enum WhatsNew {
 
         func text(photoShortcut: String) -> String {
             switch self {
+            case .phone: return L("Dans la Galerie, choisissez une ou plusieurs captures, puis cliquez sur Téléphone. Visez le code avec l'appareil photo. Tout reste sur votre Wi-Fi.")
+            case .voice: return L("Votre micro laisse de côté le ventilateur, le clavier et l'écho du jeu, dans le chat vocal comme dans vos vidéos. C'est déjà activé. Pour changer : Réglages, puis Audio.")
+            case .bar: return L("Gardez les boutons qui vous servent, dans l'ordre que vous voulez, en bas, en haut ou sur un côté. Tout se passe dans Réglages, Général.")
+            case .care: return L("Si votre casque ou vos AirPods se déconnectent, DualStream coupe le son et appuie sur Options. C'est à activer dans Réglages, Audio.")
             case .editPhoto: return L("Changez les couleurs, ajoutez un texte ou un sticker, cachez un pseudo. Ouvrez une photo dans la Galerie, puis cliquez sur Modifier. Votre photo d'origine ne change pas.")
             case .editVideo: return L("Gardez le meilleur moment, accélérez-le, mettez une musique ou passez en vertical pour votre téléphone. Ouvrez une vidéo dans la Galerie, puis cliquez sur Modifier.")
             case .photo: return L("Pendant le jeu, appuyez brièvement sur Create (Share sur PS4) ou faites %@. L'image est rangée dans le dossier de votre console.", photoShortcut)
@@ -171,7 +185,7 @@ struct WhatsNewView: View {
     let photoShortcut: String
     @Binding var keepsReplay: Bool
     let onClose: () -> Void
-    @State var page: WhatsNew.Page = .editPhoto
+    @State var page: WhatsNew.Page = .phone
     /// The pages on screen just before this one, the latest first.
     @State private var trail: [WhatsNew.Page] = []
     @State private var pictures: [String: CGImage] = [:]
@@ -358,6 +372,16 @@ private struct WhatsNewPicture: View {
     var body: some View {
         Group {
             switch page {
+            case .phone: NewsPhoneSending(pictures: ["News-car", "News-replay", "News-photo"].compactMap { pictures[$0] }, isCurrent: isCurrent, size: size)
+            case .voice: NewsCleanVoice(picture: pictures["News-walk"], isCurrent: isCurrent, size: size)
+            case .bar:
+                NewsGameBar(isCurrent: isCurrent, size: size) {
+                    image("News-video").overlay { if !reduceMotion { NewsClip(name: "News-walk", isPlaying: isCurrent, loops: true) } }.padding(.trailing, -40)
+                }
+            case .care:
+                NewsCare(isCurrent: isCurrent, size: size) { plays in
+                    image("News-replay").overlay { if !reduceMotion { NewsClip(name: "News-drive", isPlaying: isCurrent && plays, loops: true, resumes: true) } }
+                }
             case .editPhoto: NewsPhotoEditing(picture: pictures["News-photo"], isCurrent: isCurrent, size: size)
             case .editVideo:
                 NewsVideoEditing(pictures: ["News-video", "News-car", "News-walk", "News-replay"].compactMap { pictures[$0] }, isCurrent: isCurrent, size: size) {
@@ -538,12 +562,15 @@ private struct NewsClip: NSViewRepresentable {
     let name: String
     let isPlaying: Bool
     let loops: Bool
+    /// Goes on from where it was paused.
+    var resumes = false
     var onEnd: () -> Void = {}
 
     func makeNSView(context: Context) -> ClipView { ClipView(name: name, loops: loops) }
 
     func updateNSView(_ view: ClipView, context: Context) {
         view.onEnd = onEnd
+        view.resumes = resumes
         view.isPlaying = isPlaying
     }
 
@@ -551,6 +578,7 @@ private struct NewsClip: NSViewRepresentable {
 
     final class ClipView: NSView {
         var onEnd: () -> Void = {}
+        var resumes = false
         private let player = AVQueuePlayer()
         private var looper: AVPlayerLooper?
         private var observer: NSObjectProtocol?
@@ -585,7 +613,7 @@ private struct NewsClip: NSViewRepresentable {
             didSet {
                 guard isPlaying != oldValue else { return }
                 guard isPlaying else { player.pause(); return }
-                if player.currentTime() > .zero { player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) }
+                if !resumes, player.currentTime() > .zero { player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) }
                 player.play()
             }
         }

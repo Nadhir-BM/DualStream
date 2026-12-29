@@ -24,7 +24,14 @@ struct GalleryView: View {
     /// The video on screen is the one of the cutting page, which left from here and comes back here.
     @State private var isLent = false
     @State private var stage = CaptureStage()
-    @State private var deleting: CaptureItem?
+    /// Several captures are being chosen: a click adds or removes one.
+    @State private var isChoosing = false
+    @State private var chosen = Set<CaptureItem>()
+    /// Last one clicked: Shift takes all those from there.
+    @State private var anchor: CaptureItem?
+    @State private var deleting: [CaptureItem] = []
+    /// Being given to the phone.
+    @State private var sending: [CaptureItem] = []
     @State private var error: String?
 
     static let listWidth: CGFloat = 300
@@ -62,6 +69,16 @@ struct GalleryView: View {
         return before[place...].first { kept.contains($0) } ?? before[..<place].last { kept.contains($0) } ?? after.first
     }
 
+    /// From one to the other, both included, whichever comes first.
+    static func range(from start: CaptureItem?, to end: CaptureItem, in items: [CaptureItem]) -> [CaptureItem] {
+        guard let to = items.firstIndex(of: end) else { return [] }
+        let from = start.flatMap(items.firstIndex(of:)) ?? to
+        return Array(items[min(from, to)...max(from, to)])
+    }
+
+    /// In the order of the list.
+    private var chosenItems: [CaptureItem] { shown.filter(chosen.contains) }
+
     private var shown: [CaptureItem] { Self.shown(items ?? [], console: console, kind: kind) }
     private var consoles: [String] { Set((items ?? []).map(\.console)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
 
@@ -89,9 +106,10 @@ struct GalleryView: View {
             }
         }
         .onValueChange(of: isEditing) {
-            isViewing = $0
+            isViewing = $0 || isChoosing
             if !$0 { isAway = false; isLent = false }
         }
+        .onValueChange(of: isChoosing) { isViewing = $0 || isEditing }
         .onDisappear { isViewing = false }
         .onValueChange(of: console) { _ in keepSelection() }
         .onValueChange(of: kind) { _ in keepSelection() }
@@ -100,9 +118,13 @@ struct GalleryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .captureSaved)) { _ in Task { await reload() } }
         // Files may have been moved in the Finder meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await reload() } }
-        .confirmationDialog(L("Placer cette capture dans la corbeille ?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { item in
-            Button("Placer dans la corbeille", role: .destructive) { trash(item) }
-        } message: { Text(verbatim: $0.url.lastPathComponent) }
+        .confirmationDialog(deleting.count > 1 ? L("Placer %ld captures dans la corbeille ?", deleting.count) : L("Placer cette capture dans la corbeille ?"),
+                            isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } }), presenting: deleting) { items in
+            Button("Placer dans la corbeille", role: .destructive) { trash(items) }
+        } message: { items in if items.count == 1 { Text(verbatim: items[0].url.lastPathComponent) } }
+        .sheet(isPresented: Binding(get: { !sending.isEmpty }, set: { if !$0 { sending = [] } })) {
+            PhoneShareView(files: sending.map(\.url), cards: sending.map(PhoneShare.card)) { sending = [] }
+        }
         .alert(L("Impossible de supprimer la capture"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {} message: { Text(verbatim: error ?? "") }
     }
 
@@ -137,7 +159,27 @@ struct GalleryView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 KindPills(kind: $kind)
-                if consoles.count > 1 { consoleMenu }
+                HStack(spacing: 3) {
+                    if isChoosing {
+                        Button { choose(shown) } label: { Text("Tout sélectionner") }
+                            .buttonStyle(PillStyle()).disabled(chosen.count == shown.count)
+                            .transition(.opacity)
+                    } else if consoles.count > 1 {
+                        consoleMenu.transition(.opacity)
+                    }
+                    Spacer(minLength: 0)
+                    Button { isChoosing ? stopChoosing() : choose([]) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isChoosing ? "checkmark" : "checkmark.circle").font(.system(size: 12, weight: .semibold))
+                            Text(isChoosing ? "Terminer" : "Sélectionner")
+                        }
+                        .contentTransition(.opacity)
+                    }
+                    .buttonStyle(PillStyle(isOn: isChoosing))
+                    .help(L("Choisir plusieurs captures (⌘ clic ou ⇧ clic)"))
+                }
+                .frame(height: 30)
+                .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: isChoosing)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -197,13 +239,16 @@ struct GalleryView: View {
     }
 
     private func tile(_ item: CaptureItem) -> some View {
-        Button { select(item, plays: true) } label: { CaptureTile(item: item, isSelected: item == selected) }
+        // On one of the chosen ones, the menu is for all of them.
+        let targets = chosen.contains(item) ? chosenItems : [item]
+        return Button { click(item, NSApp.currentEvent?.modifierFlags ?? []) } label: { CaptureTile(item: item, isSelected: isChoosing ? chosen.contains(item) : item == selected, isChoosing: isChoosing) }
             .buttonStyle(.plain)
             .contextMenu {
-                ShareLink(item: item.url) { Text("Partager…") }
-                Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                ShareLink(items: targets.map(\.url)) { Text("Partager…") }
+                Button("Envoyer au téléphone…") { sending = targets }
+                Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting(targets.map(\.url)) }
                 Divider()
-                Button("Placer dans la corbeille…", role: .destructive) { deleting = item }
+                Button("Placer dans la corbeille…", role: .destructive) { deleting = targets }
             }
     }
 
@@ -226,15 +271,18 @@ struct GalleryView: View {
                     // Up to the line and to the edge of the window, where the captures come and go.
                     .padding(.leading, -Self.lineGap).padding(.trailing, -20)
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    if isChoosing {
+                        Text(chosen.isEmpty ? L("Cliquez sur les captures à choisir") : chosen.count == 1 ? L("1 capture choisie") : L("%ld captures choisies", chosen.count))
+                            .font(.headline).lineLimit(1).monospacedDigit()
+                    } else { VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: selected.kindName + ", " + selected.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(languageManager.locale)))
                             .font(.headline)
                         Text(verbatim: selected.console).foregroundStyle(.secondary)
                     }
                     .contentTransition(.opacity)
-                    .lineLimit(1)
+                    .lineLimit(1) }
                     Spacer(minLength: 12)
-                    actions(selected)
+                    if isChoosing { chosenActions } else { actions(selected) }
                 }
             }
             .padding([.vertical, .trailing], 20).padding(.leading, Self.lineGap)
@@ -245,10 +293,11 @@ struct GalleryView: View {
     private func actions(_ item: CaptureItem) -> some View {
         HStack(alignment: .top, spacing: 14) {
             ShareLink(item: item.url) { Label("Partager", systemImage: "square.and.arrow.up") }
+            phoneButton([item])
             if item.isVideo || item.canBeDrawnOn { Button { isEditing = true } label: { Label("Modifier", systemImage: "paintbrush.pointed") } }
             Button { NSWorkspace.shared.activateFileViewerSelecting([item.url]) } label: { Label { Text(verbatim: "Finder") } icon: { Image(systemName: "folder") } }
                 .help(L("Afficher dans le Finder")).accessibilityLabel(L("Afficher dans le Finder"))
-            Button { deleting = item } label: { Label("Supprimer", systemImage: "trash") }
+            Button { deleting = [item] } label: { Label("Supprimer", systemImage: "trash") }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .help(L("Placer dans la corbeille"))
         }
@@ -256,11 +305,35 @@ struct GalleryView: View {
         .fixedSize()
     }
 
+    private func phoneButton(_ items: [CaptureItem]) -> some View {
+        Button { sending = items } label: { Label("Téléphone", systemImage: "iphone") }
+            .help(L("Envoyer au téléphone avec un code QR"))
+    }
+
+    private var chosenActions: some View {
+        let items = chosenItems
+        return HStack(alignment: .top, spacing: 14) {
+            ShareLink(items: items.map(\.url)) { Label("Partager", systemImage: "square.and.arrow.up") }
+            phoneButton(items)
+            Button { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) } label: { Label { Text(verbatim: "Finder") } icon: { Image(systemName: "folder") } }
+                .help(L("Afficher dans le Finder")).accessibilityLabel(L("Afficher dans le Finder"))
+            Button { deleting = items } label: { Label("Supprimer", systemImage: "trash") }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .help(L("Placer dans la corbeille"))
+        }
+        .buttonStyle(RoundActionStyle())
+        .fixedSize()
+        .disabled(items.isEmpty)
+        .opacity(items.isEmpty ? 0.4 : 1)
+    }
+
     /// The arrows go through the list.
     private var arrowKeys: some View {
         ZStack {
             ForEach([KeyEquivalent.leftArrow, .upArrow], id: \.character) { key in Button("") { step(-1) }.keyboardShortcut(key, modifiers: []) }
             ForEach([KeyEquivalent.rightArrow, .downArrow], id: \.character) { key in Button("") { step(1) }.keyboardShortcut(key, modifiers: []) }
+            Button("") { choose(shown) }.keyboardShortcut("a", modifiers: .command)
+            if isChoosing { Button("") { stopChoosing() }.keyboardShortcut(.cancelAction) }
         }
         .disabled(isEditing)
         .opacity(0)
@@ -272,6 +345,32 @@ struct GalleryView: View {
         select(shown[i + by], plays: false)
     }
 
+    /// ⌘ adds one, ⇧ all those in between, as in the Finder. Both start a choice of several.
+    private func click(_ item: CaptureItem, _ keys: NSEvent.ModifierFlags) {
+        if keys.contains(.shift) {
+            choose(Self.range(from: isChoosing ? anchor : selected, to: item, in: shown))
+        } else if isChoosing {
+            withAnimation(.easeOut(duration: 0.15)) { if chosen.remove(item) == nil { chosen.insert(item) } }
+        } else if keys.contains(.command) {
+            choose([selected, item].compactMap { $0 })
+        } else {
+            return select(item, plays: true)
+        }
+        anchor = item
+        select(item, plays: false)
+    }
+
+    private func choose(_ items: [CaptureItem]) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            isChoosing = true
+            chosen.formUnion(items)
+        }
+    }
+
+    private func stopChoosing() {
+        withAnimation(.easeOut(duration: 0.15)) { (isChoosing, chosen, anchor) = (false, [], nil) }
+    }
+
     private func select(_ item: CaptureItem, plays: Bool) {
         guard item != selected else { return }
         playsAtOnce = plays
@@ -280,6 +379,8 @@ struct GalleryView: View {
 
     private func keepSelection() {
         let after = shown
+        // Never something out of sight: it could be deleted without being seen.
+        chosen.formIntersection(after)
         if let selected, after.contains(selected) { return }
         playsAtOnce = false
         selected = after.first
@@ -310,6 +411,8 @@ struct GalleryView: View {
         let before = shown
         if found != items { items = found }
         Self.last = (folder, found)
+        chosen.formIntersection(found)
+        if found.isEmpty { stopChoosing() }
         if let console, !found.contains(where: { $0.console == console }) { self.console = nil }
         let next = Self.selection(selected, before: before, after: shown)
         guard next != selected else { return }
@@ -318,11 +421,20 @@ struct GalleryView: View {
         selected = next
     }
 
-    private func trash(_ item: CaptureItem) {
-        do {
-            try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-            replace(with: (items ?? []).filter { $0 != item })
-        } catch { self.error = error.localizedDescription }
+    /// Replaced in the tests, which leave the Trash alone.
+    static var toTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
+    private func trash(_ unwanted: [CaptureItem]) {
+        var gone = Set<CaptureItem>(), failure: Error?
+        for item in unwanted {
+            do {
+                try Self.toTrash(item.url)
+                gone.insert(item)
+            } catch { failure = error }
+        }
+        if gone.count > 1 { stopChoosing() }
+        replace(with: (items ?? []).filter { !gone.contains($0) })
+        if let failure { error = failure.localizedDescription }
     }
 }
 
@@ -402,6 +514,7 @@ enum Thumbnails {
 private struct CaptureTile: View {
     let item: CaptureItem
     let isSelected: Bool
+    var isChoosing = false
     @ObservedObject private var languageManager = LanguageManager.shared
     @State private var image: NSImage?
     @State private var duration: Double?
@@ -426,6 +539,14 @@ private struct CaptureTile: View {
             .overlay { if isHovered, !isSelected { Rectangle().strokeBorder(Color.white.opacity(0.6)) } }
             // Inside, since the pictures touch; the dark line keeps it visible on any colour.
             .overlay { if isSelected { Rectangle().strokeBorder(Color.black.opacity(0.7), lineWidth: 4.5).overlay(Rectangle().strokeBorder(Color.appAccent, lineWidth: 3)) } }
+            .overlay(alignment: .topTrailing) {
+                if isChoosing {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, isSelected ? Color.appAccent : .white)
+                        .font(.system(size: 17, weight: .semibold)).shadow(color: .black.opacity(0.6), radius: 2)
+                        .padding(6).transition(.opacity)
+                }
+            }
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
             .accessibilityElement()
@@ -517,6 +638,34 @@ struct MovesAsOne: ViewModifier {
 struct PillPlaces: PreferenceKey {
     static let defaultValue: [Int: Anchor<CGRect>] = [:]
     static func reduce(value: inout [Int: Anchor<CGRect>], nextValue: () -> [Int: Anchor<CGRect>]) { value.merge(nextValue()) { $1 } }
+}
+
+/// The same capsule as the filters; white when what it starts is going on.
+struct PillStyle: ButtonStyle {
+    var isOn = false
+    func makeBody(configuration: Configuration) -> some View { Content(configuration: configuration, isOn: isOn) }
+
+    private struct Content: View {
+        let configuration: Configuration
+        let isOn: Bool
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .font(.callout.weight(.medium)).lineLimit(1).fixedSize()
+                .foregroundStyle(isOn ? Color.black : .white)
+                .padding(.horizontal, 12).frame(height: 30)
+                .background(Capsule(style: .circular).fill(Color.white.opacity(isOn ? (isHovered ? 0.88 : 1) : (isHovered && isEnabled ? 0.2 : 0.12))))
+                .contentShape(Capsule(style: .circular))
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+                .opacity(isEnabled ? 1 : 0.4)
+                .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.14), value: isHovered)
+                .onHover { isHovered = $0 }
+        }
+    }
 }
 
 /// A round button with its name under it.

@@ -104,6 +104,8 @@
 		D5C0DE000000000000000E37 /* PhotoEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E36 /* PhotoEditorView.swift */; };
 		D5C0DE000000000000000E35 /* PhotoEditorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E34 /* PhotoEditorTools.swift */; };
 		D5C0DE000000000000000E39 /* Watermark.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E38 /* Watermark.swift */; };
+		18407D3620706571B1DA5948 /* PhoneShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 515AD682A6CD6CF488EA5AE9 /* PhoneShare.swift */; };
+		BA3FE6E4604A3649CAD0BE2E /* VoiceCleaner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35B7DA9636172AF006792F24 /* VoiceCleaner.swift */; };
 		D5C0DE000000000000000E33 /* PhotoLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E32 /* PhotoLab.swift */; };
 		D5C0DE000000000000000E31 /* PhotoEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E30 /* PhotoEdit.swift */; };
 		D5C0DE000000000000000E27 /* VideoEditorTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000E26 /* VideoEditorTools.swift */; };
@@ -266,6 +268,8 @@
 		D5C0DE000000000000000E36 /* PhotoEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEditorView.swift"; path = "App/Views/PhotoEditorView.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000E34 /* PhotoEditorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEditorTools.swift"; path = "App/Views/PhotoEditorTools.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000E38 /* Watermark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Watermark.swift"; path = "App/Media/Watermark.swift"; sourceTree = "<group>"; };
+		515AD682A6CD6CF488EA5AE9 /* PhoneShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhoneShare.swift"; path = "App/Media/PhoneShare.swift"; sourceTree = "<group>"; };
+		35B7DA9636172AF006792F24 /* VoiceCleaner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VoiceCleaner.swift"; path = "App/Media/VoiceCleaner.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000E32 /* PhotoLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoLab.swift"; path = "App/Media/PhotoLab.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000E30 /* PhotoEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoEdit.swift"; path = "App/Media/PhotoEdit.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000E26 /* VideoEditorTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoEditorTools.swift"; path = "App/Views/VideoEditorTools.swift"; sourceTree = "<group>"; };
@@ -354,6 +358,8 @@
 				D5C0DE000000000000000E36 /* PhotoEditorView.swift */,
 				D5C0DE000000000000000E34 /* PhotoEditorTools.swift */,
 				D5C0DE000000000000000E38 /* Watermark.swift */,
+				515AD682A6CD6CF488EA5AE9 /* PhoneShare.swift */,
+				35B7DA9636172AF006792F24 /* VoiceCleaner.swift */,
 				D5C0DE000000000000000E32 /* PhotoLab.swift */,
 				D5C0DE000000000000000E30 /* PhotoEdit.swift */,
 				D5C0DE000000000000000E26 /* VideoEditorTools.swift */,
@@ -651,6 +657,8 @@
 				D5C0DE000000000000000E37 /* PhotoEditorView.swift in Sources */,
 				D5C0DE000000000000000E35 /* PhotoEditorTools.swift in Sources */,
 				D5C0DE000000000000000E39 /* Watermark.swift in Sources */,
+				18407D3620706571B1DA5948 /* PhoneShare.swift in Sources */,
+				BA3FE6E4604A3649CAD0BE2E /* VoiceCleaner.swift in Sources */,
 				D5C0DE000000000000000E33 /* PhotoLab.swift in Sources */,
 				D5C0DE000000000000000E31 /* PhotoEdit.swift in Sources */,
 				D5C0DE000000000000000E27 /* VideoEditorTools.swift in Sources */,

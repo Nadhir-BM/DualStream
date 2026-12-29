@@ -31,6 +31,8 @@ struct PhotoEditorView: View {
     @State private var pointer: CGPoint?
     /// The hand is on the picture: the bars leave the view free.
     @State private var isTouching = false
+    /// Room taken by the bars at the bottom of the page.
+    @State private var bars = CGSize.zero
     @State private var isCentred = (x: false, y: false)
     @State private var ratio = Ratio.free
     @State private var channel = PhotoCurves.Channel.all
@@ -89,6 +91,10 @@ struct PhotoEditorView: View {
         var margins = (side: CGFloat(0), top: CGFloat(0), bottom: CGFloat(0))
         var scale: CGFloat = 1, radius: CGFloat = 12
         var shift = CGSize.zero
+        /// What the copy will keep, on the picture: the mark goes in its corner.
+        var kept = CGRect.zero
+        /// How much higher the mark is shown, so that the bars do not cover it. In the copy it is in the corner.
+        var lift: CGFloat = 0
     }
 
     private func layout(in area: GeometryProxy) -> Layout {
@@ -98,6 +104,7 @@ struct PhotoEditorView: View {
             // Opening and closing: from the place of the picture in the gallery, and back to it.
             l.scale = max(home.width / size.width, home.height / size.height)
             (l.inner, l.outer) = (home.size, home.size)
+            l.kept = CGRect(origin: .zero, size: home.size)
             l.shift = CGSize(width: home.midX - page.midX, height: home.midY - page.midY)
             return l
         }
@@ -115,6 +122,12 @@ struct PhotoEditorView: View {
         l.radius = edit.border.style != .none && !isCutting ? edit.border.radius(canvas) * l.scale : isCutting ? 0 : 12
         // The room left over goes under it, where the tools are.
         l.shift = CGSize(width: 0, height: isCutting ? (top - bottom) / 2 : -(area.size.height - l.outer.height) / 2)
+        let c = isCutting ? edit.geometry.crop : PhotoGeometry.whole
+        l.kept = CGRect(x: c.minX * l.inner.width, y: c.minY * l.inner.height, width: c.width * l.inner.width, height: c.height * l.inner.height)
+        if !isCutting {
+            let mark = Watermark.frame(in: l.inner).offsetBy(dx: (area.size.width - l.outer.width) / 2 + l.margins.side, dy: l.margins.top)
+            if mark.minX < (area.size.width + bars.width) / 2 { l.lift = max(0, mark.maxY - (area.size.height - bars.height - 12)) }
+        }
         return l
     }
 
@@ -130,7 +143,9 @@ struct PhotoEditorView: View {
                         Text(verbatim: error).font(.callout).padding(.horizontal, 14).padding(.vertical, 8).modifier(FloatingBar(radius: 16))
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    bottomBar(area.size.width).modifier(Entrance(isIn: isOpen, from: 20))
+                    bottomBar(area.size.width)
+                        .background { GeometryReader { b in Color.clear.onAppear { bars = b.size }.onValueChange(of: b.size) { size in withAnimation(swift) { bars = size } } } }
+                        .modifier(Entrance(isIn: isOpen, from: 20))
                 }
                 // Out of the way of the hand.
                 .opacity(isTouching ? 0.1 : 1).animation(.easeInOut(duration: 0.22), value: isTouching)
@@ -286,7 +301,8 @@ struct PhotoEditorView: View {
             // They stay straight while the picture turns: the ones that go leave the place to the others.
             .id("\(edit.geometry.quarters) \(edit.geometry.isFlippedX) \(edit.geometry.isFlippedY)").transition(.opacity)
             .opacity(isOpen && screen.ready.collage == edit.base.collage ? 1 : 0)
-            WatermarkBadge(canvas: l.inner, isShown: edit.isMarked && isOpen && tool != .crop)
+            WatermarkBadge(canvas: l.kept.size, isShown: edit.isMarked && isOpen)
+                .offset(x: l.kept.midX - l.inner.width / 2, y: l.kept.midY - l.inner.height / 2 - l.lift)
             if let rubbed { rubbing(rubbed, place) }
             if screen.isWorking { Searching().transition(.opacity) }
             Shine(count: shines)

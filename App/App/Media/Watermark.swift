@@ -78,7 +78,6 @@ enum Watermark {
 /// The same one over the picture of an editor, as soon as something is changed.
 struct WatermarkBadge: View {
     let canvas: CGSize, isShown: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let picture = Watermark.picture(for: CGSize(width: 2160, height: 2160))
 
     var body: some View {
@@ -87,12 +86,13 @@ struct WatermarkBadge: View {
             Color.clear
             if isShown, let picture = Self.picture {
                 Image(decorative: picture, scale: 1).resizable().interpolation(.high).frame(width: f.width, height: f.height)
-                    .transition(reduceMotion ? .opacity : .scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity))
+                    .transition(.opacity)
                     .offset(x: f.minX, y: f.minY)
             }
         }
+        // It only fades: its place and its size are not animated here, they follow the picture.
+        .animation(.easeInOut(duration: isShown ? 0.6 : 0.3), value: isShown)
         .frame(width: canvas.width, height: canvas.height)
-        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.8), value: isShown)
         .allowsHitTesting(false)
     }
 }

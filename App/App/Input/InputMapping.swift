@@ -253,6 +253,8 @@ public final class InputRouter: @unchecked Sendable {
         /// bring their buttons back (they would stay held on the console).
         var removedControllers = Set<ObjectIdentifier>()
         var keyboardState = DSGamepadState()
+        /// Pressed by the app itself, for a moment.
+        var ownButtons = DSGamepadButtons()
         var controllerMap = CompiledControllerMap()
         var stickTuning = StickTuning()
         weak var session: DSRemotePlaySession?
@@ -270,7 +272,9 @@ public final class InputRouter: @unchecked Sendable {
             var pads = controllerStates.values.reduce(DSGamepadState()) { DSGamepadState.merged($0, $1) }
             // A short Share press is a screenshot on the Mac: the console only gets a held Share.
             if !buttonEvents.shareForwarded { pads.buttons.remove(.share) }
-            return DSGamepadState.merged(pads, keyboardState)
+            var all = DSGamepadState.merged(pads, keyboardState)
+            all.buttons.formUnion(ownButtons)
+            return all
         }
 
         var physicalButtons: DSGamepadButtons {
@@ -309,11 +313,20 @@ public final class InputRouter: @unchecked Sendable {
         stateLock.withLock { s in
             s.session = session
             if session == nil { s.keyboardState = DSGamepadState() }
+            s.ownButtons = []
             // A PS press that is still held when the stream starts or ends must not start a new one.
             s.buttonEvents.reset(held: s.physicalButtons)
             s.publish()
         }
         sessionAttached.withLock { $0 = session != nil }
+    }
+
+    /// A short press made by the app, added to what the player holds.
+    public func press(_ button: DSGamepadButtons, for seconds: Double = 0.12) {
+        stateLock.withLock { $0.ownButtons.insert(button); $0.publish() }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.stateLock.withLock { $0.ownButtons.remove(button); $0.publish() }
+        }
     }
 
     public func setControllerMap(_ map: [String: String]) {
