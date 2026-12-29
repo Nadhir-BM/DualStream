@@ -35,8 +35,20 @@ public final class GameControllerManager: ObservableObject {
 
     private var connectObserver: NSObjectProtocol?
     private var disconnectObserver: NSObjectProtocol?
-    private var hapticEngines: [ObjectIdentifier: CHHapticEngine] = [:]
-    private var hapticPlayers: [ObjectIdentifier: CHHapticAdvancedPatternPlayer] = [:]
+    /// One motor of one controller: left and right have their own engine when the controller allows it.
+    private struct HapticMotor: Hashable {
+        let pad: ObjectIdentifier
+        let locality: String
+    }
+    private var hapticEngines: [HapticMotor: CHHapticEngine] = [:]
+    private var hapticPlayers: [HapticMotor: CHHapticAdvancedPatternPlayer] = [:]
+    /// Motors whose player is running: it only has to be started again after a pause.
+    private var runningMotors = Set<HapticMotor>()
+    /// Direct output to the DualSense controllers during a game (haptic audio, exact triggers).
+    private var dualSenseOutput: DualSenseOutput?
+    /// Strength set on the PS5, for the controllers DualStream does not drive directly.
+    private var consoleIntensity: (haptics: DSEffectIntensity, triggers: DSEffectIntensity) = (.strong, .strong)
+    private var lastRumbleRequest: (left: UInt8, right: UInt8, multiplier: Float)?
     private var lastRumbleTime: CFAbsoluteTime = 0
     private var lastRumbleValues: (left: UInt8, right: UInt8, multiplier: Float)?
     /// Last rumble asked while throttled: applied once the 15 ms window ends, so a final value is never lost.
@@ -97,16 +109,76 @@ public final class GameControllerManager: ObservableObject {
             lastLEDColor = nil
             setLight(r: c.r, g: c.g, b: c.b)
         }
+        // A controller that joins or comes back during a game gets the effects already running.
+        if newPads { reapplyFeedback() }
 
-        for key in Array(hapticEngines.keys) where !activeIDs.contains(key) {
+        for key in Array(hapticEngines.keys) where !activeIDs.contains(key.pad) {
             try? hapticPlayers[key]?.stop(atTime: CHHapticTimeImmediate)
             hapticPlayers.removeValue(forKey: key)
+            runningMotors.remove(key)
             hapticEngines[key]?.stop(completionHandler: nil)
             hapticEngines.removeValue(forKey: key)
         }
     }
 
+    // MARK: Direct DualSense output
+
+    /// A game starts. Returns the receiver of the haptic audio, called from the network thread.
+    func beginFeedback(intensity: Float, logger: DSTelemetryLogger) -> (UnsafeRawBufferPointer) -> Bool {
+        dualSenseOutput?.finish(wait: false)
+        let output = DualSenseOutput(logger: logger) { [weak self] _ in
+            // Taken over by the direct output, or given back to macOS: the other side starts from the current state.
+            self?.reapplyFeedback()
+        }
+        output.setGain(intensity)
+        dualSenseOutput = output
+        output.start()
+        return { [weak output] frame in output?.playHaptics(frame) ?? false }
+    }
+
+    /// The slider of the settings moved during a game.
+    func setHapticStrength(_ value: Float) { dualSenseOutput?.setGain(value) }
+
+    /// Strength of the effects chosen on the PS5.
+    func applyIntensity(haptics: DSEffectIntensity, triggers: DSEffectIntensity) {
+        consoleIntensity = (haptics, triggers)
+        dualSenseOutput?.setIntensity(haptics: haptics, triggers: triggers)
+        reapplyFeedback()
+    }
+
+    /// DualSense driven directly: macOS must not play its own version of the effects on it.
+    private func isDrivenDirectly(_ item: ConnectedGamepad) -> Bool {
+        item.controller.physicalInputProfile is GCDualSenseGamepad && dualSenseOutput?.isActive == true
+    }
+
+    private func reapplyFeedback() {
+        if let left = lastTriggerLeft, let right = lastTriggerRight {
+            lastTriggerLeft = nil
+            lastTriggerRight = nil
+            applyTriggerEffects(typeLeft: left.type, left: left.data, typeRight: right.type, right: right.data)
+        }
+        for item in connectedGamepads where isDrivenDirectly(item) {
+            for motor in hapticPlayers.keys where motor.pad == item.id {
+                try? hapticPlayers[motor]?.stop(atTime: CHHapticTimeImmediate)
+                hapticPlayers.removeValue(forKey: motor)
+                runningMotors.remove(motor)
+                hapticEngines.removeValue(forKey: motor)?.stop(completionHandler: nil)
+            }
+        }
+        if let r = lastRumbleRequest {
+            lastRumbleValues = nil
+            applyRumble(left: r.left, right: r.right, multiplier: r.multiplier)
+        }
+        if dualSenseOutput != nil, lightBarOverride == nil, let game = lastGameLEDColor {
+            lastLEDColor = nil
+            setLight(r: game.r, g: game.g, b: game.b)
+        }
+    }
+
     public func applyRumble(left: UInt8, right: UInt8, multiplier: Float) {
+        lastRumbleRequest = (left, right, multiplier)
+        // The DualSense controllers have their own thread: no need to wait for the window below.
+        dualSenseOutput?.setRumble(left: Self.scaled(left, by: multiplier), right: Self.scaled(right, by: multiplier))
         if let prev = lastRumbleValues,
            prev.left == left && prev.right == right && abs(prev.multiplier - multiplier) < 0.01 {
             return
@@ -135,40 +207,62 @@ public final class GameControllerManager: ObservableObject {
         lastRumbleTime = now
         lastRumbleValues = (left, right, multiplier)
 
-        let lowFreq = min(1.0, max(0.0, (Float(left) / 255.0) * multiplier))
-        let highFreq = min(1.0, max(0.0, (Float(right) / 255.0) * multiplier))
+        let strength = multiplier * consoleIntensity.haptics.multiplier
+        let lowFreq = min(1.0, max(0.0, (Float(left) / 255.0) * strength))
+        let highFreq = min(1.0, max(0.0, (Float(right) / 255.0) * strength))
         let targetIntensity = max(lowFreq, highFreq)
         let targetSharpness: Float = highFreq > lowFreq ? 0.75 : 0.25
 
-        for item in connectedGamepads {
-            if targetIntensity <= 0.001 {
-                // Pause active continuous player without stopping CHHapticEngine (stopping invalidates the player!)
-                if let player = hapticPlayers[item.id] {
-                    try? player.pause(atTime: CHHapticTimeImmediate)
-                }
+        for item in connectedGamepads where !isDrivenDirectly(item) {
+            let sides = item.controller.haptics?.supportedLocalities ?? []
+            if sides.contains(.leftHandle), sides.contains(.rightHandle),
+               play(lowFreq, sharpness: 0.25, on: .leftHandle, of: item),
+               play(highFreq, sharpness: 0.75, on: .rightHandle, of: item) {
                 continue
             }
+            _ = play(targetIntensity, sharpness: targetSharpness, on: .default, of: item)
+        }
+    }
 
-            guard let engine = ensureHapticEngine(for: item.controller, locality: .default) else { continue }
+    private static func scaled(_ value: UInt8, by multiplier: Float) -> UInt8 {
+        UInt8(max(0, min(255, (Float(value) * multiplier).rounded())))
+    }
+
+    /// Sets one motor of one controller. False when that motor cannot be driven.
+    private func play(_ intensity: Float, sharpness: Float, on locality: GCHapticsLocality, of item: ConnectedGamepad) -> Bool {
+        let motor = HapticMotor(pad: item.id, locality: locality.rawValue)
+        if intensity <= 0.001 {
+            // Pause active continuous player without stopping CHHapticEngine (stopping invalidates the player!)
+            if runningMotors.remove(motor) != nil, let player = hapticPlayers[motor] {
+                try? player.pause(atTime: CHHapticTimeImmediate)
+            }
+            return true
+        }
+
+        guard let engine = ensureHapticEngine(for: item.controller, motor: motor, locality: locality) else { return false }
+        let running = runningMotors.contains(motor) && hapticPlayers[motor] != nil
+        if !running { try? engine.start() }
+        guard let player = ensureHapticPlayer(for: motor, engine: engine) else { return false }
+        let params = [
+            CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: intensity, relativeTime: 0),
+            CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: sharpness, relativeTime: 0)
+        ]
+        do {
+            try player.sendParameters(params, atTime: CHHapticTimeImmediate)
+            // Already vibrating: the new strength is enough, starting again would cut the vibration.
+            if !running { try player.start(atTime: CHHapticTimeImmediate) }
+            runningMotors.insert(motor)
+        } catch {
+            // Engine reset invalidated the player: rebuild once seamlessly.
+            hapticPlayers.removeValue(forKey: motor)
+            runningMotors.remove(motor)
             try? engine.start()
-            if let player = ensureHapticPlayer(for: item.id, engine: engine) {
-                let params = [
-                    CHHapticDynamicParameter(parameterID: .hapticIntensityControl, value: targetIntensity, relativeTime: 0),
-                    CHHapticDynamicParameter(parameterID: .hapticSharpnessControl, value: targetSharpness, relativeTime: 0)
-                ]
-                try? player.sendParameters(params, atTime: CHHapticTimeImmediate)
-                do {
-                    try player.start(atTime: CHHapticTimeImmediate)
-                } catch {
-                    // Engine reset invalidated the player: rebuild once seamlessly.
-                    hapticPlayers.removeValue(forKey: item.id)
-                    if let fresh = ensureHapticPlayer(for: item.id, engine: engine) {
-                        try? fresh.sendParameters(params, atTime: CHHapticTimeImmediate)
-                        try? fresh.start(atTime: CHHapticTimeImmediate)
-                    }
-                }
+            if let fresh = ensureHapticPlayer(for: motor, engine: engine) {
+                try? fresh.sendParameters(params, atTime: CHHapticTimeImmediate)
+                if (try? fresh.start(atTime: CHHapticTimeImmediate)) != nil { runningMotors.insert(motor) }
             }
         }
+        return true
     }
 
     public func applyTriggerEffects(typeLeft: UInt8, left: [UInt8], typeRight: UInt8, right: [UInt8]) {
@@ -177,8 +271,10 @@ public final class GameControllerManager: ObservableObject {
         guard leftChanged || rightChanged else { return }
         lastTriggerLeft = (typeLeft, left)
         lastTriggerRight = (typeRight, right)
+        dualSenseOutput?.setTriggers(left: DSRawTriggerEffect(mode: typeLeft, params: left),
+                                     right: DSRawTriggerEffect(mode: typeRight, params: right))
 
-        for item in connectedGamepads {
+        for item in connectedGamepads where !isDrivenDirectly(item) {
             guard let dualSense = item.controller.physicalInputProfile as? GCDualSenseGamepad else { continue }
             if leftChanged {
                 applyAdaptiveTrigger(dualSense.leftTrigger, type: typeLeft, data: left)
@@ -226,7 +322,13 @@ public final class GameControllerManager: ObservableObject {
         }
     }
 
-    public func resetAllFeedback() {
+    /// End of a game. `wait`: the app is quitting or the Mac is going to sleep, the controller must be
+    /// released before this returns.
+    public func resetAllFeedback(wait: Bool = false) {
+        dualSenseOutput?.finish(wait: wait)
+        dualSenseOutput = nil
+        consoleIntensity = (.strong, .strong)
+        lastRumbleRequest = nil
         pendingRumbleTask?.cancel()
         pendingRumbleTask = nil
         pendingRumble = nil
@@ -245,6 +347,7 @@ public final class GameControllerManager: ObservableObject {
         }
         // Always purge cached players before stopping engines so subsequent streams recreate valid players!
         hapticPlayers.removeAll()
+        runningMotors.removeAll()
         for engine in hapticEngines.values {
             engine.stop(completionHandler: nil)
         }
@@ -287,9 +390,8 @@ public final class GameControllerManager: ObservableObject {
         }
     }
 
-    private func ensureHapticEngine(for controller: GCController, locality: GCHapticsLocality) -> CHHapticEngine? {
-        let oid = ObjectIdentifier(controller)
-        if let existing = hapticEngines[oid] {
+    private func ensureHapticEngine(for controller: GCController, motor: HapticMotor, locality: GCHapticsLocality) -> CHHapticEngine? {
+        if let existing = hapticEngines[motor] {
             return existing
         }
         guard let engine = controller.haptics?.createEngine(withLocality: locality) else {
@@ -297,21 +399,23 @@ public final class GameControllerManager: ObservableObject {
         }
         engine.resetHandler = { [weak self] in
             Task { @MainActor in
-                self?.hapticPlayers.removeValue(forKey: oid)
+                self?.hapticPlayers.removeValue(forKey: motor)
+                self?.runningMotors.remove(motor)
             }
         }
         engine.stoppedHandler = { [weak self] _ in
             Task { @MainActor in
-                self?.hapticPlayers.removeValue(forKey: oid)
+                self?.hapticPlayers.removeValue(forKey: motor)
+                self?.runningMotors.remove(motor)
             }
         }
         try? engine.start()
-        hapticEngines[oid] = engine
+        hapticEngines[motor] = engine
         return engine
     }
 
-    private func ensureHapticPlayer(for oid: ObjectIdentifier, engine: CHHapticEngine) -> CHHapticAdvancedPatternPlayer? {
-        if let existing = hapticPlayers[oid] {
+    private func ensureHapticPlayer(for motor: HapticMotor, engine: CHHapticEngine) -> CHHapticAdvancedPatternPlayer? {
+        if let existing = hapticPlayers[motor] {
             return existing
         }
         let intensity = CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0)
@@ -322,12 +426,12 @@ public final class GameControllerManager: ObservableObject {
             return nil
         }
         player.loopEnabled = true
-        hapticPlayers[oid] = player
+        hapticPlayers[motor] = player
         return player
     }
 
     private func applyAdaptiveTrigger(_ trigger: GCDualSenseAdaptiveTrigger, type: UInt8, data: [UInt8]) {
-        DualSenseTriggerEffect(mode: type, data: data).apply(to: trigger)
+        (consoleIntensity.triggers == .off ? .off : DualSenseTriggerEffect(mode: type, data: data)).apply(to: trigger)
     }
 
     /// Trigger travel (0…1) as sent to the console. A released trigger can rest slightly above 0:

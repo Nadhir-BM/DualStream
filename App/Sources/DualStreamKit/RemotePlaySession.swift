@@ -1280,6 +1280,9 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private let hapticsRumble = DSHapticsRumbleConverter()
     private var packetRumble: (left: UInt8, right: UInt8) = (0, 0)
     private var sentRumble: (left: UInt8, right: UInt8) = (0, 0)
+    /// The last haptic frame was played by the controller itself (receive thread, under `lock`).
+    private var hapticsPlayedNatively = false
+    private var sentIntensity: (haptics: DSEffectIntensity, triggers: DSEffectIntensity) = (.strong, .strong)
     private let microphoneSender = DSOpusMicrophoneSender()
     private var earlyStreamInfoPayload: Data?
     private var lastRejectionReasonCode: UInt32 = 0
@@ -1292,6 +1295,9 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     public var onVideoFrame: ((UnsafeBufferPointer<UInt8>, DSAssembledVideoFrame) -> Bool)?
     public var onAudioConfigured: ((UInt32, UInt32) -> Void)?
     public var onAudioPCM: ((UnsafePointer<Int16>, Int) -> Void)?
+    /// Haptic audio of the PS5 (16-bit stereo, 3 kHz), called on the receive thread: must return at once.
+    /// Returns true when a controller plays it as it is; its loudness then no longer drives the rumble.
+    public var onHapticAudio: ((UnsafeRawBufferPointer) -> Bool)?
 
     public init(configuration: DSSessionConfiguration, logger: DSTelemetryLogger = DSTelemetryLogger()) {
         self.configuration = configuration
@@ -2045,7 +2051,15 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             if unit.isVideo {
                 self.videoAssembler.ingestMediaUnit(unit)
             } else if unit.isHaptics {
-                self.updateRumble { $0.hapticsRumble.ingest(unit, now: ProcessInfo.processInfo.systemUptime) != nil }
+                self.updateRumble { session in
+                    var native = session.hapticsPlayedNatively
+                    let level = session.hapticsRumble.ingest(unit, now: ProcessInfo.processInfo.systemUptime) { frame in
+                        native = session.onHapticAudio?(frame) ?? false
+                    }
+                    let switched = native != session.hapticsPlayedNatively
+                    session.hapticsPlayedNatively = native
+                    return level != nil || switched
+                }
             } else {
                 self.audioReceiver.ingestMediaUnit(unit)
             }
@@ -2126,7 +2140,7 @@ public final class DSRemotePlaySession: @unchecked Sendable {
     private func updateRumble(_ change: (DSRemotePlaySession) -> Bool) {
         let send: (left: UInt8, right: UInt8)? = lock.withLock {
             guard change(self) else { return nil }
-            let haptic = hapticsRumble.level
+            let haptic = hapticsPlayedNatively ? (left: 0, right: 0) : hapticsRumble.level
             let merged = (left: max(packetRumble.left, haptic.left), right: max(packetRumble.right, haptic.right))
             guard merged != sentRumble else { return nil }
             sentRumble = merged
@@ -2155,12 +2169,15 @@ public final class DSRemotePlaySession: @unchecked Sendable {
             let rightData = Array(payload.subdata(in: (b + 15)..<(b + 25)))
             onEvent?(.adaptiveTriggersUpdated(leftMode: leftType, leftParams: leftData, rightMode: rightType, rightParams: rightData))
         case .padInfo:
-            if payload.count >= 13 {
-                let r = payload[b + 9]
-                let g = payload[b + 10]
-                let blue = payload[b + 11]
-                onEvent?(.lightbarUpdated(red: r, green: g, blue: blue))
+            guard let info = DSPadInfo(payload: payload) else { return }
+            onEvent?(.lightbarUpdated(red: info.red, green: info.green, blue: info.blue))
+            guard let haptics = info.haptics, let triggers = info.triggers else { return }
+            let changed = lock.withLock { () -> Bool in
+                guard sentIntensity != (haptics, triggers) else { return false }
+                sentIntensity = (haptics, triggers)
+                return true
             }
+            if changed { onEvent?(.effectIntensityChanged(haptics: haptics, triggers: triggers)) }
         }
     }
 

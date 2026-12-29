@@ -67,6 +67,7 @@ extension SettingsStore {
             p.audioVolume = min(max(p.audioVolume, 0), 1.5)
             p.rumbleIntensity = min(max(p.rumbleIntensity, 0), 1)
             p.upscalerSharpness = min(max(p.upscalerSharpness, 0), 1)
+            p.upscalerDetail = min(max(p.upscalerDetail, 0), 1)
             for saved in backup.savedConfigurations {
                 if let i = p.savedConfigurations.firstIndex(where: { $0.name == saved.name }) {
                     // The most recent of the two is kept.

@@ -1,8 +1,8 @@
 import Foundation
 
 /// A PS5 that knows a DualSense is connected sends its vibrations as "haptic audio" (16-bit stereo
-/// PCM at 3 kHz, left channel = left actuator) instead of rumble messages. The Mac cannot play that
-/// audio on the controller, so its loudness drives the two rumble motors instead.
+/// PCM at 3 kHz, left channel = left actuator) instead of rumble messages. A DualSense plays that audio
+/// as it is (`onFrame`); for the other controllers its loudness drives the two rumble motors instead.
 /// Not thread-safe: the session calls it from its receive thread only.
 public final class DSHapticsRumbleConverter {
     /// After this long without haptic audio the motors stop (the console sends nothing when idle).
@@ -32,26 +32,41 @@ public final class DSHapticsRumbleConverter {
     }
 
     /// Reads one haptic packet. Returns the new motor levels when they changed enough to send.
-    public func ingest(_ unit: DSTakionMediaUnit, now: Double) -> (left: UInt8, right: UInt8)? {
+    /// `onFrame` receives every new frame once, in order.
+    public func ingest(_ unit: DSTakionMediaUnit, now: Double,
+                       onFrame: ((UnsafeRawBufferPointer) -> Void)? = nil) -> (left: UInt8, right: UInt8)? {
         guard unit.isHaptics, unit.payloadCount >= 4 else { return nil }
         let raw = UnsafeRawBufferPointer(start: unit.payloadPtr, count: unit.payloadCount)
         let unitBytes = unit.audioUnitSize
         let sources = unit.audioSourceUnitCount
-        var frames: [UnsafeRawBufferPointer] = []
-        if unitBytes > 0, sources > 0, unit.payloadCount >= unitBytes * sources {
-            // Source frames only: the redundant (FEC) frames repeat earlier ones.
-            for i in 0..<sources {
-                let sequence = unit.frameIndex &+ UInt16(i)
-                if let last = lastSequence, !DSSeq16.lessThan(last, sequence) { continue }
-                lastSequence = sequence
-                frames.append(UnsafeRawBufferPointer(rebasing: raw[(i * unitBytes)..<((i + 1) * unitBytes)]))
-            }
-        } else {
-            frames.append(raw)
+        var peak: (left: UInt8, right: UInt8) = (0, 0)
+        var fresh = false
+        func take(_ frame: UnsafeRawBufferPointer) {
+            fresh = true
+            let level = Self.level(ofFrame: frame)
+            // Strongest of the new frames: a short tap in the first of two frames is felt as well.
+            peak = (max(peak.left, level.left), max(peak.right, level.right))
+            onFrame?(frame)
         }
-        guard let newest = frames.last else { return nil }
+        if unitBytes > 0, sources > 0, unit.payloadCount >= unitBytes * sources {
+            func frame(_ i: Int, sequence: UInt16) {
+                if let last = lastSequence, !DSSeq16.lessThan(last, sequence) { return }
+                lastSequence = sequence
+                take(UnsafeRawBufferPointer(rebasing: raw[(i * unitBytes)..<((i + 1) * unitBytes)]))
+            }
+            // The redundant (FEC) frames repeat the ones just before this packet: they are only new when
+            // the packet that carried them was lost.
+            let repeats = unit.audioFECUnitCount
+            if lastSequence != nil, unit.payloadCount >= unitBytes * (sources + repeats) {
+                for i in 0..<repeats { frame(sources + i, sequence: unit.frameIndex &- UInt16(repeats) &+ UInt16(i)) }
+            }
+            for i in 0..<sources { frame(i, sequence: unit.frameIndex &+ UInt16(i)) }
+        } else {
+            take(raw)
+        }
+        guard fresh else { return nil }
         lastFrameTime = now
-        return update(to: Self.level(ofFrame: newest))
+        return update(to: peak)
     }
 
     /// Called often while streaming: stops the motors once the haptic audio has gone quiet.

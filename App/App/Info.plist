@@ -30,7 +30,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>DSDiscordApplicationID</key>
 	<string>1580920722556067872</string>
 	<key>INAlternativeAppNames</key>
@@ -58,7 +58,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DualStream recherche vos consoles PS4 et PS5 sur le réseau local, et y envoie vos captures à votre téléphone quand vous le demandez.</string>
+	<string>DualStream s'en sert pour trouver vos consoles PS4 et PS5, et pour envoyer vos captures à votre téléphone quand vous le demandez.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>DualStream a besoin du micro pour le chat vocal PlayStation en Remote Play, et pour ajouter votre voix à vos vidéos.</string>
 </dict>

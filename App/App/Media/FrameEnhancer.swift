@@ -13,6 +13,8 @@ import os
 /// Spatial upscaling / sharpening applied to every displayed frame.
 public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable {
     case off
+    /// Apple's super resolution network (`NeuralUpscaler`, macOS 26), finished by FSR 1 up to the output size.
+    case appleNeural
     case metalFXSpatial
     case fsr1
 
@@ -21,6 +23,7 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
     public var label: String {
         switch self {
         case .off: return L("Désactivé")
+        case .appleNeural: return L("IA Apple (super résolution)")
         case .metalFXSpatial: return "Apple MetalFX Upscaling"
         case .fsr1: return "AMD FidelityFX Super Resolution 1 (FSR)"
         }
@@ -29,9 +32,37 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
     public var summary: String {
         switch self {
         case .off: return L("Pas de passe d'agrandissement : bicubique (Catmull-Rom) directement dans la passe d'affichage, la moins coûteuse.")
-        case .metalFXSpatial: return L("Agrandissement spatial MetalFX d'Apple, avec sa propre netteté. Mesuré sur M3 : moins coûteux que FSR 1 (1,7 contre 2,0 ms en 1440p), mais moins fidèle que FSR 1 et le bicubique.")
+        case .appleNeural: return L("La plus belle image. Une IA d'Apple redessine chaque image du jeu sur le Neural Engine : contours nets, blocs de compression effacés. Ajoute environ 30 ms de délai. Nécessite macOS 26. Quand DualStream ajoute des images entre celles du jeu, MetalFX prend le relais.")
+        case .metalFXSpatial: return L("Agrandissement spatial MetalFX d'Apple, calculé en plus grand puis réduit : contours nets, sans excès. Mesuré sur M3 : presque aussi fidèle que FSR 1, pour un coût proche.")
         case .fsr1: return L("Agrandissement AMD FSR 1 (EASU) + netteté adaptative (RCAS avec anti-bruit, qui n'amplifie pas les blocs de compression). Fonctionne sur tous les Mac.")
         }
+    }
+
+    public var isAvailableOnThisMac: Bool {
+        switch self {
+        case .off, .fsr1: return true
+        case .metalFXSpatial: return MacVideoCapabilities.current.metalFXSpatial
+        case .appleNeural:
+            if #available(macOS 26.0, *) { return VTLowLatencySuperResolutionScalerConfiguration.isSupported }
+            return false
+        }
+    }
+
+    /// Short name for the game bar and the home page.
+    /// `generating`: frames are added between the game's, so the network is off.
+    public func shortName(generating: Bool = false) -> String {
+        switch self {
+        case .off: return ""
+        case .appleNeural: return isAvailableOnThisMac && !generating ? L("IA Apple") : VideoUpscaler.metalFXSpatial.shortName()
+        case .metalFXSpatial: return isAvailableOnThisMac ? "MetalFX" : "FSR 1"
+        case .fsr1: return "FSR 1"
+        }
+    }
+
+    /// What runs on the GPU. Without its network (frame generation, pause, older macOS), the Apple AI is replaced by
+    /// MetalFX; after it, only the last step up to 4K is left, which FSR 1 does without adding grain.
+    func enlarger(afterNetwork: Bool) -> VideoUpscaler {
+        self == .appleNeural ? (afterNetwork ? .fsr1 : .metalFXSpatial) : self
     }
 }
 
@@ -48,17 +79,17 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
     public var label: String {
         switch self {
         case .off: return L("Désactivée")
-        case .appleLowLatency: return "Apple Frame Generation (Metal + Neural Engine)"
-        case .motionFlow: return L("DualStream Motion Flow (flux optique Metal)")
-        case .motionPredict: return L("DualStream Motion Predict (prédictif, bêta)")
+        case .appleLowLatency: return L("Meilleure image (Apple)")
+        case .motionFlow: return L("Tous les Mac (DualStream)")
+        case .motionPredict: return L("Moins de retard (bêta)")
         }
     }
 
     public var summary: String {
         switch self {
         case .off: return L("Aucune image ajoutée : latence la plus faible.")
-        case .appleLowLatency: return L("Crée des images intermédiaires en temps réel (VideoToolbox basse latence). ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
-        case .motionFlow: return L("Estime le mouvement sur le GPU (flux optique) et crée les images intermédiaires, en gardant l'interface du jeu nette. Fonctionne sur tous les Mac, sans macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
+        case .appleLowLatency: return L("Ajoute des images entre celles du jeu avec la technologie d'Apple. C'est le choix qui laisse voir le moins de défauts. Nécessite macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
+        case .motionFlow: return L("Suit le mouvement pour ajouter des images entre celles du jeu. L'interface du jeu reste nette. Fonctionne sur tous les Mac, même sans macOS 26. ×2 à 60 FPS, jusqu'à ×4 à 30 FPS.")
         case .motionPredict: return L("Bêta. Prolonge le mouvement des deux dernières images pour créer la suivante sans l'attendre. Les images du jeu s'affichent aussi tôt que sans génération. DualStream mesure la prédiction à chaque image et la réduit, ou la coupe, quand elle se trompe. Les bords des objets peuvent se déformer lors de mouvements brusques.")
         }
     }
@@ -81,6 +112,15 @@ public enum FrameGenerationMode: String, Codable, CaseIterable, Identifiable, Se
         case .motionFlow, .motionPredict:
             return MTLCreateSystemDefaultDevice() != nil
         }
+    }
+}
+
+public extension FrameGenerationMode {
+    /// The engine with the fewest visible errors that keeps up. Measured on a recorded PS5 game (GTA VI at night, M3,
+    /// each frame rebuilt from its two neighbours): Apple 30.6 dB, Motion Flow 28.5 dB, repeated frame 22.5 dB.
+    /// Apple's takes about 19 ms per frame: right for 30 FPS, too long for the 16.7 ms between two frames at 60.
+    static func recommended(receiving fps: Int) -> FrameGenerationMode {
+        fps <= 30 && appleLowLatency.isAvailableOnThisMac ? .appleLowLatency : .motionFlow
     }
 }
 
@@ -281,6 +321,8 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     /// Desired displayed FPS (0 = automatic: the received FPS, or as many as the screen allows with frame generation).
     public var targetDisplayFPS: Int = 0
     public var sharpness: Float = 0.8
+    /// Texture and relief brought out after the enlargement (0…1). Only with an upscaler.
+    public var detail: Float = 0
     /// Jitter buffer: true = ~99.5 % of frames perfectly on time (a little more latency), false = lower latency.
     public var strongPacing: Bool = true
     /// Low-latency mode: the jitter buffer stays small (a rare repeated frame instead of extra delay).
@@ -292,9 +334,11 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     /// Spatial denoise of flat areas (fused with the conversion and the artifact reduction).
     public var denoise: DenoiseLevel = .off
     /// Local render size cap, in pixels (0 = the window's pixel size). The picture is fitted inside, keeping
-    /// its aspect ratio, and never rendered larger than it is shown.
+    /// its aspect ratio, and never rendered larger than it is shown unless `supersamples`.
     public var outputWidth: Int = 0
     public var outputHeight: Int = 0
+    /// The output was picked by hand: it is computed at that size even in a smaller window, then reduced (finer edges).
+    public var supersamples = false
     /// Colour-vision / contrast filters, applied in the final draw only (the stream is untouched).
     public var accessibility = DisplayAccessibility()
     /// Motion Predict (beta) level.
@@ -341,14 +385,18 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     }
 
     /// Size the upscaler renders at, for a `source` stream shown in a `viewport` (both in pixels).
-    /// The viewport is fitted inside the output-resolution box (aspect ratio kept, never enlarged) and,
-    /// when a FSR level is chosen, bounded by source × factor.
+    /// The viewport is fitted inside the output-resolution box (aspect ratio kept; enlarged to it, twice at most, when
+    /// `supersamples`) and, when a FSR level is chosen, bounded by source × factor.
     public func upscaleTarget(source: (Int, Int), viewport: (Int, Int)) -> (Int, Int) {
         var w = Double(viewport.0), h = Double(viewport.1)
         if outputHeight > 0 {
             let boxW = outputWidth > 0 ? Double(outputWidth) : .greatestFiniteMagnitude
-            let k = min(1, boxW / max(w, 1), Double(outputHeight) / max(h, 1))
+            // Past twice the window, the reduction to the screen would skip pixels: nothing gained.
+            let most: Double = supersamples && upscaler != .off ? 2 : 1
+            let k = min(most, boxW / max(w, 1), Double(outputHeight) / max(h, 1))
             w *= k; h *= k
+            // The window rounds 16:9 to whole pixels: 3840, not 3839.
+            if abs(w - boxW) < 3 { w = boxW }
         }
         if upscaler == .fsr1, let f = fsrLevel.factor {
             let maxW = Double(source.0) * f, maxH = Double(source.1) * f
@@ -446,6 +494,9 @@ public final class MetalImagePipeline: @unchecked Sendable {
     private let easuPipeline: MTLComputePipelineState
     private let deringPipeline: MTLComputePipelineState
     private let temporalPipeline: MTLComputePipelineState
+    private let detailBasePipeline: MTLComputePipelineState
+    private let detailBlurPipeline: MTLComputePipelineState
+    private let detailPipeline: MTLComputePipelineState
     private let drawPipeline: MTLRenderPipelineState
     private let linearSampler: MTLSamplerState
 
@@ -456,7 +507,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
 
     private struct ScratchKey: Hashable { let slot: Int; let width: Int; let height: Int; let format: UInt; let usage: UInt }
     private var scratchTextures: [ScratchKey: MTLTexture] = [:]
-    private enum Slot: Int { case easu, mfx, dering, temporalA, temporalB }
+    private enum Slot: Int { case easu, mfx, dering, temporalA, temporalB, detailBase, detailBlur, detail }
 
     /// Temporal history (ping-pong): `historyIsA` = the last output lives in temporalA.
     private var historyValid = false
@@ -477,6 +528,9 @@ public final class MetalImagePipeline: @unchecked Sendable {
               let easu = compute("dsFsrEasu"),
               let dering = compute("dsDering"),
               let temporal = compute("dsTemporal"),
+              let detailBase = compute("dsDetailBase"),
+              let detailBlur = compute("dsDetailBlur"),
+              let detail = compute("dsDetail"),
               let vfn = library.makeFunction(name: "dsFullscreenVertex"),
               let ffn = library.makeFunction(name: "dsFullscreenFragment") else {
             return nil
@@ -504,6 +558,9 @@ public final class MetalImagePipeline: @unchecked Sendable {
         self.easuPipeline = easu
         self.deringPipeline = dering
         self.temporalPipeline = temporal
+        self.detailBasePipeline = detailBase
+        self.detailBlurPipeline = detailBlur
+        self.detailPipeline = detail
         self.drawPipeline = draw
         self.linearSampler = sampler
         self.supportsMetalFXSpatial = MTLFXSpatialScalerDescriptor.supportsDevice(device)
@@ -578,12 +635,14 @@ public final class MetalImagePipeline: @unchecked Sendable {
 
     /// Converts a decoded frame (NV12 4:2:0 8/10-bit, any matrix/range, or BGRA) into an RGBA16F working
     /// texture of the same size, applying artifact reduction and denoise in the same pass when asked.
+    /// `crispness` (0 = off) brings back the fine detail a generated 4:2:0 frame lost, never past its neighbours.
     /// Returns the CoreVideo objects that must stay alive until the GPU is done.
     public func encodeConversion(_ pixelBuffer: CVPixelBuffer, into out: MTLTexture,
                                  artifacts: ArtifactReductionLevel = .off, denoise: DenoiseLevel = .off,
-                                 commandBuffer: MTLCommandBuffer) -> [AnyObject]? {
+                                 crispness: Float = 0, commandBuffer: MTLCommandBuffer) -> [AnyObject]? {
         let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
-        let filter = Self.filterParameters(artifacts: artifacts, denoise: denoise)
+        // A frame to sharpen is already smoother than the game's: the filters would take away what is brought back.
+        let filter = crispness > 0 ? nil : Self.filterParameters(artifacts: artifacts, denoise: denoise)
         switch fmt {
         case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
              kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
@@ -592,6 +651,8 @@ public final class MetalImagePipeline: @unchecked Sendable {
                   let (c, cRef) = texture(from: pixelBuffer, plane: 1, format: tenBit ? .rg16Unorm : .rg8Unorm),
                   let enc = commandBuffer.makeComputeCommandEncoder() else { return nil }
             var params = YCbCrDescription.of(pixelBuffer).shaderParams
+            params.code.w = crispness
+            enc.label = filter == nil ? "Conversion" : "Conversion + filters"
             enc.setTexture(y, index: 0)
             enc.setTexture(c, index: 1)
             enc.setTexture(out, index: 2)
@@ -625,6 +686,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
             guard let (t, ref) = texture(from: pixelBuffer, plane: 0, format: .bgra8Unorm),
                   let enc = commandBuffer.makeComputeCommandEncoder() else { return nil }
             let staging = filter == nil ? nil : scratch(.dering, width: out.width, height: out.height)
+            enc.label = filter == nil ? "Conversion" : "Conversion + filters"
             enc.setComputePipelineState(bgraPipeline)
             enc.setTexture(t, index: 0)
             enc.setTexture(staging ?? out, index: 1)
@@ -650,6 +712,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
                               denoise: DenoiseLevel, commandBuffer: MTLCommandBuffer) {
         guard var f = Self.filterParameters(artifacts: artifacts, denoise: denoise),
               let enc = commandBuffer.makeComputeCommandEncoder() else { return }
+        enc.label = "Filters"
         enc.setComputePipelineState(deringPipeline)
         enc.setTexture(source, index: 0)
         enc.setTexture(out, index: 1)
@@ -667,6 +730,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
         let history = historyIsA ? a : b
         let out = historyIsA ? b : a
         var strength: Float = historyValid ? 0.55 : 0
+        enc.label = "Temporal"
         enc.setComputePipelineState(temporalPipeline)
         enc.setTexture(source, index: 0)
         enc.setTexture(history, index: 1)
@@ -698,11 +762,12 @@ public final class MetalImagePipeline: @unchecked Sendable {
         guard upscaler != .off, width > source.width || height > source.height, width > 0, height > 0 else {
             return source
         }
-        let useFSR = upscaler == .fsr1 || !supportsMetalFXSpatial
+        let useFSR = upscaler != .metalFXSpatial || !supportsMetalFXSpatial
         if useFSR {
             guard let easuOut = scratch(.easu, width: width, height: height),
                   let enc = commandBuffer.makeComputeCommandEncoder() else { return source }
             var p = SIMD4<Float>(Float(source.width), Float(source.height), Float(width), Float(height))
+            enc.label = "FSR 1"
             enc.setComputePipelineState(easuPipeline)
             enc.setTexture(source, index: 0)
             enc.setTexture(easuOut, index: 1)
@@ -733,7 +798,38 @@ public final class MetalImagePipeline: @unchecked Sendable {
         scaler.outputTexture = out
         scaler.inputContentWidth = source.width
         scaler.inputContentHeight = source.height
+        commandBuffer.pushDebugGroup("MetalFX")
         scaler.encode(commandBuffer: commandBuffer)
+        commandBuffer.popDebugGroup()
+        return out
+    }
+
+    /// Brings out the texture and the relief of the picture (`amount` 0…1), at its own size. `sourceWidth` is the
+    /// stream's: the finest detail there is to bring out is one of its pixels, whatever the enlargement.
+    public func encodeDetail(_ source: MTLTexture, amount: Float, sourceWidth: Int, commandBuffer: MTLCommandBuffer) -> MTLTexture {
+        let w = source.width, h = source.height, bw = max(1, w / 4), bh = max(1, h / 4)
+        guard amount > 0.001, let base = scratch(.detailBase, width: bw, height: bh, format: .r16Float),
+              let blur = scratch(.detailBlur, width: bw, height: bh, format: .r16Float),
+              let out = scratch(.detail, width: w, height: h),
+              let enc = commandBuffer.makeComputeCommandEncoder() else { return source }
+        enc.label = "Details"
+        enc.setSamplerState(linearSampler, index: 0)
+        enc.setComputePipelineState(detailBasePipeline)
+        enc.setTexture(source, index: 0)
+        enc.setTexture(base, index: 1)
+        dispatch(enc, pipeline: detailBasePipeline, width: bw, height: bh)
+        enc.setComputePipelineState(detailBlurPipeline)
+        enc.setTexture(base, index: 0)
+        enc.setTexture(blur, index: 1)
+        dispatch(enc, pipeline: detailBlurPipeline, width: bw, height: bh)
+        enc.setComputePipelineState(detailPipeline)
+        enc.setTexture(source, index: 0)
+        enc.setTexture(blur, index: 1)
+        enc.setTexture(out, index: 2)
+        var p = SIMD4<Float>(min(1, amount), max(1, Float(w) / Float(max(1, sourceWidth))), 0, 0)
+        enc.setBytes(&p, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+        dispatch(enc, pipeline: detailPipeline, width: w, height: h)
+        enc.endEncoding()
         return out
     }
 
@@ -751,6 +847,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
         rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         rp.colorAttachments[0].storeAction = .store
         guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: rp) else { return }
+        enc.label = "Final draw"
         let exact = abs(viewport.width - Double(texture.width)) < 0.5 && abs(viewport.height - Double(texture.height)) < 0.5
         let enlarging = viewport.width > Double(texture.width) + 0.5 || viewport.height > Double(texture.height) + 0.5
         let mode = filter ?? (exact ? .nearest : (enlarging ? .catmullRom : .bilinear))
@@ -771,12 +868,37 @@ public final class MetalImagePipeline: @unchecked Sendable {
         enc.endEncoding()
     }
 
+    /// Apple's interpolated frames keep 81 % of the fine detail of the game's (GTA VI, ten scenes): one picture out of
+    /// two was softer, which shows as a slight shimmer. This gain brings them to 98 %.
+    /// With two frames in between (×3), they keep less: 72 %.
+    static func appleFrameCrispness(multiplier: Int) -> Float { multiplier == 3 ? 1.3 : (multiplier == 4 ? 0.8 : 0.7) }
+
+    /// False once the GPU proved too slow for the larger MetalFX size below (set by the presenter).
+    var hasRoomForLargeMetalFX = true
+
+    /// Size MetalFX computes the picture at: a quarter larger than asked (4K at most, three times the stream at
+    /// most), then reduced by the final draw. Straight to the size asked for, it sharpens far too much: 132 % of the
+    /// real detail, with outlines. Reduced: 106 %, and 2.4 dB closer to the real picture. Half as large again gives
+    /// 0.4 dB more, but doubled the wait at 30 FPS on an M3 (9 to 17 ms).
+    static func metalFXSize(source: (Int, Int), asked: (Int, Int)) -> (Int, Int) {
+        let w = Double(asked.0), h = Double(asked.1)
+        guard w > 0, h > 0, asked.0 > source.0 || asked.1 > source.1 else { return asked }
+        let k = min(1.25, 3840 / w, 2160 / h, 3 * Double(source.0) / w, 3 * Double(source.1) / h)
+        // Hardly larger: the reduction would only soften the picture.
+        guard k > 1.1 else { return asked }
+        return (Int((w * k).rounded()), Int((h * k).rounded()))
+    }
+
     /// GPU work for one new source frame, before the final draw: conversion (with fused artifact reduction /
     /// denoise), optional temporal filter, upscale. Returns the texture to draw and the objects that must stay
     /// alive until the command buffer completes.
     public func encodeProcess(_ pixelBuffer: CVPixelBuffer, working: MTLTexture, settings s: FrameEnhancementSettings,
-                              viewportSize: (Int, Int), isSource: Bool, commandBuffer cb: MTLCommandBuffer) -> (MTLTexture, [AnyObject])? {
-        guard let keep = encodeConversion(pixelBuffer, into: working, artifacts: s.artifactReduction, denoise: s.denoise, commandBuffer: cb) else {
+                              viewportSize: (Int, Int), isSource: Bool, streamWidth: Int? = nil, crispness: Float = 0,
+                              commandBuffer cb: MTLCommandBuffer) -> (MTLTexture, [AnyObject])? {
+        // Already enlarged by the network, which cleans what these filters are for.
+        let neural = streamWidth.map { $0 < working.width } ?? false
+        guard let keep = encodeConversion(pixelBuffer, into: working, artifacts: neural ? .off : s.artifactReduction, denoise: neural ? .off : s.denoise,
+                                          crispness: crispness, commandBuffer: cb) else {
             return nil
         }
         var image: MTLTexture = working
@@ -787,8 +909,15 @@ public final class MetalImagePipeline: @unchecked Sendable {
         } else if !temporal {
             resetTemporalHistory()
         }
-        let up = s.upscaleTarget(source: (working.width, working.height), viewport: viewportSize)
-        let display = encodeUpscale(image, upscaler: s.upscaler, width: up.0, height: up.1, commandBuffer: cb)
+        var up = s.upscaleTarget(source: (working.width, working.height), viewport: viewportSize)
+        if hasRoomForLargeMetalFX && supportsMetalFXSpatial && s.upscaler.enlarger(afterNetwork: neural) == .metalFXSpatial {
+            up = Self.metalFXSize(source: (working.width, working.height), asked: up)
+        }
+        // Before the enlargement: as visible there as after it, for a fraction of the pixels (a quarter in 4K).
+        if s.upscaler != .off { image = encodeDetail(image, amount: s.detail, sourceWidth: streamWidth ?? working.width, commandBuffer: cb) }
+        // The network's picture is within a few percent of the output: the final draw does the rest at no cost.
+        let closeEnough = neural && Double(up.0) < Double(working.width) * 1.1
+        let display = closeEnough ? image : encodeUpscale(image, upscaler: s.upscaler.enlarger(afterNetwork: neural), width: up.0, height: up.1, commandBuffer: cb)
         flushTextureCacheIfNeeded()
         return (display, keep + [pixelBuffer])
     }
@@ -796,10 +925,10 @@ public final class MetalImagePipeline: @unchecked Sendable {
     /// Whole chain for one frame into `drawable` (benchmarks and tests; the presenter keeps the processed
     /// texture between the two halves, so a repeated refresh only redraws).
     public func encodeFrame(_ pixelBuffer: CVPixelBuffer, working: MTLTexture, settings s: FrameEnhancementSettings,
-                            viewport: MTLViewport, drawable: MTLTexture, isSource: Bool, commandBuffer cb: MTLCommandBuffer) -> [AnyObject]? {
+                            viewport: MTLViewport, drawable: MTLTexture, isSource: Bool, streamWidth: Int? = nil, commandBuffer cb: MTLCommandBuffer) -> [AnyObject]? {
         let size = (Int(viewport.width.rounded()), Int(viewport.height.rounded()))
         guard let (display, keep) = encodeProcess(pixelBuffer, working: working, settings: s, viewportSize: size,
-                                                  isSource: isSource, commandBuffer: cb) else { return nil }
+                                                  isSource: isSource, streamWidth: streamWidth, commandBuffer: cb) else { return nil }
         encodeDraw(display, to: drawable, viewport: viewport, sharpness: s.sharpness, commandBuffer: cb,
                    accessibility: s.accessibility)
         return keep
@@ -811,6 +940,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
         var n = 2
         if s.temporalDenoise && s.frameGeneration == .off { n += 1 }
         if upscaling && s.upscaler != .off { n += 1 }
+        if s.upscaler != .off && s.detail > 0.001 { n += 1 }
         return n
     }
 
@@ -895,7 +1025,22 @@ public final class MetalImagePipeline: @unchecked Sendable {
                            uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
         uint2 lp = min(gid, uint2(lumaTex.get_width() - 1, lumaTex.get_height() - 1));
-        outTex.write(float4(dsConvertAt(lumaTex, chromaTex, p, s, lp), 1.0), gid);
+        float3 rgb = dsConvertAt(lumaTex, chromaTex, p, s, lp);
+        if (p.code.w > 0.0) {
+            // Generated frame, softer than the game's: its own fine detail, stronger. Kept between the darkest and
+            // the brightest neighbour, so that no outline appears.
+            int2 m = int2(lumaTex.get_width() - 1, lumaTex.get_height() - 1);
+            float y = lumaTex.read(lp).r, sum = 0.0, lo = y, hi = y;
+            for (int i = 0; i < 9; i++) {
+                int2 o = int2(i % 3 - 1, i / 3 - 1);
+                float v = lumaTex.read(uint2(clamp(int2(lp) + o, int2(0), m))).r;
+                sum += v * float((2 - abs(o.x)) * (2 - abs(o.y)));
+                lo = min(lo, v); hi = max(hi, v);
+            }
+            float made = clamp(y + p.code.w * (y - sum / 16.0), lo, hi);
+            rgb = saturate(rgb + (made - y) * p.code.x / p.code.z);
+        }
+        outTex.write(float4(rgb, 1.0), gid);
     }
 
     // ---- Compression artifact reduction + flat-area denoise (shared by the fused and separate kernels) ----
@@ -1003,6 +1148,70 @@ public final class MetalImagePipeline: @unchecked Sendable {
         float w = strength * (1.0 - smoothstep(0.008, 0.04, diff)) * (1.0 - texture);
         float3 hc = clamp(h, mn, mx);
         dst.write(float4(mix(c, hc, w), 1.0), gid);
+    }
+
+    // ---- Detail: texture and relief, at two scales, on the brightness only (colours keep their hue) ----
+    // The picture minus a slightly blurred one is its fine texture; minus a wide blur, its relief. Both are added
+    // back, except where that would hurt: tiny differences are codec noise (left alone), large ones are real edges
+    // (already visible, and more would draw a halo around them).
+    kernel void dsDetailBase(texture2d<float, access::sample> src [[texture(0)]],
+                             texture2d<float, access::write> dst [[texture(1)]],
+                             sampler s [[sampler(0)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+        float2 px = 1.0 / float2(src.get_width(), src.get_height());
+        float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
+        float y = dsLuma(src.sample(s, uv + float2(-1, -1) * px).rgb) + dsLuma(src.sample(s, uv + float2(1, -1) * px).rgb)
+                + dsLuma(src.sample(s, uv + float2(-1, 1) * px).rgb) + dsLuma(src.sample(s, uv + float2(1, 1) * px).rgb);
+        dst.write(float4(y * 0.25), gid);
+    }
+    kernel void dsDetailBlur(texture2d<float, access::sample> src [[texture(0)]],
+                             texture2d<float, access::write> dst [[texture(1)]],
+                             sampler s [[sampler(0)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+        // 5x5 binomial in 9 bilinear taps.
+        float2 px = 1.0 / float2(src.get_width(), src.get_height());
+        float2 uv = (float2(gid) + 0.5) * px;
+        float w[3] = { 0.3125, 0.375, 0.3125 }, o[3] = { -1.2, 0.0, 1.2 };
+        float y = 0.0;
+        for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) y += src.sample(s, uv + float2(o[i], o[j]) * px).r * w[i] * w[j];
+        dst.write(float4(y), gid);
+    }
+    static float dsBoost(float d, float noise, float edge) {
+        float a = abs(d);
+        return d * smoothstep(noise * 0.5, noise * 2.0, a) * exp(-(a * a) / (edge * edge));
+    }
+    kernel void dsDetail(texture2d<float, access::sample> src [[texture(0)]],
+                         texture2d<float, access::sample> wide [[texture(1)]],
+                         texture2d<float, access::write> dst [[texture(2)]],
+                         constant float4 &p [[buffer(0)]],
+                         sampler s [[sampler(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+        float2 size = float2(dst.get_width(), dst.get_height());
+        float2 uv = (float2(gid) + 0.5) / size;
+        float3 c = src.read(gid).rgb;
+        float y = dsLuma(c);
+        // Fine texture: eight neighbours one and a half stream pixels away.
+        float2 r = 1.5 * p.y / size;
+        float sum = 0.0, lo = y, hi = y;
+        const float2 ring[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1),
+                                 float2(0.7071, 0.7071), float2(-0.7071, 0.7071), float2(0.7071, -0.7071), float2(-0.7071, -0.7071) };
+        for (int i = 0; i < 8; i++) {
+            float v = dsLuma(src.sample(s, uv + ring[i] * r).rgb);
+            sum += v; lo = min(lo, v); hi = max(hi, v);
+        }
+        float fine = y - (sum + y) / 9.0;
+        float relief = (sum + y) / 9.0 - wide.sample(s, uv).r;
+        // In the dark the same step is far more visible, and so is codec noise.
+        float shade = smoothstep(0.0, 0.25, y);
+        float gain = p.x * mix(0.45, 1.0, shade);
+        float made = y + gain * (2.4 * dsBoost(fine, 0.006, 0.10) + 0.9 * dsBoost(relief, 0.004, 0.14));
+        // Little room past what the neighbours show: crisp, without a bright or dark outline.
+        float room = 0.16 * min(hi - lo, 0.15) + 0.015 * p.x;
+        made = clamp(made, lo - room, hi + room);
+        // Same change on the three channels, scaled: hue and saturation stay.
+        float k = clamp(made / max(y, 1e-3), 0.5, 1.8);
+        float3 scaled = c * k, shifted = c + (made - y);
+        dst.write(float4(saturate(mix(shifted, scaled, 0.6)), 1.0), gid);
     }
 
     // ---- AMD FidelityFX Super Resolution 1.0 (MIT licence) — EASU, ported to Metal ----
@@ -1255,6 +1464,25 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
     private var destinationPool: CVPixelBufferPool?
     private var transfer: VTPixelTransferSession?
     private let supportedFormats: Set<OSType>
+    /// Apple's model always answers, even when the two frames have nothing in common (it then melts one scene into
+    /// the other). This check of ours decides whether its frames can be shown.
+    private let check: MetalOpticalFlowFrameGenerator?
+    private let checkQueue = DispatchQueue(label: "com.nadhir.dualstream.framecheck", qos: .userInteractive)
+
+    /// Beyond the edges of the picture, the model reads zeros, which are green in video. With 1080 lines (it works on
+    /// 64-pixel blocks), a green line flickered along the bottom; along the top, when the camera looks up. It
+    /// refuses any other size close to 1080, so the lines at both edges come from our own engine.
+    private let bottomBand: EdgeBand?
+    private let topBand: EdgeBand?
+
+    /// Each field is written by one callback, and read once both are done.
+    private final class Verdict: @unchecked Sendable {
+        var sceneChanged = false
+        /// Our own version of the same frames, for the lines at the edges.
+        var bottom: [CVPixelBuffer] = []
+        var top: [CVPixelBuffer] = []
+        var failed = false
+    }
 
     init?(width: Int, height: Int, count: Int) {
         guard VTLowLatencyFrameInterpolationConfiguration.isSupported,
@@ -1267,6 +1495,9 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
         self.height = height
         self.count = count
         self.supportedFormats = Set(cfg.supportedPixelFormats)
+        self.check = MetalOpticalFlowFrameGenerator(width: width, height: height, count: count)
+        self.bottomBand = height % 64 == 0 ? nil : EdgeBand(width: width, height: height, count: count, isTop: false)
+        self.topBand = EdgeBand(width: width, height: height, count: count, isTop: true)
         CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, cfg.destinationPixelBufferAttributes as CFDictionary, &destinationPool)
         CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, cfg.sourcePixelBufferAttributes as CFDictionary, &sourcePool)
     }
@@ -1311,8 +1542,152 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
             completion(nil)
             return
         }
-        processor.process(parameters: params) { _, error in
-            completion(error == nil ? destBuffers : nil)
+        // Same colour description as the game's frames, or they would be converted differently.
+        for b in destBuffers { CVBufferPropagateAttachments(current, b) }
+        guard let check else {
+            processor.process(parameters: params) { _, error in completion(error == nil ? destBuffers : nil) }
+            return
+        }
+        // Both at the same time: the check costs almost nothing on top of the model.
+        let both = DispatchGroup()
+        let verdict = Verdict()
+        both.enter()
+        check.isSceneChange(previous: previous, current: current) { verdict.sceneChanged = $0; both.leave() }
+        if let bottomBand {
+            both.enter()
+            bottomBand.generate(previous: previous, current: current) { verdict.bottom = $0; both.leave() }
+        }
+        if let topBand {
+            both.enter()
+            topBand.generate(previous: previous, current: current) { verdict.top = $0; both.leave() }
+        }
+        both.enter()
+        processor.process(parameters: params) { _, error in verdict.failed = error != nil; both.leave() }
+        both.notify(queue: checkQueue) {
+            if verdict.failed { completion(nil); return }
+            // Scene change: nothing is made up, the old scene stays until the new one arrives.
+            if verdict.sceneChanged { completion([]); return }
+            let description = YCbCrDescription.of(current)
+            for (made, own) in zip(destBuffers, verdict.bottom) { EdgeBand.repair(made, with: own, isTop: false, description) }
+            for (made, own) in zip(destBuffers, verdict.top) { EdgeBand.repair(made, with: own, isTop: true, description) }
+            completion(destBuffers)
+        }
+    }
+}
+
+/// The top or the bottom of the picture, interpolated by our own engine for the lines another engine gets wrong.
+/// It works on this part only: enough to follow what moves there, for a fraction of the time.
+private final class EdgeBand: @unchecked Sendable {
+    private static let lines = 256
+    private static let bottomLines = 32
+    private static let topLines = 20
+    /// The lines furthest from the edge, blended to hide the seam.
+    private static let blendedLines = 12
+    private let engine: MetalOpticalFlowFrameGenerator
+    private let width: Int
+    private let count: Int
+    private let isTop: Bool
+    private var pool: CVPixelBufferPool?
+    /// The last band cut out: it is the "previous" one of the next call.
+    private var last: (source: CVPixelBuffer, band: CVPixelBuffer)?
+
+    init?(width: Int, height: Int, count: Int, isTop: Bool) {
+        guard height > Self.lines, let engine = MetalOpticalFlowFrameGenerator(width: width, height: Self.lines, count: count) else { return nil }
+        self.engine = engine
+        self.width = width
+        self.count = count
+        self.isTop = isTop
+    }
+
+    /// The frames in between, for this band. Empty when they cannot be made.
+    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, completion: @escaping ([CVPixelBuffer]) -> Void) {
+        guard let old = cut(from: previous), let new = cut(from: current) else { completion([]); return }
+        engine.generate(previous: old, current: new, count: count) { completion($0 ?? []) }
+    }
+
+    /// The lines of a decoded frame at this edge, as a picture of their own.
+    private func cut(from buffer: CVPixelBuffer) -> CVPixelBuffer? {
+        if let last, last.source === buffer { return last.band }
+        let format = CVPixelBufferGetPixelFormatType(buffer), planes = CVPixelBufferGetPlaneCount(buffer)
+        if pool == nil {
+            let attributes: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: format,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: Self.lines,
+                kCVPixelBufferMetalCompatibilityKey as String: true,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+            ]
+            CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &pool)
+        }
+        guard planes == 2, let pool else { return nil }
+        var cut: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &cut)
+        guard let cut, CVPixelBufferGetPixelFormatType(cut) == format else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        CVPixelBufferLockBaseAddress(cut, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(cut, [])
+            CVPixelBufferUnlockBaseAddress(buffer, .readOnly)
+        }
+        for plane in 0..<planes {
+            guard let from = CVPixelBufferGetBaseAddressOfPlane(buffer, plane), let to = CVPixelBufferGetBaseAddressOfPlane(cut, plane) else { return nil }
+            let fromRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane), toRow = CVPixelBufferGetBytesPerRowOfPlane(cut, plane)
+            let lines = CVPixelBufferGetHeightOfPlane(cut, plane), extra = CVPixelBufferGetHeightOfPlane(buffer, plane) - lines
+            guard extra >= 0 else { return nil }
+            let skipped = isTop ? 0 : extra
+            for y in 0..<lines { memcpy(to + y * toRow, from + (y + skipped) * fromRow, min(fromRow, toRow)) }
+        }
+        CVBufferPropagateAttachments(buffer, cut)
+        last = (buffer, cut)
+        return cut
+    }
+
+    /// Writes the lines of `own` (BGRA, the edge only) over those of `made` (8-bit 4:2:0).
+    static func repair(_ made: CVPixelBuffer, with own: CVPixelBuffer, isTop: Bool, _ description: YCbCrDescription) {
+        let format = CVPixelBufferGetPixelFormatType(made)
+        guard format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+              CVPixelBufferGetPixelFormatType(own) == kCVPixelFormatType_32BGRA else { return }
+        let width = min(CVPixelBufferGetWidth(made), CVPixelBufferGetWidth(own)) & ~1, height = CVPixelBufferGetHeight(made) & ~1
+        let extra = CVPixelBufferGetHeight(made) - CVPixelBufferGetHeight(own), repairedLines = isTop ? topLines : bottomLines
+        guard extra >= 0, height > repairedLines, CVPixelBufferGetHeight(own) >= repairedLines + 2 else { return }
+        let skipped = isTop ? 0 : extra
+        CVPixelBufferLockBaseAddress(own, .readOnly)
+        CVPixelBufferLockBaseAddress(made, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(made, [])
+            CVPixelBufferUnlockBaseAddress(own, .readOnly)
+        }
+        guard let rgb = CVPixelBufferGetBaseAddress(own)?.assumingMemoryBound(to: UInt8.self),
+              let luma = CVPixelBufferGetBaseAddressOfPlane(made, 0)?.assumingMemoryBound(to: UInt8.self),
+              let chroma = CVPixelBufferGetBaseAddressOfPlane(made, 1)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let rgbRow = CVPixelBufferGetBytesPerRow(own), lumaRow = CVPixelBufferGetBytesPerRowOfPlane(made, 0), chromaRow = CVPixelBufferGetBytesPerRowOfPlane(made, 1)
+        // The conversion our engine applied, the other way round.
+        let toBlue = description.shaderParams.matrix.w, toRed = description.shaderParams.matrix.x
+        let kr = 1 - toRed / 2, kb = 1 - toBlue / 2, kg = 1 - kr - kb
+        let full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        let lumaOffset: Float = full ? 0 : 16, lumaRange: Float = full ? 1 : 219 / 255, chromaRange: Float = full ? 1 : 224 / 255
+        let first = isTop ? 0 : height - repairedLines
+        for y in stride(from: first, to: first + repairedLines, by: 2) {
+            let inside = isTop ? repairedLines - 1 - y : y - first + 1
+            let share = min(1, Float(inside) / Float(blendedLines))
+            let uv = chroma + (y / 2) * chromaRow
+            for x in stride(from: 0, to: width, by: 2) {
+                var blue: Float = 0, red: Float = 0, light: Float = 0
+                for line in 0..<2 {
+                    let from = rgb + (y + line - skipped) * rgbRow + x * 4, to = luma + (y + line) * lumaRow + x
+                    for column in 0..<2 {
+                        let b = Float(from[column * 4]), g = Float(from[column * 4 + 1]), r = Float(from[column * 4 + 2])
+                        let l = kr * r + kg * g + kb * b
+                        blue += b; red += r; light += l
+                        let value = lumaOffset + l * lumaRange, old = Float(to[column])
+                        to[column] = UInt8(max(0, min(255, old + (value - old) * share + 0.5)))
+                    }
+                }
+                let cb = 128 + (blue - light) / 4 / toBlue * chromaRange, cr = 128 + (red - light) / 4 / toRed * chromaRange
+                let oldBlue = Float(uv[x]), oldRed = Float(uv[x + 1])
+                uv[x] = UInt8(max(0, min(255, oldBlue + (cb - oldBlue) * share + 0.5)))
+                uv[x + 1] = UInt8(max(0, min(255, oldRed + (cr - oldRed) * share + 0.5)))
+            }
         }
     }
 }
@@ -1328,6 +1703,10 @@ struct PacedFrame {
     /// When its first packet was received and when it was decoded (0 = unknown).
     var firstPacketAt: CFTimeInterval = 0
     var decodedAt: CFTimeInterval = 0
+    /// Size the console sent, when `pixelBuffer` was enlarged by the network.
+    var streamSize: (Int, Int)?
+    /// Sharpening when drawn, for frames made softer than the game's (0 = none).
+    var crispness: Float = 0
 }
 
 /// End of the GPU work of one picture: known on a Metal thread, read on a Core Animation one.
@@ -1369,6 +1748,10 @@ public struct PresenterDiagnostics: Sendable {
     public var refreshPeriodMs: Double = 0
     /// GPU passes per new frame (conversion with fused filters, temporal, upscaler, draw with fused sharpening).
     public var passes = 0
+    /// Time the super resolution network takes per game frame, smoothed (0 when it does not run).
+    public var neuralMs: Double = 0
+    /// The network was too slow for this Mac: FSR 1 replaces it for a while.
+    public var neuralPaused = false
     /// Technology that actually enlarged the last frame ("MetalFX", "FSR 1", "bicubique", "aucun").
     public var upscalerName = ""
     /// Breakdown of the pipeline latency of decoded frames, smoothed (ms): decoded → in the jitter
@@ -1998,6 +2381,9 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     private var diagnosticsState = PresenterDiagnostics()
     private var emaGPUms: Double = 0
     private var emaProcessedGPUms: Double = 0
+    /// Pictures measured in a row above 70 % of a refresh, and whether MetalFX must work at the plain size since.
+    private var slowPictures = 0
+    private var metalFXTooSlow = false
     private var emaLatencyMs: Double = 0
     private var emaIntakeMs: Double = 0
     private var emaQueueMs: Double = 0
@@ -2008,6 +2394,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     private var decodedFrames = 0
     /// Time every game frame spends in each stage (always on: see `LatencyProbe`).
     let latencyProbe = LatencyProbe()
+    /// Time between the pictures on screen, for the performance dashboard.
+    let frameTimeLog = FrameTimeLog()
     private var needsRedraw = false
     private var lastTarget: CFTimeInterval = 0
 
@@ -2033,6 +2421,11 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     /// Tests only: makes the preparation of a generator slow, like the first compilation of its shaders.
     static var generatorBuildDelay: TimeInterval = 0
     private var workingTexture: MTLTexture?
+    /// Super resolution network for the current stream (a `NeuralUpscaler`), built like the generators. Used on `generationQueue`.
+    private var neural: AnyObject?
+    private var neuralKey = ""
+    private var neuralBeingBuilt = ""
+    private var neuralGovernor = NeuralGovernor()
 
     private var presentedInWindow = 0
     private var sourcePresentedInWindow = 0
@@ -2060,7 +2453,9 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         os_unfair_lock_lock(lock)
         lastShown = nil
         previousSource = nil
+        var oldNeural = forgetNeuralLocked()
         os_unfair_lock_unlock(lock)
+        if oldNeural != nil { generationQueue.async { oldNeural = nil; _ = oldNeural } }
         renderLock.lock()
         forgetProcessedFrame()
         workingTexture = nil
@@ -2196,6 +2591,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         lastShown = nil
         emaGPUms = 0
         emaProcessedGPUms = 0
+        slowPictures = 0
+        metalFXTooSlow = false
         emaLatencyMs = 0
         emaIntakeMs = 0
         emaQueueMs = 0
@@ -2208,6 +2605,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         generatedPresentedInWindow = 0
         diagnosticsState = PresenterDiagnostics()
         latencyProbe.reset()
+        frameTimeLog.reset()
         decodedFrames = 0
         previousSource = nil
         governor = FrameGenerationGovernor()
@@ -2217,6 +2615,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         generator = nil
         generatorKey = ""
         generatorBeingBuilt = ""
+        // The network stays loaded: a reconnection usually brings the same size back.
+        neuralGovernor = NeuralGovernor()
         needsRedraw = true
         os_unfair_lock_unlock(lock)
         // Release the generator off the lock and off the caller's thread.
@@ -2395,6 +2795,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         needsRedraw = false
         let s = _settings
         let mode = _displayMode
+        let roomy = !metalFXTooSlow
         os_unfair_lock_unlock(lock)
 
         guard let frame = chosen, let drawable = getDrawable() else { return }
@@ -2422,6 +2823,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             }
             feedback?(drawable.presentedTime)
             os_unfair_lock_unlock(self.lock)
+            if fresh { self.frameTimeLog.record(presentedAt: drawable.presentedTime) }
             if let drawnAt {
                 self.latencyProbe.record(FrameTimes(firstPacket: frame.firstPacketAt, complete: receivedAt, decoded: frame.decodedAt,
                                                     ready: frame.readyAt, picked: now, drawn: drawnAt.value, shown: drawable.presentedTime))
@@ -2429,6 +2831,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             hook?(receivedAt, drawable.presentedTime)
         }
         renderLock.lock()
+        pipeline.hasRoomForLargeMetalFX = roomy
         render(frame, drawable: drawable, presentAt: presentAt, settings: s, mode: mode, drawnAt: drawnAt)
         renderLock.unlock()
 
@@ -2453,6 +2856,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     private func render(_ paced: PacedFrame, drawable: CAMetalDrawable, presentAt: CFTimeInterval?, settings s: FrameEnhancementSettings, mode: VideoDisplayMode,
                         drawnAt: DrawnAt?) {
         guard let cb = pipeline.queue.makeCommandBuffer() else { return }
+        cb.label = "Game picture"
         var keep: [AnyObject] = []
         let target = drawable.texture
         let targetSize = (target.width, target.height)
@@ -2465,7 +2869,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
            processedSettings == s, processedTarget == targetSize {
             // Same frame shown again (resize, repeated refresh): no conversion / filtering / upscaling.
             display = cached
-            sourceSize = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
+            sourceSize = paced.streamSize ?? (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
             keep = [pb]
         } else {
             let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
@@ -2473,12 +2877,12 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
                 workingTexture = pipeline.makeTexture(width: w, height: h)
                 pipeline.resetTemporalHistory()
             }
-            sourceSize = (w, h)
+            sourceSize = paced.streamSize ?? (w, h)
             let vp = Self.viewport(source: sourceSize, target: targetSize, mode: mode)
             guard let work = workingTexture,
                   let (processed, k) = pipeline.encodeProcess(pb, working: work, settings: s,
                                                               viewportSize: (Int(vp.width.rounded()), Int(vp.height.rounded())),
-                                                              isSource: paced.isSource, commandBuffer: cb) else { return }
+                                                              isSource: paced.isSource, streamWidth: sourceSize.0, crispness: paced.crispness, commandBuffer: cb) else { return }
             keep = k
             display = processed
             processedNow = true
@@ -2497,8 +2901,10 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         let renderSize = (display.width, display.height)
         let passes = MetalImagePipeline.passCount(s, upscaling: upscaled)
         let upscalerName: String
-        if upscaled {
-            upscalerName = s.upscaler == .off ? L("bicubique") : (s.upscaler == .fsr1 || !pipeline.supportsMetalFXSpatial ? "FSR 1" : "MetalFX")
+        if paced.streamSize != nil {
+            upscalerName = display.width > CVPixelBufferGetWidth(pb) ? L("IA Apple") + " + FSR 1" : L("IA Apple")
+        } else if upscaled {
+            upscalerName = s.upscaler == .off ? L("bicubique") : (s.upscaler.enlarger(afterNetwork: false) != .metalFXSpatial || !pipeline.supportsMetalFXSpatial ? "FSR 1" : "MetalFX")
         } else {
             upscalerName = viewport.width > Double(renderSize.0) + 0.5 ? L("bicubique") : L("aucun")
         }
@@ -2512,6 +2918,13 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
                 self.emaGPUms = self.emaGPUms == 0 ? ms : self.emaGPUms * 0.9 + ms * 0.1
                 if processedNow {
                     self.emaProcessedGPUms = self.emaProcessedGPUms == 0 ? ms : self.emaProcessedGPUms * 0.9 + ms * 0.1
+                    // Before `OutputResolutionGovernor` (80 %) has to lower the resolution: the cheaper MetalFX first.
+                    let slow = self.emaProcessedGPUms > self.pacer.refreshPeriod * 1000 * 0.7
+                    self.slowPictures = slow ? self.slowPictures + 1 : 0
+                    if self.slowPictures >= 30, !self.metalFXTooSlow {
+                        self.metalFXTooSlow = true
+                        self.emaProcessedGPUms = 0
+                    }
                 }
             }
             self.diagnosticsState.passes = passes
@@ -2565,6 +2978,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         if displayLink?.isFormerClock == true { d.formerClock = true }
         d.lateGenerations = governor.timedOut
         d.generationPaused = governor.isPaused
+        d.neuralMs = neuralGovernor.emaTime * 1000
+        d.neuralPaused = neuralGovernor.isPaused
         d.predictionStrength = _settings.predicts ? predictor.strength : 0
         d.predictionErrorRatio = predictor.emaRatio
         d.predictionsWithheld = predictor.withheld
@@ -2625,9 +3040,11 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         }
         // At most one job waiting behind the running one: beyond that we are not keeping up.
         let shouldGenerate = multiplier > 1 && sameSize && pendingJobs < 2
+        // The network and frame generation do not fit together: at 30 FPS on an M3, 29 to 31 ms out of 33, up to 49. Generation comes first.
+        let enlarges = s.upscaler == .appleNeural && wanted == 1 && pendingJobs < 2 && neuralGovernor.allows(now: now)
         // No frame to generate (e.g. 60 FPS on a 60 Hz screen, or generation paused): skip the extra
         // queue hop. Frames still queued keep the path until they are out, so the order never changes.
-        let throughQueue = s.frameGeneration != .off && (multiplier > 1 || pendingJobs > 0)
+        let throughQueue = (s.frameGeneration != .off && multiplier > 1) || enlarges || pendingJobs > 0
         if !throughQueue {
             pacer.enqueue([PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: now,
                                        firstPacketAt: firstPacketAt, decodedAt: now)], previous: previousSlot, current: currentSlot, now: now)
@@ -2664,10 +3081,13 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
                     os_unfair_lock_unlock(self.lock)
                 }
             }
+            let enlarged = enlarges ? self.enlarge(pixelBuffer, interval: interval) : nil
             let readyAt = CACurrentMediaTime()
-            var paced = interpolated.map { PacedFrame(pixelBuffer: $0, receivedAt: arrival, isSource: false, readyAt: readyAt) }
-            paced.append(PacedFrame(pixelBuffer: pixelBuffer, receivedAt: arrival, isSource: true, readyAt: readyAt,
-                                    firstPacketAt: firstPacketAt, decodedAt: now))
+            var paced = interpolated.map { PacedFrame(pixelBuffer: $0, receivedAt: arrival, isSource: false, readyAt: readyAt, 
+                                                          crispness: mode == .appleLowLatency ? MetalImagePipeline.appleFrameCrispness(multiplier: multiplier) : 0) }
+            paced.append(PacedFrame(pixelBuffer: enlarged ?? pixelBuffer, receivedAt: arrival, isSource: true, readyAt: readyAt,
+                                    firstPacketAt: firstPacketAt, decodedAt: now,
+                                    streamSize: enlarged == nil ? nil : (CVPixelBufferGetWidth(pixelBuffer), CVPixelBufferGetHeight(pixelBuffer))))
             os_unfair_lock_lock(self.lock)
             self.pendingJobs -= 1
             self.interpolationJobs -= 1
@@ -2735,6 +3155,51 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             }
             os_unfair_lock_unlock(self.lock)
         }
+    }
+
+    /// The frame enlarged by the network; nil (MetalFX then does it) while it loads or when it cannot. On `generationQueue`.
+    private func enlarge(_ pixelBuffer: CVPixelBuffer, interval: CFTimeInterval) -> CVPixelBuffer? {
+        guard #available(macOS 26.0, *) else { return nil }
+        let width = CVPixelBufferGetWidth(pixelBuffer), height = CVPixelBufferGetHeight(pixelBuffer), key = "\(width)x\(height)"
+        os_unfair_lock_lock(lock)
+        let ready = key == neuralKey ? neural as? NeuralUpscaler : nil
+        // Loading the network takes up to two seconds. A size it refuses is not asked for again (`neuralKey`).
+        if key != neuralKey, key != neuralBeingBuilt {
+            neuralBeingBuilt = key
+            generatorBuildQueue.async { [weak self] in
+                guard let self else { return }
+                let made = NeuralUpscaler(width: width, height: height)
+                os_unfair_lock_lock(self.lock)
+                var old: AnyObject?
+                if self.neuralBeingBuilt == key {
+                    old = self.neural
+                    self.neural = made
+                    self.neuralKey = key
+                    self.neuralBeingBuilt = ""
+                }
+                os_unfair_lock_unlock(self.lock)
+                old = nil
+                _ = old
+            }
+        }
+        os_unfair_lock_unlock(lock)
+        guard let ready else { return nil }
+        let start = CACurrentMediaTime()
+        let made = ready.upscale(pixelBuffer, timeout: max(0.04, 2 * interval))
+        os_unfair_lock_lock(lock)
+        neuralGovernor.record(time: CACurrentMediaTime() - start, failed: made == nil, interval: interval, now: start)
+        os_unfair_lock_unlock(lock)
+        return made
+    }
+
+    /// Under `lock`. Returns the network, to be released outside of it.
+    private func forgetNeuralLocked() -> AnyObject? {
+        let old = neural
+        neural = nil
+        neuralKey = ""
+        neuralBeingBuilt = ""
+        neuralGovernor = NeuralGovernor()
+        return old
     }
 
     private func recordGeneration(time: CFTimeInterval) {
@@ -2845,8 +3310,9 @@ private final class GenerationResult: @unchecked Sendable {
 /// 1. luma pyramid (1/2 → 1/16) of both frames,
 /// 2. global camera motion search, then coarse-to-fine *bilateral* block matching: the motion vector is searched through the in-between
 ///    position (prev at x − v/2, cur at x + v/2), so the interpolated frame has no holes,
-/// 3. 3×3 vector median, then a per-pixel choice among neighbouring vectors, the camera motion and no motion
-///    (sharp motion edges, HUD and still areas reproduced exactly), then a vector median of that choice,
+/// 3. each pixel chooses among the vectors around it, the camera motion and no motion (sharp motion edges, HUD and
+///    still areas reproduced exactly) in agreement with its neighbours: from far to near at quarter resolution,
+///    then at half resolution. A vector median removes what is left alone,
 /// 4. per-pixel motion-compensated blend, resampled with a sharp filter. Parts entering or leaving the screen come
 ///    from the one frame that shows them; across a scene change the old scene is repeated, never mixed.
 final class MetalOpticalFlowFrameGenerator: FrameGenerator {
@@ -2856,10 +3322,13 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private let lumaPipeline: MTLComputePipelineState
     private let downPipeline: MTLComputePipelineState
     private let searchPipeline: MTLComputePipelineState
-    private let medianPipeline: MTLComputePipelineState
     private let compositePipeline: MTLComputePipelineState
-    private let selectPipeline: MTLComputePipelineState
     private let cleanPipeline: MTLComputePipelineState
+    private let agreePipeline: MTLComputePipelineState
+    /// Per-pixel motion at quarter resolution, one read while the other is written.
+    private let quarterFlow: [MTLTexture]
+    /// Distance to the neighbours each pixel asks at quarter resolution, pass after pass.
+    private static let quarterReach: [Int32] = [4, 2, 1]
     /// Per-pixel motion, half resolution: as chosen, then without its stray vectors.
     private let rawPixelFlow: MTLTexture
     private let pixelFlow: MTLTexture
@@ -2875,13 +3344,13 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private var prevLuma: [MTLTexture]
     private var curLuma: [MTLTexture]
     private let flows: [MTLTexture]
-    private let smoothedFlow: MTLTexture
     private var outputPool: CVPixelBufferPool?
 
     private struct SearchParams { var blocks: SIMD2<Int32>; var blockSize: Int32; var radius: Int32; var lambda: Float; var hasPrior: Int32; var subpixel: Int32; var globalScale: Float }
     /// Tests only: use the search of GPUs without 32-lane SIMD groups.
     static var forcePortableSearch = false
-    private static let globalCoarseRange: Int32 = 6
+    /// On the 1/16 level: ±12 px, or ±192 px on screen (a fast camera turn at 30 FPS).
+    private static let globalCoarseRange: Int32 = 12
     private static let globalFineRange: Int32 = 2
     private let globalCostPipeline: MTLComputePipelineState
     private let globalPickPipeline: MTLComputePipelineState
@@ -2891,6 +3360,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private let sceneCutPipeline: MTLComputePipelineState
     /// Share of the coarse blocks that match nothing in the other frame (0…1).
     private let sceneCut: MTLBuffer
+    /// Above this share, the two frames are taken for two different scenes (same value in `dsFlowComposite`).
+    private static let sceneCutShare: Float = 0.6
 
     /// Motion Predict (beta): frames are extrapolated past `current` instead of interpolated before it.
     let predictive: Bool
@@ -2927,10 +3398,10 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             library.makeFunction(name: name).flatMap { try? device.makeComputePipelineState(function: $0) }
         }
         guard let luma = make("dsFlowLumaFromRGB"), let down = make("dsFlowDown2"), let search = make("dsFlowSearch"),
-              let median = make("dsFlowMedian"), let composite = make("dsFlowComposite"), let select = make("dsFlowSelect"),
+              let composite = make("dsFlowComposite"),
               let gCost = make("dsFlowGlobalCost"), let gPick = make("dsFlowGlobalPick"),
-              let cutPipeline = make("dsFlowSceneCut"), let clean = make("dsFlowClean"),
-              let cutBuffer = device.makeBuffer(length: 16, options: .storageModePrivate),
+              let cutPipeline = make("dsFlowSceneCut"), let clean = make("dsFlowClean"), let agree = make("dsFlowAgree"),
+              let cutBuffer = device.makeBuffer(length: 16, options: .storageModeShared),
               let predict = make("dsPredictComposite"), let predError = make("dsPredictError"),
               let gCosts = device.makeBuffer(length: 4 * 64 * 64, options: .storageModePrivate),
               let gVec = device.makeBuffer(length: 8, options: .storageModeShared),
@@ -2944,9 +3415,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         self.lumaPipeline = luma
         self.downPipeline = down
         self.searchPipeline = search
-        self.medianPipeline = median
         self.compositePipeline = composite
-        self.selectPipeline = select
         self.globalCostPipeline = gCost
         self.globalPickPipeline = gPick
         self.globalCosts = gCosts
@@ -2954,6 +3423,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         self.globalCoarseVector = gCoarse
         self.sceneCutPipeline = cutPipeline
         self.cleanPipeline = clean
+        self.agreePipeline = agree
         self.sceneCut = cutBuffer
         self.predictive = predictive
         self.predictPipeline = predict
@@ -2992,10 +3462,10 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         prevLuma = pl
         curLuma = cl
         flows = fl
-        guard let sm = tex(fl[0].width, fl[0].height, .rgba16Float),
-              let rf = tex(lv[0].width, lv[0].height, .rgba16Float),
+        guard let rf = tex(lv[0].width, lv[0].height, .rgba16Float),
               let pf = tex(lv[0].width, lv[0].height, .rgba16Float) else { return nil }
-        smoothedFlow = sm
+        guard let quarterA = tex(lv[1].width, lv[1].height, .rgba16Float), let quarterB = tex(lv[1].width, lv[1].height, .rgba16Float) else { return nil }
+        quarterFlow = [quarterA, quarterB]
         rawPixelFlow = rf
         pixelFlow = pf
 
@@ -3016,40 +3486,12 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             completion(nil)
             return
         }
-        var keep: [AnyObject] = [previous, current]
-
-        // The previous "current" is this call's "previous": reuse its RGB conversion and luma pyramid.
-        let reusePrevious = lastCurrent.map { $0 === previous } ?? false
-        if reusePrevious {
-            swap(&prevRGB, &curRGB)
-            swap(&prevLuma, &curLuma)
-        } else {
-            hasFlow = false
-            guard let k = images.encodeConversion(previous, into: prevRGB, commandBuffer: cb) else { completion(nil); return }
-            keep += k
-        }
-        guard let k2 = images.encodeConversion(current, into: curRGB, commandBuffer: cb) else {
-            lastCurrent = nil
+        cb.label = predictive ? "Motion Predict" : "Motion Flow"
+        guard let (enc, frames, reusePrevious) = encodeFrames(previous: previous, current: current, commandBuffer: cb) else {
             completion(nil)
             return
         }
-        keep += k2
-        lastCurrent = current
-
-        guard let enc = cb.makeComputeCommandEncoder() else { completion(nil); return }
-        // 1. Luma pyramids (only the new frame's when the previous one is reused).
-        for (rgb, pyr) in reusePrevious ? [(curRGB, curLuma)] : [(prevRGB, prevLuma), (curRGB, curLuma)] {
-            enc.setComputePipelineState(lumaPipeline)
-            enc.setTexture(rgb, index: 0)
-            enc.setTexture(pyr[0], index: 1)
-            dispatch(enc, lumaPipeline, pyr[0].width, pyr[0].height)
-            for i in 1..<pyr.count {
-                enc.setComputePipelineState(downPipeline)
-                enc.setTexture(pyr[i - 1], index: 0)
-                enc.setTexture(pyr[i], index: 1)
-                dispatch(enc, downPipeline, pyr[i].width, pyr[i].height)
-            }
-        }
+        var keep = frames
         // Motion Predict: how good the last prediction was, now that the frame it predicted is here (the
         // previous motion field is still in `pixelFlow`; it is replaced just below).
         let measure = predictive && reusePrevious && hasFlow
@@ -3064,60 +3506,26 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             enc.dispatchThreadgroups(errorGroups, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         }
 
-        // 2. Global camera motion: ±6 px on the 1/16 level (±96 px on screen), refined ±2 px on the 1/8 level.
+        // 2. Global camera motion: ±12 px on the 1/16 level (±192 px on screen), refined ±2 px on the 1/8 level.
         let globalLevel = levels.count - 2
         encodeGlobalSearch(enc, level: levels.count - 1, range: Self.globalCoarseRange, center: globalCoarseVector, centerScale: 0, output: globalCoarseVector)
         encodeGlobalSearch(enc, level: globalLevel, range: Self.globalFineRange, center: globalCoarseVector, centerScale: 2, output: globalVector)
 
         // 3. Coarse-to-fine bilateral block matching.
-        for i in stride(from: levels.count - 1, through: 0, by: -1) {
-            let l = levels[i]
-            let flow = flows[i]
-            var p = SearchParams(
-                blocks: SIMD2(Int32(flow.width), Int32(flow.height)),
-                blockSize: Int32(l.blockSize),
-                radius: Int32(l.radius),
-                lambda: 0.004,
-                hasPrior: i == levels.count - 1 ? 0 : 1,
-                subpixel: i == 0 ? 1 : 0,
-                globalScale: exp2(Float(globalLevel - i))
-            )
-            enc.setComputePipelineState(searchPipeline)
-            enc.setTexture(prevLuma[i], index: 0)
-            enc.setTexture(curLuma[i], index: 1)
-            enc.setTexture(i == levels.count - 1 ? flow : flows[i + 1], index: 2)
-            enc.setTexture(flow, index: 3)
-            enc.setBytes(&p, length: MemoryLayout<SearchParams>.stride, index: 0)
-            enc.setBuffer(globalVector, offset: 0, index: 1)
-            // One 32-lane SIMD group per block.
-            enc.dispatchThreadgroups(MTLSize(width: flow.width, height: flow.height, depth: 1),
-                                     threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
-        }
+        for i in stride(from: levels.count - 1, through: 0, by: -1) { encodeSearch(enc, level: i, globalLevel: globalLevel) }
         // Scene change between the two frames (read by the composite of the same command buffer).
         if !predictive {
-            enc.setComputePipelineState(sceneCutPipeline)
-            enc.setTexture(flows[levels.count - 1], index: 0)
-            enc.setBuffer(sceneCut, offset: 0, index: 0)
-            enc.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+            encodeSceneCut(enc)
         }
-        // 4. Vector median.
-        enc.setComputePipelineState(medianPipeline)
-        enc.setTexture(flows[0], index: 0)
-        enc.setTexture(smoothedFlow, index: 1)
-        dispatch(enc, medianPipeline, smoothedFlow.width, smoothedFlow.height)
-        // 5. Per-pixel vector selection at half resolution.
-        var bs = Int32(levels[0].blockSize)
-        enc.setComputePipelineState(selectPipeline)
-        enc.setTexture(prevLuma[0], index: 0)
-        enc.setTexture(curLuma[0], index: 1)
-        enc.setTexture(flows[0], index: 2)
-        enc.setTexture(smoothedFlow, index: 3)
-        enc.setTexture(rawPixelFlow, index: 4)
-        enc.setBytes(&bs, length: 4, index: 0)
-        var cameraScale = exp2(Float(globalLevel))
-        enc.setBuffer(globalVector, offset: 0, index: 1)
-        enc.setBytes(&cameraScale, length: 4, index: 2)
-        dispatch(enc, selectPipeline, pixelFlow.width, pixelFlow.height)
+        // 4. Per-pixel motion. Alone, a pixel often finds a wrong vector that suits it better than the right one:
+        // bodywork and signs were torn into patches. Here it takes a vector its neighbours agree with.
+        encodeAgreement(enc, level: 1, from: flows[0], to: quarterFlow[0], reach: 1)
+        var last = 0
+        for reach in Self.quarterReach {
+            encodeAgreement(enc, level: 1, from: quarterFlow[last], to: quarterFlow[1 - last], reach: reach)
+            last = 1 - last
+        }
+        encodeAgreement(enc, level: 0, from: quarterFlow[last], to: rawPixelFlow, reach: 1)
 
         enc.setComputePipelineState(cleanPipeline)
         enc.setTexture(rawPixelFlow, index: 0)
@@ -3148,7 +3556,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
                 dispatch(enc, predictPipeline, width, height)
             } else {
-                var params = SIMD4<Float>(phase, flowScale, 0, 0)
+                // z: camera motion, from pixels of the 1/8 level to pixels of the motion field.
+                var params = SIMD4<Float>(phase, flowScale, exp2(Float(globalLevel)), 0)
                 enc.setComputePipelineState(compositePipeline)
                 enc.setTexture(prevRGB, index: 0)
                 enc.setTexture(curRGB, index: 1)
@@ -3156,6 +3565,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 enc.setTexture(outTex, index: 3)
                 enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
                 enc.setBuffer(sceneCut, offset: 0, index: 1)
+                enc.setBuffer(globalVector, offset: 0, index: 2)
                 dispatch(enc, compositePipeline, width, height)
             }
             outputs.append(pb)
@@ -3175,6 +3585,120 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                 if sum.z > 0 { report(sum.x / sum.z, sum.y / sum.z) }
             }
             completion(buffer.status == .completed ? generated : nil)
+        }
+        cb.commit()
+    }
+
+    /// Brings the two frames on the GPU (RGB and luma pyramids). Returns the open encoder, what must stay alive
+    /// until the commands complete, and whether the previous frame was already there.
+    private func encodeFrames(previous: CVPixelBuffer, current: CVPixelBuffer,
+                              commandBuffer cb: MTLCommandBuffer) -> (MTLComputeCommandEncoder, [AnyObject], Bool)? {
+        var keep: [AnyObject] = [previous, current]
+
+        // The previous "current" is this call's "previous": reuse its RGB conversion and luma pyramid.
+        let reusePrevious = lastCurrent.map { $0 === previous } ?? false
+        if reusePrevious {
+            swap(&prevRGB, &curRGB)
+            swap(&prevLuma, &curLuma)
+        } else {
+            hasFlow = false
+            guard let k = images.encodeConversion(previous, into: prevRGB, commandBuffer: cb) else { return nil }
+            keep += k
+        }
+        guard let k2 = images.encodeConversion(current, into: curRGB, commandBuffer: cb) else {
+            lastCurrent = nil
+            return nil
+        }
+        keep += k2
+        lastCurrent = current
+
+        guard let enc = cb.makeComputeCommandEncoder() else { return nil }
+        // 1. Luma pyramids (only the new frame's when the previous one is reused).
+        enc.label = "Motion"
+        for (rgb, pyr) in reusePrevious ? [(curRGB, curLuma)] : [(prevRGB, prevLuma), (curRGB, curLuma)] {
+            enc.setComputePipelineState(lumaPipeline)
+            enc.setTexture(rgb, index: 0)
+            enc.setTexture(pyr[0], index: 1)
+            dispatch(enc, lumaPipeline, pyr[0].width, pyr[0].height)
+            for i in 1..<pyr.count {
+                enc.setComputePipelineState(downPipeline)
+                enc.setTexture(pyr[i - 1], index: 0)
+                enc.setTexture(pyr[i], index: 1)
+                dispatch(enc, downPipeline, pyr[i].width, pyr[i].height)
+            }
+        }
+        return (enc, keep, reusePrevious)
+    }
+
+    private func encodeSearch(_ enc: MTLComputeCommandEncoder, level i: Int, globalLevel: Int) {
+        let l = levels[i]
+        let flow = flows[i]
+        var p = SearchParams(
+            blocks: SIMD2(Int32(flow.width), Int32(flow.height)),
+            blockSize: Int32(l.blockSize),
+            radius: Int32(l.radius),
+            lambda: 0.004,
+            hasPrior: i == levels.count - 1 ? 0 : 1,
+            subpixel: i == 0 ? 1 : 0,
+            globalScale: exp2(Float(globalLevel - i))
+        )
+        enc.setComputePipelineState(searchPipeline)
+        enc.setTexture(prevLuma[i], index: 0)
+        enc.setTexture(curLuma[i], index: 1)
+        enc.setTexture(i == levels.count - 1 ? flow : flows[i + 1], index: 2)
+        enc.setTexture(flow, index: 3)
+        enc.setBytes(&p, length: MemoryLayout<SearchParams>.stride, index: 0)
+        enc.setBuffer(globalVector, offset: 0, index: 1)
+        // One 32-lane SIMD group per block.
+        enc.dispatchThreadgroups(MTLSize(width: flow.width, height: flow.height, depth: 1),
+                                 threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+    }
+
+    /// One round of agreement on a level. `reach` counts pixels of `from`, which may be coarser than `to`.
+    private func encodeAgreement(_ enc: MTLComputeCommandEncoder, level: Int, from: MTLTexture, to: MTLTexture, reach: Int32) {
+        var reach = reach
+        // Vectors are in pixels of the finest level, the camera's in pixels of the 1/8 level.
+        var scales = SIMD2<Float>(exp2(-Float(level)), exp2(Float(levels.count - 2)))
+        enc.setComputePipelineState(agreePipeline)
+        enc.setTexture(prevLuma[level], index: 0)
+        enc.setTexture(curLuma[level], index: 1)
+        enc.setTexture(from, index: 2)
+        enc.setTexture(to, index: 3)
+        enc.setBytes(&reach, length: 4, index: 0)
+        enc.setBuffer(globalVector, offset: 0, index: 1)
+        enc.setBytes(&scales, length: 8, index: 2)
+        dispatch(enc, agreePipeline, to.width, to.height)
+    }
+
+    private func encodeSceneCut(_ enc: MTLComputeCommandEncoder) {
+        enc.setComputePipelineState(sceneCutPipeline)
+        enc.setTexture(flows[levels.count - 1], index: 0)
+        enc.setBuffer(sceneCut, offset: 0, index: 0)
+        enc.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+    }
+
+    // MARK: Check for another engine's frames
+
+    /// Tells whether the two frames belong to two different scenes, whatever the motion between them.
+    /// Coarsest levels only: a fraction of a full motion search.
+    func isSceneChange(previous: CVPixelBuffer, current: CVPixelBuffer, completion: @escaping (Bool) -> Void) {
+        guard CVPixelBufferGetWidth(current) == width, CVPixelBufferGetHeight(current) == height, let cb = queue.makeCommandBuffer(),
+              let (enc, keep, _) = encodeFrames(previous: previous, current: current, commandBuffer: cb) else {
+            completion(false)
+            return
+        }
+        cb.label = "Scene change"
+        hasFlow = false
+        let globalLevel = levels.count - 2
+        encodeGlobalSearch(enc, level: levels.count - 1, range: Self.globalCoarseRange, center: globalCoarseVector, centerScale: 0, output: globalCoarseVector)
+        encodeGlobalSearch(enc, level: globalLevel, range: Self.globalFineRange, center: globalCoarseVector, centerScale: 2, output: globalVector)
+        encodeSearch(enc, level: levels.count - 1, globalLevel: globalLevel)
+        encodeSceneCut(enc)
+        enc.endEncoding()
+        let cut = sceneCut
+        cb.addCompletedHandler { buffer in
+            _ = keep
+            completion(buffer.status == .completed && cut.contents().load(as: Float.self) > Self.sceneCutShare)
         }
         cb.commit()
     }
@@ -3215,6 +3739,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
 
     constant float3 kLuma = float3(0.2126, 0.7152, 0.0722);
 
+    // Brightness as the motion search sees it. In a night scene everything differs by very little, and any motion
+    // seemed to match: dark tones are spread out, bright ones brought closer.
+    static float dsFlowCurve(float luma) { return 1.5 * pow(luma + 0.02, 0.6); }
+    static float dsFlowLinear(float seen) { return pow(seen / 1.5, 1.0 / 0.6) - 0.02; }
+
     // Full-res RGB -> half-res luma (one bilinear tap = 2x2 average).
     kernel void dsFlowLumaFromRGB(texture2d<float, access::sample> src [[texture(0)]],
                                   texture2d<float, access::write> dst [[texture(1)]],
@@ -3222,7 +3751,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
         float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
-        dst.write(float4(dot(src.sample(s, uv).rgb, kLuma)), gid);
+        dst.write(float4(dsFlowCurve(dot(src.sample(s, uv).rgb, kLuma))), gid);
     }
 
     kernel void dsFlowDown2(texture2d<float, access::sample> src [[texture(0)]],
@@ -3298,7 +3827,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         // Prefer the search centre (no extra motion) unless another vector is clearly better.
         float bestCost = costs[zero] * 0.98;
         for (int i = 0; i < side * side; i++) {
-            if (costs[i] < bestCost) { bestCost = costs[i]; best = i; }
+            // A very fast turn matches far better than no motion at all. Without this, two different scenes always
+            // end up with some large vector that looks passable, and the scene change goes unnoticed.
+            int reach = max(abs(i % side - range), abs(i / side - range));
+            float c = reach > 6 ? costs[i] * 1.8 : costs[i];
+            if (c < bestCost) { bestCost = c; best = i; }
         }
         global[0] = center[0] * centerScale + float2(float(best % side - range), float(best / side - range));
     }
@@ -3309,17 +3842,17 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
         float2 h = 0.5 * v;
         float sum = 0.0;
-        // 8-px blocks are sampled on a 4x4 grid (every other pixel): 4x cheaper, same precision in practice.
-        int stride = bs >= 8 ? 2 : 1;
-        int n = 0;
-        for (int y = 0; y < bs; y += stride) {
-            for (int x = 0; x < bs; x += stride) {
-                float2 q = origin + float2(x, y) + 0.5 + 0.5 * float(stride - 1);
+        // 4x4 points over a square twice as wide as the block: its surroundings tell apart two places that look
+        // the same up close (a grille, letters, a plain wall).
+        float gap = float(bs) * 0.5;
+        float2 first = origin - gap + 0.5 * gap;
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 4; x++) {
+                float2 q = first + gap * float2(x, y);
                 sum += abs(a.sample(ps, q - h).r - b.sample(ps, q + h).r);
-                n++;
             }
         }
-        return sum / float(n);
+        return sum / 16.0;
     }
 
     // One SIMD group (32 lanes) per block: lanes evaluate candidates in parallel, then a SIMD reduction
@@ -3437,31 +3970,6 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         if (lane == 0) outFlow.write(float4(best, bestCost, 0.0), block);
     }
 
-    // 3x3 component-wise median of the vector field.
-    kernel void dsFlowMedian(texture2d<float, access::read> src [[texture(0)]],
-                             texture2d<float, access::write> dst [[texture(1)]],
-                             uint2 gid [[thread_position_in_grid]]) {
-        if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
-        int2 maxC = int2(src.get_width() - 1, src.get_height() - 1);
-        float xs[9]; float ys[9];
-        int n = 0;
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                float2 v = src.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), maxC))).xy;
-                xs[n] = v.x; ys[n] = v.y; n++;
-            }
-        }
-        for (int i = 1; i < 9; i++) {
-            float kx = xs[i]; int j = i - 1;
-            while (j >= 0 && xs[j] > kx) { xs[j + 1] = xs[j]; j--; }
-            xs[j + 1] = kx;
-            float ky = ys[i]; j = i - 1;
-            while (j >= 0 && ys[j] > ky) { ys[j + 1] = ys[j]; j--; }
-            ys[j + 1] = ky;
-        }
-        dst.write(float4(xs[4], ys[4], 0.0, 0.0), gid);
-    }
-
     // Scene change: on the coarsest level, most blocks find no match anywhere near. One thread reads the
     // few hundred blocks. cut[0] = 1 when the two frames do not belong to the same scene.
     kernel void dsFlowSceneCut(texture2d<float, access::read> coarse [[texture(0)]],
@@ -3471,74 +3979,75 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         uint w = coarse.get_width(), h = coarse.get_height();
         uint bad = 0;
         for (uint y = 0; y < h; y++) {
-            for (uint x = 0; x < w; x++) { bad += coarse.read(uint2(x, y)).z > 0.045 ? 1 : 0; }
+            for (uint x = 0; x < w; x++) { bad += coarse.read(uint2(x, y)).z > 0.05 ? 1 : 0; }
         }
         cut[0] = float(bad) / float(max(w * h, 1u));
     }
 
-    // Per-pixel vector choice (half resolution): each pixel keeps, among the 4 nearest block vectors,
-    // the median vector, the camera motion and zero motion, the one that best matches prev/cur around it.
-    // Block vectors are unreliable in flat areas; this stops them from bleeding onto edges and text.
+    // How much the two frames differ at one point under a motion (h: half of it). A point off the screen in one of
+    // them says nothing: neither right nor wrong. Compared with the border, it would rule out the camera's motion.
+    static float dsFlowDifference(texture2d<float, access::sample> a, texture2d<float, access::sample> b, float2 q, float2 h, float2 size) {
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        float2 from = q - h, to = q + h;
+        bool onScreen = all(from >= 0.0) && all(from <= size) && all(to >= 0.0) && all(to <= size);
+        return onScreen ? abs(a.sample(ps, from).r - b.sample(ps, to).r) : 0.03;
+    }
+
+    // One round of agreement between neighbours. Each pixel tries its own vector, those of 8 pixels
+    // `reach` away, no motion and the camera motion, and keeps the one that matches best while staying close to
+    // what its near neighbours have. Real motion edges survive: beyond 8 pixels, a difference costs no more.
     // z: which frame has this part of the picture. 0.5: both, 0: only the previous one (it leaves the screen),
     // 1: only the current one (it enters the screen).
-    kernel void dsFlowSelect(texture2d<float, access::sample> prevL [[texture(0)]],
-                             texture2d<float, access::sample> curL [[texture(1)]],
-                             texture2d<float, access::read> blockFlow [[texture(2)]],
-                             texture2d<float, access::read> medianFlow [[texture(3)]],
-                             texture2d<float, access::write> outFlow [[texture(4)]],
-                             constant int &blockSize [[buffer(0)]],
-                             device const float2 *global [[buffer(1)]],
-                             constant float &globalScale [[buffer(2)]],
-                             uint2 gid [[thread_position_in_grid]]) {
-        if (gid.x >= outFlow.get_width() || gid.y >= outFlow.get_height()) return;
-        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
-        float2 size = float2(prevL.get_width(), prevL.get_height());
+    kernel void dsFlowAgree(texture2d<float, access::sample> prevL [[texture(0)]],
+                            texture2d<float, access::sample> curL [[texture(1)]],
+                            texture2d<float, access::read> src [[texture(2)]],
+                            texture2d<float, access::write> dst [[texture(3)]],
+                            constant int &reach [[buffer(0)]],
+                            device const float2 *global [[buffer(1)]],
+                            constant float2 &scales [[buffer(2)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+        int2 maxC = int2(src.get_width() - 1, src.get_height() - 1);
         float2 pos = float2(gid) + 0.5;
-        // The 4 blocks whose centres surround this pixel.
-        float2 bf = pos / float(blockSize) - 0.5;
-        int2 b0 = int2(floor(bf));
-        int2 maxB = int2(blockFlow.get_width() - 1, blockFlow.get_height() - 1);
-        float2 camera = global[0] * globalScale;
-        // From the most to the least trusted: a flat area looks the same under any vector, a real match must
-        // beat the more trusted ones clearly. Otherwise letters and thin lines vanish between two flat samples.
-        float2 cand[7];
-        cand[0] = medianFlow.read(uint2(clamp(int2(round(bf)), int2(0), maxB))).xy;
-        cand[1] = camera;
-        cand[2] = float2(0.0);
-        cand[3] = blockFlow.read(uint2(clamp(b0, int2(0), maxB))).xy;
-        cand[4] = blockFlow.read(uint2(clamp(b0 + int2(1, 0), int2(0), maxB))).xy;
-        cand[5] = blockFlow.read(uint2(clamp(b0 + int2(0, 1), int2(0), maxB))).xy;
-        cand[6] = blockFlow.read(uint2(clamp(b0 + int2(1, 1), int2(0), maxB))).xy;
+        float2 size = float2(prevL.get_width(), prevL.get_height());
+        // The field read may be coarser than the one written.
+        int2 at = clamp(int2(pos / float2(dst.get_width(), dst.get_height()) * float2(src.get_width(), src.get_height())), int2(0), maxC);
+        const int2 around[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
         // A 5-tap cross and, lighter, a ring 4.5 pixels around it.
         const float2 taps[13] = { float2(0, 0), float2(-1.5, 0), float2(1.5, 0), float2(0, -1.5), float2(0, 1.5),
                                   float2(4.5, 0), float2(-4.5, 0), float2(0, 4.5), float2(0, -4.5),
                                   float2(3.15, 3.15), float2(-3.15, 3.15), float2(3.15, -3.15), float2(-3.15, -3.15) };
+        float2 cand[11], near[8];
+        cand[0] = src.read(uint2(at)).xy;
+        for (int i = 0; i < 8; i++) {
+            cand[i + 1] = src.read(uint2(clamp(at + around[i] * reach, int2(0), maxC))).xy;
+            near[i] = src.read(uint2(clamp(at + around[i] * max(reach / 2, 1), int2(0), maxC))).xy;
+        }
+        cand[9] = float2(0.0);
+        cand[10] = global[0] * scales.y;
         float bestCost = 1e9;
         float2 best = cand[0];
-        for (int i = 0; i < 7; i++) {
-            // Neighbouring blocks mostly share their vector: each one is tried once.
+        for (int i = 0; i < 11; i++) {
             bool seen = false;
             for (int j = 0; j < i; j++) seen = seen || all(cand[i] == cand[j]);
             if (seen) continue;
-            float2 h = 0.5 * cand[i];
-            float c = i == 0 ? 0.0 : (i == 1 ? 0.004 : 0.02);
+            float c = 0.0;
+            for (int j = 0; j < 8; j++) c += 0.02 * min(distance(cand[i], near[j]), 8.0);
+            float2 h = 0.5 * scales.x * cand[i];
             for (int k = 0; k < 13 && c < bestCost; k++) {
                 float2 q = pos + taps[k];
-                c += (k < 5 ? 1.7 : 0.56) * abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r);
+                // Limited: a point hidden in one of the frames must not decide for the others.
+                c += (k < 5 ? 1.7 : 0.9) * min(dsFlowDifference(prevL, curL, q, h, size), 0.15);
             }
             if (c < bestCost) { bestCost = c; best = cand[i]; }
-            // The most trusted vector already matches to within the codec's noise: nothing better to find.
-            if (i == 0 && bestCost < 0.10) break;
         }
-        float side = 0.5;
-        // Leaving or entering the screen: only one of the two frames has it.
-        float2 a = pos - 0.5 * best, b = pos + 0.5 * best;
-        bool inA = all(a >= 0.0) && all(a <= size), inB = all(b >= 0.0) && all(b <= size);
-        float2 ga = pos - 0.5 * camera, gb = pos + 0.5 * camera;
+        // Nothing matches, and the camera's motion brings this place onto the screen or takes it away: that is why.
+        float2 ga = pos - 0.5 * scales.x * cand[10], gb = pos + 0.5 * scales.x * cand[10];
         bool gInA = all(ga >= 0.0) && all(ga <= size), gInB = all(gb >= 0.0) && all(gb <= size);
-        if (bestCost > 0.3 && gInA != gInB) { best = camera; side = gInA ? 0.0 : 1.0; }
-        else if (inA != inB) side = inA ? 0.0 : 1.0;
-        outFlow.write(float4(best, side, 0.0), gid);
+        if (bestCost > 1.3 && gInA != gInB) best = cand[10];
+        float2 a = pos - 0.5 * scales.x * best, b = pos + 0.5 * scales.x * best;
+        bool inA = all(a >= 0.0) && all(a <= size), inB = all(b >= 0.0) && all(b <= size);
+        dst.write(float4(best, inA == inB ? 0.5 : (inA ? 0.0 : 1.0), 0.0), gid);
     }
 
     // Vector median (3x3) of the per-pixel field: a stray pixel takes the motion of its neighbourhood, real
@@ -3620,8 +4129,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             float2 v = flow.sample(nn, pos / float2(w, h)).xy * toLevel;
             float2 src = pos - v;
             if (src.x >= 0.0 && src.y >= 0.0 && src.x < w && src.y < h) {
-                float target = lumaNew.sample(ps, pos).r;
-                e = float3(abs(lumaPrev.sample(ps, src).r - target), abs(lumaPrev.sample(ps, pos).r - target), 1.0);
+                float target = dsFlowLinear(lumaNew.sample(ps, pos).r);
+                e = float3(abs(dsFlowLinear(lumaPrev.sample(ps, src).r) - target), abs(dsFlowLinear(lumaPrev.sample(ps, pos).r) - target), 1.0);
             }
         }
         e = simd_sum(e);
@@ -3658,6 +4167,20 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         return saturate(sum.rgb / sum.w);
     }
 
+    // How much the two frames disagree around one point under a motion.
+    static float dsFlowDoubt(texture2d<float, access::sample> prevRGB, texture2d<float, access::sample> curRGB, float2 from, float2 to) {
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
+        const float2 taps[5] = { float2(0, 0), float2(-2, -1), float2(1, -2), float2(-1, 2), float2(2, 1) };
+        float d = 0.0;
+        for (int k = 0; k < 5; k++) d += abs(dot(prevRGB.sample(ps, from + taps[k]).rgb - curRGB.sample(ps, to + taps[k]).rgb, kLuma));
+        return d * 0.2;
+    }
+
+    static bool dsFlowInside(float2 pos, float2 v, float t, float2 size) {
+        float2 from = pos - t * v, to = pos + (1.0 - t) * v;
+        return all(from >= 0.0) && all(from <= size) && all(to >= 0.0) && all(to <= size);
+    }
+
     // Motion-compensated in-between frame at phase t.
     kernel void dsFlowComposite(texture2d<float, access::sample> prevRGB [[texture(0)]],
                                 texture2d<float, access::sample> curRGB [[texture(1)]],
@@ -3665,10 +4188,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                                 texture2d<float, access::write> outTex [[texture(3)]],
                                 constant float4 &params [[buffer(0)]],
                                 device const float *cut [[buffer(1)]],
+                                device const float2 *global [[buffer(2)]],
                                 uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
         // Scene change: the old scene stays until the new one arrives, nothing is mixed.
-        if (cut[0] > 0.5) { outTex.write(float4(prevRGB.read(gid).rgb, 1.0), gid); return; }
+        if (cut[0] > 0.6) { outTex.write(float4(prevRGB.read(gid).rgb, 1.0), gid); return; }
         constexpr sampler nn(coord::normalized, filter::nearest, address::clamp_to_edge);
         float2 size = float2(outTex.get_width(), outTex.get_height());
         float2 pos = float2(gid) + 0.5;
@@ -3680,17 +4204,44 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             float3 g = flow.sample(nn, (pos - (t - 0.5) * f.xy * params.y) / size).xyz;
             f = flow.sample(nn, (pos - (t - 0.5) * g.xy * params.y) / size).xyz;
         }
+        // The other motions around this pixel: none almost everywhere. Where there are, each gives its version and
+        // the best matching ones are mixed: a hard cut between two motions drew a jagged seam.
+        // Not where a motion comes from outside the picture: there is nothing to compare there.
+        const float2 around[4] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };
+        float3 found[7];
+        found[0] = f;
+        int n = 1;
+        bool inside = dsFlowInside(pos, f.xy * params.y, t, size);
+        for (int i = 0; i < 4 && inside; i++) {
+            float3 g = flow.sample(nn, (pos + around[i] * 8.0) / size).xyz;
+            bool seen = !dsFlowInside(pos, g.xy * params.y, t, size);
+            for (int j = 0; j < n; j++) seen = seen || distance(g.xy, found[j].xy) < 0.3;
+            if (!seen) found[n++] = g;
+        }
         float2 v = f.xy * params.y;
-
-        float3 a = dsFlowSharp(prevRGB, pos - t * v);
-        float3 b = dsFlowSharp(curRGB, pos + (1.0 - t) * v);
-        float dm = abs(dot(a - b, kLuma));
-        // The two motion samples disagree (occlusion / unreliable vector): use the nearest frame.
-        float3 nearest = t < 0.5 ? a : b;
-        float3 outC = mix(mix(a, b, t), nearest, smoothstep(0.08, 0.25, dm));
-        if (f.z < 0.25) outC = a;
-        else if (f.z > 0.75) outC = b;
-        outTex.write(float4(saturate(outC), 1.0), gid);
+        float doubt = dsFlowDoubt(prevRGB, curRGB, pos - t * v, pos + (1.0 - t) * v);
+        // The two frames contradict each other: this motion is wrong (the game's interface over a moving
+        // background, drawn twice). No motion at all or the camera's may fit.
+        if (inside && doubt > 0.16 && f.z > 0.25 && f.z < 0.75) {
+            found[n++] = float3(0.0, 0.0, 0.5);
+            found[n++] = float3(global[0] * params.z, 0.5);
+        }
+        float3 sum = 0.0;
+        float total = 0.0;
+        for (int i = 0; i < n; i++) {
+            v = found[i].xy * params.y;
+            float2 from = pos - t * v, to = pos + (1.0 - t) * v;
+            float w = 1.0;
+            if (n > 1) {
+                w = 1.0 / (0.02 + (i == 0 ? doubt : dsFlowDoubt(prevRGB, curRGB, from, to)));
+                w *= i == 0 ? 1.5 * w : w;
+            }
+            float3 a = dsFlowSharp(prevRGB, from), b = dsFlowSharp(curRGB, to);
+            // Where the two disagree, a soft mix catches the eye less than a hard cut between them.
+            sum += (found[i].z < 0.25 ? a : (found[i].z > 0.75 ? b : mix(a, b, t))) * w;
+            total += w;
+        }
+        outTex.write(float4(saturate(sum / total), 1.0), gid);
     }
     """
 }

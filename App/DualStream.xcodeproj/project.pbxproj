@@ -18,6 +18,7 @@
 		6D2E8F3B0C4A5B7F9E1D2C3B /* NetworkFingerprint.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */; };
 		BE0126DEACA41A433708033B /* GameProfileMatcher.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */; };
 		2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in DualStream */ = {isa = PBXBuildFile; fileRef = DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */; };
+		2215637E382B6EB42FD587AD /* DualSenseOutput.swift in DualStream */ = {isa = PBXBuildFile; fileRef = DE58E28931BC3AFD974DF05F /* DualSenseOutput.swift */; };
 		7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in DualStream */ = {isa = PBXBuildFile; fileRef = F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */; };
 		A11CE00000000000000000E1 /* LatencyProbe.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000E2 /* LatencyProbe.swift */; };
 		A11CE0000000000000000001 /* VSyncClock.swift in DualStream */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000002 /* VSyncClock.swift */; };
@@ -48,6 +49,8 @@
 		1B259889230C60301C3AECBA /* ManualEndpointModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */; };
 		DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */; };
 		1B65767E1D620EDCE2E928DA /* StreamStageView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */; };
+		D5C0DE000000000000000F11 /* PerformanceOverlay.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000F10 /* PerformanceOverlay.swift */; };
+		D5C0DE000000000000000F21 /* NeuralUpscaler.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000F20 /* NeuralUpscaler.swift */; };
 		60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */; };
 		1E58868705708F8E8AF8F42E /* DualStreamCrypto.c in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */; };
 		2860E38D057A81D1B6FA5491 /* ConsoleDiscoveryAndPairing.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */; };
@@ -63,6 +66,7 @@
 		F9C49E0FD4789EAA7078A5F8 /* TakionProtobufCodec.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */; };
 		9982A30D4AA8947A1A64E5FA /* TakionTransport.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 7195FE8462C9AF755678C4A3 /* TakionTransport.swift */; };
 		A11CE000000000000000001B /* HapticsRumble.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE000000000000000001C /* HapticsRumble.swift */; };
+		D5E000000000000000000F1B /* DualSenseReports.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = D5E000000000000000000F1C /* DualSenseReports.swift */; };
 		A11CE0000000000000000021 /* PSNSocialService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE0000000000000000022 /* PSNSocialService.swift */; };
 		A11CE00000000000000000F3 /* PSNGameStatsService.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = A11CE00000000000000000F4 /* PSNGameStatsService.swift */; };
 		D61572E6356F7475163F741A /* TelemetryLogger.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 98B018191D1FF681CBFA838F /* TelemetryLogger.swift */; };
@@ -127,6 +131,8 @@
 		D5C0DE000000000000000935 /* News-replay.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000934 /* News-replay.jpg */; };
 		D5C0DE000000000000000939 /* News-walk.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000938 /* News-walk.jpg */; };
 		D5C0DE000000000000000941 /* News-car.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000940 /* News-car.jpg */; };
+		A58512FFC199E17F113209EB /* News-sharp.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 04BF84F6346B05E8A4455528 /* News-sharp.jpg */; };
+		0309538EFA4FCCA25654F027 /* News-soft.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 844B3F5FDF06E0B063FD2042 /* News-soft.jpg */; };
 		D5C0DE000000000000000943 /* News-road.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000942 /* News-road.jpg */; };
 		D5C0DE000000000000000951 /* News-photo.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000950 /* News-photo.mp4 */; };
 		D5C0DE000000000000000953 /* News-walk.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000952 /* News-walk.mp4 */; };
@@ -179,6 +185,7 @@
 		5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NetworkFingerprint.swift"; path = "App/Network/NetworkFingerprint.swift"; sourceTree = "<group>"; };
 		0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GameProfileMatcher.swift"; path = "App/Input/GameProfileMatcher.swift"; sourceTree = "<group>"; };
 		DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseMuteButton.swift"; path = "App/Input/DualSenseMuteButton.swift"; sourceTree = "<group>"; };
+		DE58E28931BC3AFD974DF05F /* DualSenseOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseOutput.swift"; path = "App/Input/DualSenseOutput.swift"; sourceTree = "<group>"; };
 		F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccessibilityColorFilter.swift"; path = "App/Media/AccessibilityColorFilter.swift"; sourceTree = "<group>"; };
 		A11CE00000000000000000E2 /* LatencyProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LatencyProbe.swift"; path = "App/Media/LatencyProbe.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000002 /* VSyncClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VSyncClock.swift"; path = "App/Media/VSyncClock.swift"; sourceTree = "<group>"; };
@@ -220,6 +227,8 @@
 		D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ManualEndpointModal.swift"; path = "App/Views/ManualEndpointModal.swift"; sourceTree = "<group>"; };
 		4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNAuthModal.swift"; path = "App/Views/PSNAuthModal.swift"; sourceTree = "<group>"; };
 		3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamStageView.swift"; path = "App/Views/StreamStageView.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000F10 /* PerformanceOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PerformanceOverlay.swift"; path = "App/Views/PerformanceOverlay.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000F20 /* NeuralUpscaler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NeuralUpscaler.swift"; path = "App/Media/NeuralUpscaler.swift"; sourceTree = "<group>"; };
 		1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StudioWorkspaceView.swift"; path = "App/Views/StudioWorkspaceView.swift"; sourceTree = "<group>"; };
 		70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "DualStreamCrypto.c"; path = "Sources/DualStreamCrypto/DualStreamCrypto.c"; sourceTree = "<group>"; };
 		F3C1D64703D38115C6D8B57D /* DualStreamCrypto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "DualStreamCrypto.h"; path = "Sources/DualStreamCrypto/include/DualStreamCrypto.h"; sourceTree = "<group>"; };
@@ -237,6 +246,7 @@
 		37CA9091B7AFE642786FEFD2 /* TakionProtobufCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionProtobufCodec.swift"; path = "Sources/DualStreamKit/TakionProtobufCodec.swift"; sourceTree = "<group>"; };
 		7195FE8462C9AF755678C4A3 /* TakionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TakionTransport.swift"; path = "Sources/DualStreamKit/TakionTransport.swift"; sourceTree = "<group>"; };
 		A11CE000000000000000001C /* HapticsRumble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HapticsRumble.swift"; path = "Sources/DualStreamKit/HapticsRumble.swift"; sourceTree = "<group>"; };
+		D5E000000000000000000F1C /* DualSenseReports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DualSenseReports.swift"; path = "Sources/DualStreamKit/DualSenseReports.swift"; sourceTree = "<group>"; };
 		A11CE0000000000000000022 /* PSNSocialService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNSocialService.swift"; path = "Sources/DualStreamKit/PSNSocialService.swift"; sourceTree = "<group>"; };
 		A11CE00000000000000000F4 /* PSNGameStatsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PSNGameStatsService.swift"; path = "Sources/DualStreamKit/PSNGameStatsService.swift"; sourceTree = "<group>"; };
 		98B018191D1FF681CBFA838F /* TelemetryLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetryLogger.swift"; path = "Sources/DualStreamKit/TelemetryLogger.swift"; sourceTree = "<group>"; };
@@ -289,6 +299,8 @@
 		D5C0DE000000000000000934 /* News-replay.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-replay.jpg"; path = "App/Resources/News-replay.jpg"; sourceTree = "<group>"; };
 		D5C0DE000000000000000938 /* News-walk.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-walk.jpg"; path = "App/Resources/News-walk.jpg"; sourceTree = "<group>"; };
 		D5C0DE000000000000000940 /* News-car.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-car.jpg"; path = "App/Resources/News-car.jpg"; sourceTree = "<group>"; };
+		04BF84F6346B05E8A4455528 /* News-sharp.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-sharp.jpg"; path = "App/Resources/News-sharp.jpg"; sourceTree = "<group>"; };
+		844B3F5FDF06E0B063FD2042 /* News-soft.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-soft.jpg"; path = "App/Resources/News-soft.jpg"; sourceTree = "<group>"; };
 		D5C0DE000000000000000942 /* News-road.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-road.jpg"; path = "App/Resources/News-road.jpg"; sourceTree = "<group>"; };
 		D5C0DE000000000000000950 /* News-photo.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-photo.mp4"; path = "App/Resources/News-photo.mp4"; sourceTree = "<group>"; };
 		D5C0DE000000000000000952 /* News-walk.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-walk.mp4"; path = "App/Resources/News-walk.mp4"; sourceTree = "<group>"; };
@@ -332,6 +344,7 @@
 				5C1D7E2A9B3F4A6E8D0C1B2A /* NetworkFingerprint.swift */,
 				0EECC9DA5855D05604275C20 /* GameProfileMatcher.swift */,
 				DE58E28931BC3AFD974DF05E /* DualSenseMuteButton.swift */,
+				DE58E28931BC3AFD974DF05F /* DualSenseOutput.swift */,
 				F5D5D88A29E7DAA8144B74B4 /* AccessibilityColorFilter.swift */,
 				A11CE00000000000000000E2 /* LatencyProbe.swift */,
 				A11CE0000000000000000002 /* VSyncClock.swift */,
@@ -398,6 +411,8 @@
 				D8CB47382893610E491EA9C6 /* ManualEndpointModal.swift */,
 				4AA0EAD055CAD76E84574C02 /* PSNAuthModal.swift */,
 				3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */,
+				D5C0DE000000000000000F10 /* PerformanceOverlay.swift */,
+				D5C0DE000000000000000F20 /* NeuralUpscaler.swift */,
 				1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */,
 				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
 				A1B2C3D4E5F60718293A4B04 /* Localizable.strings */,
@@ -407,6 +422,8 @@
 				D5C0DE000000000000000950 /* News-photo.mp4 */,
 				D5C0DE000000000000000942 /* News-road.jpg */,
 				D5C0DE000000000000000940 /* News-car.jpg */,
+				04BF84F6346B05E8A4455528 /* News-sharp.jpg */,
+				844B3F5FDF06E0B063FD2042 /* News-soft.jpg */,
 				D5C0DE000000000000000938 /* News-walk.jpg */,
 				D5C0DE000000000000000934 /* News-replay.jpg */,
 				D5C0DE000000000000000932 /* News-video.jpg */,
@@ -445,6 +462,7 @@
 				A11CE0000000000000000022 /* PSNSocialService.swift */,
 				A11CE00000000000000000F4 /* PSNGameStatsService.swift */,
 				A11CE000000000000000001C /* HapticsRumble.swift */,
+				D5E000000000000000000F1C /* DualSenseReports.swift */,
 				5AEACD6E4A21A3B207ADD5CE /* UnfairLock.swift */,
 				6F8193ADF1F08352B570088D /* VideoFrameAssembler.swift */,
 			);
@@ -563,6 +581,8 @@
 				D5C0DE000000000000000951 /* News-photo.mp4 in Resources */,
 				D5C0DE000000000000000943 /* News-road.jpg in Resources */,
 				D5C0DE000000000000000941 /* News-car.jpg in Resources */,
+				A58512FFC199E17F113209EB /* News-sharp.jpg in Resources */,
+				0309538EFA4FCCA25654F027 /* News-soft.jpg in Resources */,
 				D5C0DE000000000000000939 /* News-walk.jpg in Resources */,
 				D5C0DE000000000000000935 /* News-replay.jpg in Resources */,
 				D5C0DE000000000000000933 /* News-video.jpg in Resources */,
@@ -611,6 +631,7 @@
 				A11CE0000000000000000021 /* PSNSocialService.swift in Sources */,
 				A11CE00000000000000000F3 /* PSNGameStatsService.swift in Sources */,
 				A11CE000000000000000001B /* HapticsRumble.swift in Sources */,
+				D5E000000000000000000F1B /* DualSenseReports.swift in Sources */,
 				1A8024EC6A1611D27C93864B /* UnfairLock.swift in Sources */,
 				4DED02E538690252807F05E2 /* VideoFrameAssembler.swift in Sources */,
 			);
@@ -632,6 +653,7 @@
 				6D2E8F3B0C4A5B7F9E1D2C3B /* NetworkFingerprint.swift in Sources */,
 				BE0126DEACA41A433708033B /* GameProfileMatcher.swift in Sources */,
 				2215637E382B6EB42FD587AC /* DualSenseMuteButton.swift in Sources */,
+				2215637E382B6EB42FD587AD /* DualSenseOutput.swift in Sources */,
 				7CA8B2EB277E2D7D1AEBDE3C /* AccessibilityColorFilter.swift in Sources */,
 				A11CE00000000000000000E1 /* LatencyProbe.swift in Sources */,
 				A11CE0000000000000000001 /* VSyncClock.swift in Sources */,
@@ -695,6 +717,8 @@
 				1B259889230C60301C3AECBA /* ManualEndpointModal.swift in Sources */,
 				DC7B7A4C74709A0EB8E7A312 /* PSNAuthModal.swift in Sources */,
 				1B65767E1D620EDCE2E928DA /* StreamStageView.swift in Sources */,
+				D5C0DE000000000000000F11 /* PerformanceOverlay.swift in Sources */,
+				D5C0DE000000000000000F21 /* NeuralUpscaler.swift in Sources */,
 				60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

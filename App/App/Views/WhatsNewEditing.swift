@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Scenes of the presentation: the two pages about the editors, then those of the third build. Each one plays
+/// Scenes of the presentation: the two pages about the editors, then those of the third and fourth builds. Each one plays
 /// again and again while its page is on screen.
 
 /// Plays `last` steps, waits, and starts again. `step` stays at the last one with reduced motion.
@@ -424,4 +424,84 @@ struct NewsCare<Clip: View>: View {
     }
 
     private var motion: Animation { reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.78) }
+}
+
+/// The same picture of a game without, then with the enlargement (both made by the app). Then pictures come in
+/// between the game's own, and the rate doubles.
+struct NewsSharper: View {
+    let soft: CGImage?
+    let sharp: CGImage?
+    let isCurrent: Bool
+    let size: CGSize
+    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let whole = CGSize(width: size.width + 40, height: size.height), isStrip = step > 1
+        ZStack {
+            ZStack(alignment: .leading) {
+                scene(soft, whole).overlay(alignment: .topTrailing) { label("Image reçue").padding(.trailing, 40) }
+                scene(sharp, whole).overlay(alignment: .topLeading) { label("Image améliorée") }
+                    .mask(alignment: .leading) { Rectangle().frame(width: step > 0 ? whole.width : 0) }
+                Rectangle().fill(Color.white).frame(width: 3).shadow(color: .black.opacity(0.5), radius: 6)
+                    .offset(x: step > 0 ? whole.width : -3)
+            }
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : step == 1 ? .easeInOut(duration: 1.7) : .easeOut(duration: 0.4), value: step > 0)
+            .blur(radius: isStrip ? 22 : 0).overlay(Color.black.opacity(isStrip ? 0.55 : 0))
+            .frame(width: whole.width, height: whole.height).clipped().offset(x: 20)
+            strip.opacity(isStrip ? 1 : 0)
+        }
+        .frame(width: size.width, height: size.height)
+        .animation(motion(0), value: step)
+        .modifier(Steps(isPlaying: isCurrent, seconds: [1.1, 2.9, 1.5], step: $step))
+    }
+
+    /// Three pictures of the game, then the two that DualStream adds.
+    private var strip: some View {
+        let slot = size.width * 0.185, height = slot * 1.25
+        return VStack(spacing: size.height * 0.08) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                ZStack {
+                    ForEach([30, 60], id: \.self) { rate in
+                        let isShown = (rate == 60) == (step > 2)
+                        Text(verbatim: "\(rate)").font(.system(size: size.height * 0.2, weight: .bold).monospacedDigit())
+                            .offset(y: isShown || reduceMotion ? 0 : rate == 60 ? 30 : -30).opacity(isShown ? 1 : 0)
+                    }
+                }
+                Text(verbatim: "FPS").font(.system(size: size.height * 0.07, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+            }
+            ZStack {
+                ForEach(0..<5, id: \.self) { i in
+                    let isAdded = i % 2 == 1, isHere = isAdded ? step > 2 : step > 1
+                    scene(sharp, CGSize(width: slot * 1.7, height: height)).offset(x: CGFloat(2 - i) * slot * 0.12)
+                        .frame(width: slot - 10, height: height).clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(isAdded ? 1 : 0.25), lineWidth: isAdded ? 3 : 1))
+                        .overlay(alignment: .top) {
+                            if isAdded {
+                                Image(systemName: "plus").font(.system(size: 13, weight: .heavy)).foregroundStyle(.black)
+                                    .frame(width: 28, height: 28).background(Color.white, in: Circle()).offset(y: -14)
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+                        .scaleEffect(isHere ? 1 : 0.6).offset(x: CGFloat(i - 2) * slot, y: isHere || reduceMotion ? 0 : isAdded ? 60 : 24).opacity(isHere ? 1 : 0)
+                        .animation(motion(isHere ? Double(i / 2) * 0.1 : 0), value: step)
+                }
+            }
+            .frame(height: height)
+        }
+    }
+
+    private func scene(_ picture: CGImage?, _ area: CGSize) -> some View {
+        Color(red: 0.08, green: 0.09, blue: 0.15).overlay {
+            if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high).scaledToFill().transition(.opacity) }
+        }
+        .frame(width: area.width, height: area.height).clipped()
+    }
+
+    private func label(_ text: LocalizedStringKey) -> some View {
+        Text(text).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.65), in: Capsule()).padding(24)
+    }
+
+    private func motion(_ delay: Double) -> Animation { reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.6, dampingFraction: 0.78).delay(delay) }
 }

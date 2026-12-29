@@ -469,6 +469,8 @@ public enum DSSessionEvent: Sendable {
     case rumbleChanged(left: UInt8, right: UInt8)
     case adaptiveTriggersUpdated(leftMode: UInt8, leftParams: [UInt8], rightMode: UInt8, rightParams: [UInt8])
     case lightbarUpdated(red: UInt8, green: UInt8, blue: UInt8)
+    /// Strength of the vibrations and of the triggers chosen in the settings of the PS5.
+    case effectIntensityChanged(haptics: DSEffectIntensity, triggers: DSEffectIntensity)
     case videoContentProtected(Bool)
     case terminated(reason: DSSessionTerminationReason, detail: String?)
 }

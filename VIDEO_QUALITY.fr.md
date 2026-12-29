@@ -22,7 +22,7 @@ Points vérifiés comme **non problématiques** : assemblage des paquets + FEC R
 ## 2. Ce que le protocole permet (et ne permet pas)
 
 - **Résolution du flux** : le protocole Remote Play n'offre que 360p, 540p, 720p et 1080p (`DSResolutionPreset`, identique à chiaki-ng, qui ne définit pas non plus de 1440p ou de 4K). **1440p et 4K ne sont donc que des résolutions de rendu local**, obtenues par agrandissement. L'interface sépare explicitement « Flux demandé à la PS5 » et « Rendu local ».
-- **FSR 2/3 et MetalFX temporel** exigent la profondeur et les vecteurs de mouvement du moteur du jeu. Un flux vidéo ne les contient pas : seuls **FSR 1** (spatial) et **MetalFX spatial** sont utilisables. Rien n'est simulé.
+- **FSR 2/3 et MetalFX temporel** exigent la profondeur et les vecteurs de mouvement du moteur du jeu. Un flux vidéo ne les contient pas : seuls les agrandisseurs d'image seule sont utilisables : **FSR 1**, **MetalFX spatial** et, sur macOS 26, l'**IA d'Apple** (section 9). Rien n'est simulé.
 - **Aucun filtre ne recrée le détail détruit par l'encodeur de la console** : le débit reste le premier levier de qualité.
 
 ## 3. Architecture
@@ -35,8 +35,9 @@ paquets → FEC → Annex-B → VTDecompressionSession (matériel, NV12 8 ou 10 
                     chroma Catmull-Rom à la vraie position d'échantillonnage, anti-ringing
                  2. dsDering (option) : bilatéral 5×5 limité aux zones plates / bords de contours
                  3. dsTemporal (option) : mélange avec l'image précédente + clamp de voisinage
+                 3b. dsDetail (option) : textures et relief renforcés, avant l'agrandissement
                  4. FSR 1 EASU + RCAS avec FSR_RCAS_DENOISE, ou MetalFX spatial
-                    cible = min(fenêtre, résolution de sortie choisie, flux × facteur FSR)
+                    cible = résolution de sortie choisie (jusqu'à 2× la fenêtre), flux × facteur FSR
                  5. tracé final : Catmull-Rom (agrandissement) / identité / bilinéaire + dithering
                  → drawable bgr10a2 (10 bits), espace colorimétrique sRGB
 ```
@@ -54,10 +55,10 @@ Mis à jour en décembre 2026 (voir la section 8 pour le détail et les mesures)
 - **Mac détecté** : modèle (`IODeviceTree:/product`, par exemple « MacBook Air (13-inch, M3, 2024) »), puce, nombre de cœurs GPU (`AGXAccelerator`), mémoire, disponibilité de MetalFX spatial.
 - **Écran** : dalle physique (mode natif le plus grand), taille de rendu du bureau macOS, fréquence.
 - **Recommandé pour ce Mac** : résolution de sortie et profil, avec la raison affichée. Le bouton « Rétablir les réglages recommandés » repasse en profil recommandé et en résolution automatique.
-- **Résolution de sortie** : Automatique (la recommandation), Native de l'écran, 1280×720, 1920×1080, 2560×1440, 2560×1600, 2880×1800, 3200×1800, 3840×2160. Seules les sorties qui tiennent dans un écran branché sont proposées, et les sorties 16:10 seulement si une dalle 16:10 est branchée. C'est la résolution de rendu sur le Mac, jamais celle du flux.
+- **Résolution de sortie** : Automatique (la recommandation), Native de l'écran, 1280×720, 1920×1080, 2560×1440, 2560×1600, 2880×1800, 3200×1800, 3840×2160. Sans agrandissement, seules les sorties qui tiennent dans un écran branché sont proposées ; avec agrandissement, elles le sont toutes, jusqu'à la 4K. Et les sorties 16:10 seulement si une dalle 16:10 est branchée. C'est la résolution de rendu sur le Mac, jamais celle du flux.
 - **Flux reçu de la console** : la résolution et le codec réellement reçus (session en cours ou dernière session).
 - **Profil** : Performance, Équilibré, Haute qualité, Qualité maximale (et Personnalisé dès qu'une option est modifiée).
-- **Mise à l'échelle** (bicubique / MetalFX spatial / FSR 1), **niveau FSR**, **netteté** (RCAS bornée, active avec tous les modes), **réduction des artefacts**, **débruitage des zones unies**, **débruitage temporel**, **HDR automatique**, **diagnostic détaillé**.
+- **Mise à l'échelle** (bicubique / MetalFX spatial / FSR 1 / IA Apple), **détails**, **niveau FSR**, **netteté** (RCAS bornée, active avec tous les modes), **réduction des artefacts**, **débruitage des zones unies**, **débruitage temporel**, **HDR automatique**, **diagnostic détaillé**.
 - **Rendu local** et **passes GPU par image** : ce que la chaîne fera ; **dernière mesure en jeu** : temps GPU réel et résolutions de la dernière session.
 - Les options d'image s'appliquent en direct. La résolution et le débit du flux s'appliquent à la connexion suivante.
 - Migration : l'ancien profil « Automatique » devient le profil recommandé, « Latence minimale » devient Performance, une hauteur personnalisée devient le préréglage le plus proche en dessous.
@@ -130,7 +131,7 @@ En présentation réelle, les temps GPU sont gonflés par les fréquences basses
 
 ### 8.2 Ce qui a changé
 
-- **Résolution de sortie** (section 4). Le rendu s'inscrit dans la sortie choisie en gardant le 16:9 : une sortie 2560×1600 affiche une image de 2560×1440. Il n'est jamais plus grand que l'image affichée.
+- **Résolution de sortie** (section 4). Le rendu s'inscrit dans la sortie choisie en gardant le 16:9 : une sortie 2560×1600 affiche une image de 2560×1440. Avec un agrandissement, il peut dépasser l'image affichée (jusqu'à 2×) : il est alors réduit à l'affichage.
 - **Recommandation par Mac**. Points de départ :
   - MacBook Air M1/M2 : 1080p, profil Équilibré ;
   - MacBook Air M3 et plus récents : 1440p/1600p, profil Haute qualité ;
@@ -145,9 +146,9 @@ En présentation réelle, les temps GPU sont gonflés par les fréquences basses
   | Profil | Passes GPU | Agrandissement | Filtres | Netteté | Débit auto |
   |---|---|---|---|---|---|
   | Performance | 2 | bicubique dans l'affichage | aucun | 30 % | normal ; sortie auto un cran sous la recommandation |
-  | Équilibré | 3 | FSR 1 | aucun | 30 % | normal |
-  | Haute qualité | 3 | FSR 1 | aucun (depuis décembre 2026, voir ci-dessous) | 50 % | normal |
-  | Qualité maximale | 3 | FSR 1 | artefacts faible (fusionné) | 50 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
+  | Équilibré | 4 | FSR 1 | détails 30 % | 30 % | normal |
+  | Haute qualité | 4 | FSR 1 | détails 50 % | 50 % | normal |
+  | Qualité maximale | 4 | IA Apple (MetalFX pendant la génération d'images) | détails 20 % ; artefacts faible avec MetalFX | 20 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
 
   MetalFX spatial et le débruitage restent des choix manuels : les mesures ci-dessous ne montrent pas de gain de fidélité pour eux.
 - **Passes fusionnées** :
@@ -208,7 +209,7 @@ Avant les changements : mêmes valeurs à ±0,01 dB pour bicubique, FSR 1 et Met
 
 Lecture honnête :
 - **FSR 1 est l'agrandissement le plus fidèle mesuré**, et le bicubique a le meilleur SSIM. **MetalFX spatial est le moins fidèle** (−0,4 à −0,9 dB), mais moins coûteux que FSR 1. Sa netteté peut plaire à l'œil, ce que PSNR et SSIM ne mesurent pas. Il reste donc proposé, sans être imposé.
-- **La réduction d'artefacts et le débruitage n'améliorent rien de mesurable sur ce clip** : SSIM très légèrement en baisse. Elle coûte +1,05 ms par image 1080p sur un M3 : elle a donc été retirée de Haute qualité (décembre 2026). Elle reste dans Qualité maximale et en réglage manuel, pour les flux très compressés. Le débruitage reste manuel.
+- **La réduction d'artefacts et le débruitage n'améliorent rien de mesurable sur ce clip** : SSIM très légèrement en baisse. Elle coûte +1,05 ms par image 1080p sur un M3 : elle a donc été retirée de Haute qualité (décembre 2026). Elle ne s'applique pas aux images agrandies par l'IA et reste en réglage manuel, pour les flux très compressés. Le débruitage reste manuel.
 - **Le débit domine** : passer de 5 à 16 Mbps apporte +1,4 dB, bien plus que tout filtre.
 - Sur ce M3, toutes les chaînes restent sous 5,2 ms en 4K, soit moins du tiers d'un rafraîchissement à 60 Hz.
 
@@ -217,5 +218,40 @@ Lecture honnête :
 - **Pas de test sur une vraie session PS5/PS4** : abaissement automatique, occupation GPU en jeu, écran externe, changement d'écran à chaud et veille n'ont tourné que dans les tests unitaires. Ces chemins de code existent, mais n'ont pas été observés en jeu.
 - **Seul un M3 (8 cœurs GPU) a été mesuré**. Les recommandations pour M1, M2, M4 et les puces Pro/Max sont des points de départ. La mesure en jeu les corrige vers le bas, jamais vers le haut.
 - **L'occupation GPU affichée concerne tout le système** (statistique du pilote), pas DualStream seul.
-- **L'écran des réglages n'a pas été vérifié visuellement** : le code compile, la logique est testée, mais lancer l'app aurait modifié les réglages réels de l'utilisateur.
 - **HDR10** (chemin AVSampleBufferDisplayLayer) : aucun de ces traitements ne s'applique, sans changement.
+
+## 9. IA d'Apple et détails (29 décembre 2026)
+
+- **IA Apple** (`NeuralUpscaler`, `VTLowLatencySuperResolutionScaler`, macOS 26) : agrandit chaque image sur le Neural Engine. Elle n'accepte pas le 1080p d'un coup : l'image est coupée en 2 tuiles de 992×1088, agrandies ×1,5 puis raccordées en 2880×1620. FSR 1 complète jusqu'à la 4K.
+- **Détails** (`dsDetail`) : renforce textures et relief avant l'agrandissement, sans halo sur les contours forts.
+- **Secours** : si l'IA dépasse son temps trois fois de suite, elle se met en pause et MetalFX prend le relais. Pendant la génération d'images, c'est toujours MetalFX : les deux ensemble prennent 29 à 31 ms sur 33 à 30 FPS, avec des pointes à 49.
+
+Mesures sur un vrai clip de GTA VI, MacBook Air M3 :
+
+| Sortie 2560×1440 | Contraste local par rapport à « sans » (la netteté le fait monter aussi) | Délai mesuré à l'écran |
+|---|---|---|
+| Ancien FSR 1 | +4 % | non mesuré |
+| Haute qualité (FSR 1 + détails) | +38 à 39 % | 36 à 38 ms |
+| Qualité maximale (IA, détails et netteté 20 %) | +42 à 44 % | 51 à 68 ms (69 à 73 ms en 4K) |
+
+- **Fidélité** : sur un aller-retour 540p → 1080p, l'IA a un PSNR plus bas (34,92 dB) que FSR 1 (36,70 dB). Elle recrée du détail plausible, elle ne retrouve pas l'original. Elle est jugée meilleure à l'œil, pas au PSNR.
+- **Non testé** : session PS5/PS4 réelle, écran externe 4K, autres puces que le M3.
+
+## 10. MetalFX et images générées (29 décembre 2026)
+
+Dix scènes d'un vrai clip de GTA VI, MacBook Air M3. « Détail » : finesse par rapport à l'image réelle (100 % = identique, au-delà = contours exagérés).
+
+- **MetalFX** calcule maintenant l'image un quart plus grande que demandé (4K au plus), puis le dessin final la réduit. Demandé directement à la bonne taille, il exagérait la netteté. En 4K, il n'y a pas de place pour l'agrandir davantage : rien ne change.
+
+| Agrandissement | 810p → 1080p | 540p → 1080p |
+|---|---|---|
+| FSR 1 | 45,28 dB, détail 100 % | 40,89 dB, détail 85 % |
+| MetalFX avant | 42,51 dB, détail 132 % | 39,91 dB, détail 110 % |
+| MetalFX maintenant | 44,87 dB, détail 106 % | 40,79 dB, détail 90 % |
+
+  Une fois et demie donne 0,4 dB de plus, mais l'attente à 30 FPS passait de 9 à 17 ms : écarté. Ces mesures remplacent celles de MetalFX dans les parties précédentes.
+- **Garde-fou** : si une image prend plus de 70 % d'un rafraîchissement, 30 images de suite, MetalFX revient à la taille demandée jusqu'à la fin de la session, avant que l'app n'ait à baisser la résolution.
+- **Moteur Apple** : ses images gardaient 81 % du détail de celles du jeu (72 % en ×3). Une image sur deux était plus floue. Leur détail est renforcé pendant la conversion des couleurs, sans passe en plus et sans dépasser les pixels voisins : 98 % en ×2, 97 à 99 % en ×3, 96 à 101 % en ×4.
+- **Motion Flow** : là où plusieurs mouvements se touchent, leurs versions sont mélangées selon leur accord entre les deux images. Moins de coutures en escalier (SSIM 0,908 → 0,913), mais une image un peu plus douce (détail 88 → 81 %). La mini-carte peut encore se dédoubler, plus faiblement. Le moteur Apple reste nettement meilleur (29,96 contre 27,95 dB).
+- **Essayé et écarté** : mélanger les images d'Apple et de Motion Flow, figer les zones immobiles, repérer l'interface sur plusieurs images. Aucun gain.
+- **Non testé** : session PS5/PS4 réelle, écran à 120 Hz, autres puces que le M3.

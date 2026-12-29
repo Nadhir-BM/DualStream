@@ -452,12 +452,19 @@ public struct StreamStageView: View {
             }
             .allowsHitTesting(false)
 
-            if let start = appState.recordingStartedAt {
-                RecordingBadge(start: start)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(14)
-                    .allowsHitTesting(false)
+            VStack(alignment: .trailing, spacing: 8) {
+                if let start = appState.recordingStartedAt { RecordingBadge(start: start) }
+                if appState.isStreaming && appState.settings.preferences.showVideoDiagnostics && !appState.isMiniWindow {
+                    PerformanceOverlay(appState)
+                        // Out of the way of the panel while it is open on that side.
+                        .padding(.trailing, showHUD && bar.place == .right ? 196 : 0)
+                        .padding(.top, showHUD && bar.place == .top ? 150 : 0)
+                        .animation(.easeOut(duration: 0.2), value: showHUD)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .padding(14)
+            .allowsHitTesting(false)
 
             if appState.isMiniWindow {
                 MiniWindowControls(isMuted: appState.isAudioMuted, onSound: { appState.toggleAudioMute() },
@@ -469,18 +476,6 @@ public struct StreamStageView: View {
             // Over the panel: its dark background hid the bottom line of the outline.
             ScreenshotFlash(tick: appState.screenshotFlashTick)
                 .ignoresSafeArea()
-
-            if appState.isStreaming && appState.settings.preferences.showVideoDiagnostics && !appState.isMiniWindow {
-                VStack {
-                    Spacer()
-                    HStack {
-                        videoDiagnosticsPanel
-                        Spacer()
-                    }
-                }
-                .padding(18)
-                .allowsHitTesting(false)
-            }
 
             if appState.isRemoteKeyboardOpen {
                 VStack {
@@ -695,7 +690,7 @@ public struct StreamStageView: View {
     private var barDetails: [String] {
         let video = appState.videoStats, quality = appState.settings.preferences.resolvedQuality
         var out: [String] = []
-        if appState.usesEnhancedPresentation && quality.upscaler != .off && !appState.isSavingBattery, !appState.isCooling { out.append(quality.upscaler == .fsr1 ? "FSR" : "MetalFX") }
+        if appState.usesEnhancedPresentation && quality.upscaler != .off && !appState.isSavingBattery, !appState.isCooling { out.append(quality.upscaler.shortName(generating: appState.settings.preferences.frameGeneration != .off)) }
         if video.width > 0 { out.append("\(video.width)×\(video.height)") }
         out.append(video.codecName + (video.isHardwareAccelerated ? " HW" : ""))
         out.append(String(format: "%.1f ms", video.decodeTimeMs))
@@ -704,72 +699,6 @@ public struct StreamStageView: View {
         if appState.fecRecoveredFrames > 0 { out.append(L("Réparées %ld", Int(appState.fecRecoveredFrames))) }
         if appState.framesLostTotal > 0 { out.append(L("Images perdues %ld", Int(appState.framesLostTotal))) }
         return out
-    }
-
-    /// Detailed measurements (enabled in Réglages › Vidéo › Qualité vidéo).
-    private var videoDiagnosticsPanel: some View {
-        let v = appState.videoStats
-        let d = appState.presenterDiagnostics
-        let metal = appState.usesEnhancedPresentation
-        let q = appState.settings.preferences.resolvedQuality
-        var lines: [String] = []
-        lines.append(L("FPS reçus %.0f • décodés %.0f • affichés %@", v.fps, v.decodedFPS, metal ? String(format: "%.0f", d.presentedFPS) : "—"))
-        if metal {
-            lines.append(L("Affichées : jeu %.0f + générées %.0f • abandonnées %ld", d.sourcePresentedFPS, d.generatedFPS, d.droppedFrames))
-        }
-        lines.append(L("Décodage %@ %@ • %.2f ms (moy.)", v.codecName, v.isHardwareAccelerated ? L("matériel") : L("logiciel"), v.decodeTimeMs))
-        lines.append(L("Flux reçu %@ • %@", pixelSize(v.width, v.height), v.colorDescription.isEmpty ? "—" : v.colorDescription))
-        if metal {
-            let out = appState.settings.preferences.effectiveOutputResolution
-            lines.append(L("Source %@ → rendu %@ (%@) → écran %@ • sortie %@", pixelSize(d.sourceWidth, d.sourceHeight),
-                           pixelSize(d.renderWidth, d.renderHeight), d.upscalerName.isEmpty ? "—" : d.upscalerName,
-                           pixelSize(d.outputWidth, d.outputHeight), out == .native ? L("native") : out.label))
-            lines.append(L("Artefacts %@ • débruitage %@ • temporel %@ • netteté %ld %% • %ld passes GPU", q.artifactReduction.label,
-                           q.denoise.label, q.temporalDenoise ? L("oui") : L("non"), Int((q.sharpness * 100).rounded()), d.passes))
-            let usage = appState.gpuUtilizationPercent.map { L("%ld %% (tout le système)", $0) } ?? L("indisponible")
-            lines.append(L("GPU %.2f ms par image traitée (%.2f ms en moyenne) sur %.1f ms par rafraîchissement • occupation %@",
-                           d.processedGPUMs, d.gpuMs, d.refreshPeriodMs, usage))
-            lines.append(L("Latence pipeline %.1f ms (dont tampon %.1f ms)", d.latencyMs, d.jitterBufferMs))
-            if let note = appState.outputStepDownNote {
-                lines.append(note)
-            }
-        } else {
-            lines.append(L("Affichage AVSampleBufferDisplayLayer (HDR10) : traitements Metal inactifs"))
-        }
-        lines += LatencyTable.lines(appState.latencyReport, metal: metal, layerDropped: appState.layerDroppedFrames,
-                                    roundTripMs: appState.roundTripIfMeasured?.smoothedMs, inputMs: appState.inputPathStats.processingMicros / 1000)
-        lines.append(L("Débit %.1f Mbps • perte %.1f%% • images perdues %ld • réparées FEC %ld", appState.streamBitrateMbps, appState.packetLossPercent, Int(appState.framesLostTotal), Int(appState.fecRecoveredFrames)))
-        let rtt = appState.roundTrip
-        if rtt.samples > 0 {
-            lines.append(L("RTT %.1f ms • gigue %.1f ms (mesurés sur %ld accusés Takion)", rtt.smoothedMs, rtt.variationMs, rtt.samples))
-        } else {
-            lines.append(L("RTT : pas encore mesuré (aucun accusé Takion)"))
-        }
-        let input = appState.inputPathStats
-        let report = appState.controllerReport
-        let age = report.reportAgeMs.map { String(format: "%.1f ms", $0) } ?? L("indisponible")
-        lines.append(L("Manette : %.0f rapports/s • âge à réception %@", report.reportsPerSecond, age))
-        lines.append(L("Manette → réseau : %.0f µs (max %.0f µs) • boutons %.0f/s • sticks %.0f/s • échecs d'envoi %ld",
-                       input.processingMicros, input.processingMaxMicros, input.historyPacketsPerSecond, input.statePacketsPerSecond, Int(input.sendFailures)))
-        let a = appState.audioDiagnostics
-        lines.append(L("Audio : tampon %.0f ms (marge gigue %.0f ms) • sortie macOS %.0f ms + E/S %.1f ms", a.bufferedMs, a.jitterTargetMs, a.deviceLatencyMs, a.ioBufferMs))
-        lines.append(L("Audio : vitesse %+.2f %% • coupures %ld • corrections %ld", (a.playbackRate - 1) * 100, a.underruns, a.corrections))
-        if let drift = a.avDriftMs, let video = a.videoLatencyMs {
-            lines.append(L("Synchro A/V : son %+.0f ms vs image (estimé) • image %.0f ms après réception", drift, video))
-        } else {
-            lines.append(L("Synchro A/V : inactive (latence image non mesurée)"))
-        }
-        let cpu = appState.cpuPercent.map { L("%ld %% d'un cœur", $0) } ?? L("mesure en cours")
-        lines.append(L("Processeur DualStream %@ • mémoire %.0f Mo", cpu, appState.memoryFootprintMB))
-        return VStack(alignment: .leading, spacing: 3) {
-            ForEach(lines, id: \.self) { line in
-                Text(line)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.9))
-            }
-        }
-        .padding(10)
-        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
     }
 
     // MARK: - Overlays

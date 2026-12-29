@@ -18,19 +18,6 @@ public enum LatencyStage: Int, CaseIterable, Sendable {
     /// First packet → on screen.
     case total
 
-    /// Label in the diagnostics panel.
-    var label: String {
-        switch self {
-        case .reception: return L("Réception réseau")
-        case .decode: return L("Décodage")
-        case .generation: return L("Images générées")
-        case .buffer: return L("Tampon anti-saccades")
-        case .render: return L("Rendu GPU")
-        case .display: return L("Attente écran")
-        case .total: return L("Total réseau → écran")
-        }
-    }
-
     /// Name in the log, which stays in French whatever the language of the app.
     var logName: String {
         switch self {
@@ -197,32 +184,65 @@ final class LatencyProbe: @unchecked Sendable {
     }
 }
 
-/// Text of the latency table in the diagnostics panel (monospaced).
-enum LatencyTable {
-    static func lines(_ report: LatencyReport, metal: Bool, layerDropped: Int?, roundTripMs: Double?, inputMs: Double) -> [String] {
-        guard let total = report[.total] else { return [L("Latence par étape : mesure en cours")] }
-        var lines = [row(L("Latence par étape (ms)"), [L("moy."), "p95", "p99", "max"])]
-        for stage in LatencyStage.allCases {
-            guard let f = report[stage] else { continue }
-            // Nothing to show for frame generation when it is off.
-            if stage == .generation, f.max < 0.05 { continue }
-            let mark = stage == report.slowest ? " ◂" : ""
-            lines.append(row(stage.label, [f.mean, f.p95, f.p99, f.max].map { String(format: "%.1f", locale: .current, $0) }) + mark)
-        }
-        guard metal else {
-            // The rest of the way is unknown on this path: no button → picture estimate, it would be too low.
-            lines.append(L("HDR10 : total jusqu'à l'heure d'affichage prévue (macOS ne donne pas l'heure réelle)"))
-            if let layerDropped { lines.append(L("HDR10 : images non affichées %ld", layerDropped)) }
-            return lines
-        }
-        if let roundTripMs {
-            lines.append(L("Bouton → image ≈ %.0f ms + temps de la console (non mesurable d'ici)", inputMs + roundTripMs + total.mean))
-        }
-        return lines
+/// How regularly pictures reach the screen: average rate and the slowest moments ("1 % low").
+public struct FrameTimeReport: Sendable, Equatable {
+    public var averageFPS: Double?
+    /// Rate during the slowest 1 % and 0.1 % of the pictures (nil until there are enough of them).
+    public var low1FPS: Double?
+    public var low01FPS: Double?
+}
+
+/// Times between the new pictures put on screen, generated ones included. Fixed memory, a few additions per picture.
+final class FrameTimeLog: Sendable {
+    /// One minute at 60 FPS.
+    static let windowSize = 3600
+    static let graphSize = 120
+
+    private struct State {
+        var last: CFTimeInterval = 0
+        var times: [Float] = []
+        var next = 0
     }
 
-    private static func row(_ title: String, _ values: [String]) -> String {
-        let name = title + String(repeating: " ", count: max(1, 24 - title.count))
-        return name + values.map { String(repeating: " ", count: max(1, 8 - $0.count)) + $0 }.joined()
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func reset() { state.withLock { $0 = State() } }
+
+    func record(presentedAt time: CFTimeInterval) {
+        state.withLock { s in
+            // The system may report two pictures in the wrong order.
+            guard time > s.last else { return }
+            let ms = (time - s.last) * 1000
+            let isFirst = s.last == 0
+            s.last = time
+            // Over two seconds: the Mac slept or the stream stopped, not a slow picture.
+            guard !isFirst, ms < 2000 else { return }
+            if s.times.count < Self.windowSize {
+                s.times.append(Float(ms))
+            } else {
+                s.times[s.next] = Float(ms)
+                s.next = (s.next + 1) % Self.windowSize
+            }
+        }
+    }
+
+    func report() -> FrameTimeReport {
+        let times = state.withLock { $0.times }
+        guard !times.isEmpty else { return FrameTimeReport() }
+        let slowest = times.sorted(by: >)
+        func fps(slowestOneIn n: Int) -> Double? {
+            let count = slowest.count / n
+            return count > 0 ? 1000 * Double(count) / slowest.prefix(count).reduce(0.0) { $0 + Double($1) } : nil
+        }
+        return FrameTimeReport(averageFPS: fps(slowestOneIn: 1), low1FPS: fps(slowestOneIn: 100), low01FPS: fps(slowestOneIn: 1000))
+    }
+
+    /// Last times between two pictures, oldest first (ms). Read at every refresh by the graph: copies only those.
+    func recent() -> [Double] {
+        state.withLock { s in
+            let count = min(s.times.count, Self.graphSize)
+            // Not full yet: `next` is 0 and the newest is at the end, which is also just before index 0.
+            return (0..<count).map { Double(s.times[(s.next + s.times.count - count + $0) % s.times.count]) }
+        }
     }
 }

@@ -179,7 +179,7 @@ enum TerminalCommand: Equatable {
     static var usage: String {
         L("Commandes :") + "\n"
             + "  dualstream play [ps5|ps4|last]     " + L("allume la console et lance le jeu") + "\n"
-            + "  dualstream standby [ps5|ps4|last]  " + L("met la console en veille") + "\n"
+            + "  dualstream standby [ps5|ps4|last]  " + L("met la console en mode repos") + "\n"
             + L("Sans nom de console, DualStream prend la dernière utilisée.")
     }
 }

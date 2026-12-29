@@ -63,12 +63,10 @@ public final class AppState: ObservableObject {
     @Published public var presenterDiagnostics = PresenterDiagnostics()
     /// Time game frames spend in each stage, over the last ten seconds (see `LatencyProbe`).
     @Published public var latencyReport = LatencyReport()
-    /// HDR10 only: frames the layer did not show (nil = macOS does not tell).
-    @Published public var layerDroppedFrames: Int?
-    /// Controller, audio and network figures shown with the video diagnostics.
+    /// Regularity of the pictures on screen (Metal path only: macOS does not tell for HDR10).
+    @Published public var frameTimeReport = FrameTimeReport()
+    /// Audio and network figures shown in the settings and in the performance dashboard.
     @Published public var audioDiagnostics = AudioDiagnostics()
-    @Published public var inputPathStats = DSInputPathStats()
-    @Published public var controllerReport = ControllerInputProbe.Snapshot()
     @Published public var roundTrip = DSRTTEstimator()
     /// RTT and jitter once at least one Takion acknowledgement was measured.
     public var roundTripIfMeasured: DSRTTEstimator? { roundTrip.samples > 0 ? roundTrip : nil }
@@ -458,6 +456,7 @@ public final class AppState: ObservableObject {
             controllerManager.router.setStickTuning(prefs.activeControlProfile.sticks)
             controllerManager.router.setControllerMap(prefs.controllerMap)
             controllerManager.lightBarOverride = prefs.customLightBarColor
+            controllerManager.setHapticStrength(prefs.rumbleIntensity)
         }
         if changes.consoles {
             Self.syncPortMap(from: prefs.manualEntries)
@@ -1872,7 +1871,7 @@ public final class AppState: ObservableObject {
         videoRenderer.updateCodec(profile.codec)
         videoRenderer.reset()
         latencyReport = LatencyReport()
-        layerDroppedFrames = nil
+        frameTimeReport = FrameTimeReport()
         configureEnhancedPresentation(profile: profile)
         recorder.prepare(streamFPS: profile.frameRate.rawValue,
                          keepsReplay: settings.preferences.keepReplay && !isSavingBattery && !standbySessionRunning)
@@ -1944,6 +1943,11 @@ public final class AppState: ObservableObject {
 
         activeSession = session
         controllerManager.router.setSession(session)
+        // Without the DualSense functions the console sends plain rumble, which macOS plays by itself.
+        if settings.preferences.enableDualSenseFeatures {
+            session.onHapticAudio = controllerManager.beginFeedback(
+                intensity: settings.preferences.rumbleIntensity, logger: telemetryLogger)
+        }
         dualSenseMuteButton.start()
         if settings.preferences.preventMacSleepDuringStream {
             powerManager.setPreventDisplaySleep(true)
@@ -1988,19 +1992,14 @@ public final class AppState: ObservableObject {
                               subsystem: "Session")
     }
 
+    /// Read directly by the dashboard's graph, at every refresh (nil for HDR10: macOS does not tell).
+    var frameTimeLog: FrameTimeLog? { usesEnhancedPresentation ? enhancedPresenter?.frameTimeLog : nil }
+
     private func publishLatency() {
         let report = latencyProbe?.recentReport() ?? LatencyReport()
         if report != latencyReport { latencyReport = report }
-        guard !usesEnhancedPresentation else {
-            if layerDroppedFrames != nil { layerDroppedFrames = nil }
-            return
-        }
-        videoRenderer.readLayerDroppedFrames { [weak self] dropped in
-            Task { @MainActor [weak self] in
-                guard let self, self.layerDroppedFrames != dropped else { return }
-                self.layerDroppedFrames = dropped
-            }
-        }
+        let times = usesEnhancedPresentation ? enhancedPresenter?.frameTimeLog.report() ?? FrameTimeReport() : FrameTimeReport()
+        if times != frameTimeReport { frameTimeReport = times }
     }
 
     /// End of a stream: writes what really arrived to the log and adjusts the automatic bitrate.
@@ -2066,7 +2065,7 @@ public final class AppState: ObservableObject {
         generatedFPS = 0
         videoRenderer.reset()
         powerManager.setPreventDisplaySleep(false)
-        controllerManager.resetAllFeedback()
+        controllerManager.resetAllFeedback(wait: waitUntilClosed)
         keyboardMapper.stopMonitoring()
 
         isConnecting = false
@@ -2209,9 +2208,6 @@ public final class AppState: ObservableObject {
                 }
                 if self.settings.preferences.showVideoDiagnostics {
                     self.publishLatency()
-                    if let input = session.inputPathStats(), input != self.inputPathStats { self.inputPathStats = input }
-                    let report = self.controllerManager.inputProbe.snapshot()
-                    if report != self.controllerReport { self.controllerReport = report }
                     let cpu = self.cpuSampler.sample()
                     if cpu != self.cpuPercent { self.cpuPercent = cpu }
                     let mb = Self.physicalFootprintMB()
@@ -2408,6 +2404,10 @@ public final class AppState: ObservableObject {
 
         case .lightbarUpdated(let red, let green, let blue):
             controllerManager.applyLEDColor(r: red, g: green, b: blue)
+
+        case .effectIntensityChanged(let haptics, let triggers):
+            telemetryLogger.info("Réglages PS5 : vibrations \(haptics), gâchettes \(triggers)", subsystem: "Manette")
+            controllerManager.applyIntensity(haptics: haptics, triggers: triggers)
 
         case .videoContentProtected(let protected):
             showVideoContentProtected = protected

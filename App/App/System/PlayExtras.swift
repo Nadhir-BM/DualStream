@@ -11,6 +11,15 @@ extension AppState {
         isSavingBattery || isCooling || isMiniWindow ? prefs.frameEnhancement.lightened : prefs.frameEnhancement
     }
 
+    /// Why no frame is generated although the setting asks for it (nil: nothing prevents it).
+    var generationStop: String? {
+        if isSavingBattery { return L("Génération d'images coupée : il reste %ld %% de batterie ou moins. Branchez le Mac pour la retrouver.", PowerStatus.lowCharge) }
+        if isCooling { return L("Génération d'images coupée : le Mac est trop chaud. Elle reviendra quand il aura refroidi.") }
+        if isMiniWindow { return L("Pas de génération d'images dans la mini-fenêtre.") }
+        if presenterDiagnostics.generationPaused { return L("Génération d'images en pause : le Mac n'arrive pas à suivre. DualStream réessaiera dans un instant.") }
+        return nil
+    }
+
     /// Called when the charge, the power source or the setting changes. The user's settings are never written.
     func updateBatterySaving(_ prefs: SettingsStore.StoredPreferences) {
         let saves = prefs.batterySaver && batteryMonitor.status.needsSaving
@@ -73,14 +82,14 @@ extension AppState {
         guard isLost else {
             guard isMutedForHeadphones else { return }
             forgetHeadphoneLoss()
-            return showStreamNotice(L("Casque de retour : son rétabli"), systemImage: "headphones")
+            return showStreamNotice(L("Casque reconnecté : le son est revenu"), systemImage: "headphones")
         }
         guard isStreaming, choice != .nothing, !isAudioMuted else { return audioEngine.setMuted(isAudioMuted) }
         isMutedForHeadphones = true
         isAudioMuted = true
         audioEngine.setMuted(true)
         telemetryLogger.info("Casque déconnecté : son coupé", subsystem: "Audio")
-        showStreamNotice(choice == .pause ? L("Casque déconnecté : son coupé, Options pressé") : L("Casque déconnecté : son coupé"), systemImage: "speaker.slash.fill", seconds: 4)
+        showStreamNotice(choice == .pause ? L("Casque déconnecté : son coupé, touche Options envoyée") : L("Casque déconnecté : son coupé"), systemImage: "speaker.slash.fill", seconds: 4)
         guard choice == .pause else { return }
         let session = activeSession
         Task { @MainActor [weak self] in

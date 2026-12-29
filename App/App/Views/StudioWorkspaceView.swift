@@ -78,6 +78,8 @@ public struct StudioWorkspaceView: View {
     @ObservedObject private var languageManager = LanguageManager.shared
     @Environment(\.openWindow) private var openWindow
 
+    /// Groups left open on the advanced page "Image et fluidité" (all folded when the app opens).
+    @State private var openPictureDetails: Set<String> = []
     @State private var selectedSection: StudioSection = .initial ?? .consoles
     /// A capture is open in the gallery.
     @State private var isViewingCapture = false
@@ -348,11 +350,8 @@ public struct StudioWorkspaceView: View {
         let settings = appState.settings
         let profile = settings.effectiveVideoProfile(isPS5: isPS5, wiredNetwork: appState.isWiredNetwork)
         var parts = ["\(profile.height)p \(profile.maxFPS) FPS"]
-        switch settings.preferences.resolvedQuality.upscaler {
-        case .off: break
-        case .metalFXSpatial: parts.append("MetalFX")
-        case .fsr1: parts.append("FSR 1")
-        }
+        let upscaler = settings.preferences.resolvedQuality.upscaler
+        if upscaler != .off { parts.append(upscaler.shortName(generating: settings.preferences.frameGeneration != .off)) }
         if profile.codec == .hevcHDR10 { parts.append("HDR") }
         parts.append(L("Écran %d Hz", screenMaxFPS))
         return parts.joined(separator: " • ")
@@ -394,7 +393,7 @@ public struct StudioWorkspaceView: View {
                 ForEach(StudioSection.playGroup) { sidebarRow($0) }
             }
             Section("Réglages") {
-                ForEach(StudioSection.settingsGroup.filter { isAdvanced || ($0 != .advanced && $0 != .performance) }) { sidebarRow($0) }
+                ForEach(StudioSection.settingsGroup.filter { $0 != .performance && (isAdvanced || $0 != .advanced) }) { sidebarRow($0) }
             }
             Section("Application") {
                 ForEach(StudioSection.appGroup) { sidebarRow($0) }
@@ -473,10 +472,8 @@ public struct StudioWorkspaceView: View {
                     psnAccountView
                 case .general:
                     generalSettingsView
-                case .video:
-                    if isAdvanced { videoSettingsView } else { pictureSettingsView }
-                case .performance:
-                    if isAdvanced { performanceSettingsView } else { pictureSettingsView }
+                case .video, .performance:
+                    if isAdvanced { advancedPictureView } else { pictureSettingsView }
                 case .audio:
                     audioSettingsView
                         .onAppear { appState.liveStatsViewerAppeared() }
@@ -512,14 +509,13 @@ public struct StudioWorkspaceView: View {
             set: { on in
                 appState.settings.preferences.advancedSettings = on
                 if !on && selectedSection == .advanced { selectedSection = .general }
-                if !on && selectedSection == .performance { selectedSection = .video }
             }
         )
     }
 
-    /// Simple mode has one page for the picture and the smoothness, in place of Vidéo and Performances.
+    /// One page for the picture and the smoothness: cards in simple mode, three questions in advanced mode.
     private func sectionTitle(_ section: StudioSection) -> String {
-        !isAdvanced && (section == .video || section == .performance) ? L("Image et fluidité") : section.title
+        section == .video || section == .performance ? L("Image et fluidité") : section.title
     }
 
     private var isAdvanced: Bool { appState.settings.preferences.advancedSettings }
@@ -1080,7 +1076,7 @@ public struct StudioWorkspaceView: View {
                     caption(L("Mac débranché et batterie à 20 % ou moins : le Mac arrête d'agrandir et de retoucher l'image, et de créer des images en plus. Tout redevient normal une fois le Mac branché. Vos réglages ne changent pas."))
                 }
                 Toggle("Alléger l'image quand le Mac chauffe", isOn: $appState.settings.preferences.heatSaver)
-                caption(L("Le Mac chaud ralentit et le jeu saccade. DualStream retire donc les effets d'image avant, puis les remet quand le Mac a refroidi pendant au moins une minute. Vos réglages ne changent pas."))
+                caption(L("Quand le Mac chauffe trop, il ralentit et le jeu saccade. DualStream retire les effets d'image avant d'en arriver là, puis les remet quand le Mac a refroidi depuis au moins une minute. Vos réglages ne changent pas."))
                 if isAdvanced {
                     Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
                         .disabled(!prefs.showHUDStats)
@@ -1094,7 +1090,7 @@ public struct StudioWorkspaceView: View {
             } header: {
                 Text("Barre de jeu")
             } footer: {
-                Text("Faites glisser un bouton pour le déplacer, ou cliquez dessus pour le retirer ou le remettre. Vous pouvez aussi faire glisser la barre vers un autre bord. Quitter y reste toujours. Pendant le jeu, la barre s'ouvre quand la souris va au bord choisi.")
+                Text("Faites glisser un bouton pour le déplacer. Cliquez dessus pour le retirer ou le remettre ; seul Quitter reste toujours là. Vous pouvez aussi faire glisser la barre vers un autre bord. Pendant le jeu, elle s'ouvre quand vous amenez la souris sur ce bord.")
             }
 
             Section {
@@ -1135,7 +1131,7 @@ public struct StudioWorkspaceView: View {
             } header: {
                 Text("Terminal")
             } footer: {
-                Text("Pour vos scripts : « dualstream play ps5 » lance le jeu, « dualstream standby » met la console en veille. macOS demande votre mot de passe pour installer la commande.")
+                Text("Pour vos scripts : « dualstream play ps5 » lance le jeu, « dualstream standby » met la console en mode repos. macOS demande votre mot de passe pour installer la commande.")
             }
 
             Section {
@@ -1307,19 +1303,195 @@ public struct StudioWorkspaceView: View {
             : L("%@p • %ld FPS", String(profile.height), shown)
     }
 
-    // MARK: - 2c. Vidéo
+    // MARK: - 2c. Image et fluidité (advanced mode)
 
-    private var videoSettingsView: some View {
+    /// Folded groups of the advanced page: every technical setting, sorted by what it changes.
+    private enum PictureDetail: String, CaseIterable, Identifiable {
+        case smoothness, picture, stream, games, accessibility
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .smoothness: return L("Fluidité et réactivité")
+            case .picture: return L("Qualité de l'image")
+            case .stream: return L("Flux et Mac")
+            case .games: return L("Profils de jeu")
+            case .accessibility: return L("Accessibilité")
+            }
+        }
+
+        var summary: String {
+            switch self {
+            case .smoothness: return L("Latence, FPS, génération d'images, anti-saccades")
+            case .picture: return L("Résolution de sortie, agrandissement, netteté, débruitage")
+            case .stream: return L("Codec, résolution demandée, HDR, adaptation automatique")
+            case .games: return L("GTA VI, Call of Duty, Les Sims")
+            case .accessibility: return L("Couleurs et contraste")
+            }
+        }
+
+        var iconName: String {
+            switch self {
+            case .smoothness: return "speedometer"
+            case .picture: return "photo"
+            case .stream: return "antenna.radiowaves.left.and.right"
+            case .games: return "gamecontroller"
+            case .accessibility: return "accessibility"
+            }
+        }
+    }
+
+    private var advancedPictureView: some View {
         Form {
+            pictureQuestionsSection
+            Section {
+                EmptyView()
+            } header: {
+                Text("Réglages détaillés")
+            }
+            ForEach(PictureDetail.allCases) { detail in
+                pictureDetailRow(detail)
+                if openPictureDetails.contains(detail.rawValue) { pictureDetailContent(detail) }
+            }
+            Section {
+                HStack {
+                    Text("Remet les réglages de cette page par défaut. Pour revenir en arrière : Général › Revenir à la configuration précédente.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Réinitialiser « %@ »", L("Image et fluidité"))) {
+                        appState.settings.restoreDefaults([.video, .performance])
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(L("Image et fluidité"))
+    }
+
+    private var pictureQuestionsSection: some View {
+        let prefs = appState.settings.preferences
+        let maxFPS = screenMaxFPS
+        let smoothness = SmoothnessAnswer.current(in: prefs, screenMaxFPS: maxFPS)
+        let gameAt30 = !prefs.lowLatencyMode && prefs.streamFrameRate == .fps30 && prefs.frameGeneration != .off
+        // On a 60 Hz screen, the maximum is already the 60 FPS answer.
+        let rates = SmoothnessAnswer.allCases.filter { $0 != .screenMaximum || maxFPS > 60 }
+        return Section {
+            question(L("Fluidité"), L("Nombre d'images affichées par seconde"), current: smoothness, choices: rates, label: {
+                switch $0 {
+                case .thirty: return "30 FPS"
+                case .sixty: return "60 FPS"
+                case .screenMaximum: return L("Maximum (%ld)", maxFPS)
+                }
+            }, choose: { answer in
+                appState.settings.answerPictureQuestion { answer.apply(to: &$0, gameAt30: gameAt30) }
+            })
+            if smoothness != .thirty {
+                Toggle(isOn: Binding(get: { gameAt30 }, set: { on in
+                    appState.settings.answerPictureQuestion { (smoothness ?? .sixty).apply(to: &$0, gameAt30: on) }
+                })) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Mon jeu tourne à 30 FPS")
+                        caption(L("DualStream ajoute des images entre celles du jeu. Si votre jeu a un mode 60 FPS, utilisez-le et laissez cette option éteinte : l'image sera plus propre."))
+                    }
+                }
+                .toggleStyle(.switch)
+            }
+            question(L("Qualité de l'image"), L("Netteté et nettoyage de l'image reçue"), current: QualityAnswer.current(in: prefs),
+                     choices: QualityAnswer.allCases, label: {
+                switch $0 {
+                case .automatic: return L("Automatique")
+                case .light: return L("Légère")
+                case .balanced: return L("Équilibrée")
+                case .maximum: return L("Maximale")
+                }
+            }, choose: { answer in
+                appState.settings.answerPictureQuestion { $0.videoQualityProfile = answer.profile }
+            })
+            question(L("Réactivité"), L("Délai entre la manette et l'écran"), current: ResponseAnswer.current(in: prefs),
+                     choices: ResponseAnswer.choices(for: prefs), label: {
+                switch $0 {
+                case .fast: return L("Rapide")
+                case .normal: return L("Normale")
+                case .steady: return L("Très stable")
+                }
+            }, choose: { answer in
+                appState.settings.answerPictureQuestion { answer.apply(to: &$0) }
+            })
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent("Résultat", value: pictureResultText)
+                if appState.isStreaming {
+                    caption(L("Vous êtes en train de jouer : certains changements attendront la prochaine connexion."))
+                }
+            }
+        }
+    }
+
+    /// One question: its name, what it changes, and its answers side by side. No answer is lit when the detailed
+    /// settings were changed by hand.
+    private func question<Answer: Identifiable & Hashable>(_ title: String, _ help: String, current: Answer?, choices: [Answer],
+                                                           label: @escaping (Answer) -> String, choose: @escaping (Answer) -> Void) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                caption(current == nil ? L("Personnalisé dans les réglages détaillés") : help)
+            }
+            Spacer(minLength: 0)
+            Picker(title, selection: Binding(get: { current }, set: { if let answer = $0 { choose(answer) } })) {
+                ForEach(choices) { Text(label($0)).tag(Optional($0)) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func pictureDetailRow(_ detail: PictureDetail) -> some View {
+        let isOpen = openPictureDetails.contains(detail.rawValue)
+        return Section {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if isOpen { openPictureDetails.remove(detail.rawValue) } else { openPictureDetails.insert(detail.rawValue) }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: detail.iconName).frame(width: 20).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(detail.title)
+                        caption(detail.summary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? L("Ouvert") : L("Replié"))
+        }
+    }
+
+    @ViewBuilder
+    private func pictureDetailContent(_ detail: PictureDetail) -> some View {
+        switch detail {
+        case .smoothness:
+            prioritySection
+            smoothnessSection
+        case .picture:
             videoQualitySection
             pictureChainSection
             imageProcessingSection
+        case .stream:
             streamRequestSection
+            adaptationSections
+        case .games:
+            gameProfilesSection
+        case .accessibility:
             accessibilitySection
-            resetSection(.video)
         }
-        .formStyle(.grouped)
-        .navigationTitle(L("Vidéo"))
     }
 
     private var accessibilitySection: some View {
@@ -1331,83 +1503,70 @@ public struct StudioWorkspaceView: View {
             }
             Toggle("Contraste élevé", isOn: $appState.settings.preferences.highContrastDisplay)
             caption(L("Ces réglages changent seulement l'affichage sur votre Mac. La console envoie toujours la même image, et vous la retrouvez dès que vous coupez l'option. Ils sont aussi en jeu, dans le menu Streaming. Ils n'ont pas d'effet en HDR10, que macOS affiche directement."))
-        } header: {
-            Text("Accessibilité")
         }
     }
 
-    // MARK: - 2d. Performances
+    // MARK: - 2d. Detailed settings of the advanced page
 
-    private var performanceSettingsView: some View {
-        let prefs = appState.settings.preferences
+    private var prioritySection: some View {
         let current = appState.settings.performancePriority
-        return Form {
-            Section {
-                Picker("Priorité", selection: Binding(
-                    get: { current },
-                    set: { if let p = $0 { appState.settings.setPerformancePriority(p) } }
-                )) {
-                    ForEach(PerformancePriority.allCases) { p in
-                        Text(p == .automatic ? L("%@ (recommandé)", p.label) : p.label).tag(Optional(p))
-                    }
-                    if current == nil {
-                        Text(appState.settings.activeGameProfile.map { L("Profil de jeu : %@", $0.label) } ?? L("Personnalisé")).tag(PerformancePriority?.none)
-                    }
+        return Section {
+            Picker("Priorité", selection: Binding(
+                get: { current },
+                set: { if let p = $0 { appState.settings.setPerformancePriority(p) } }
+            )) {
+                ForEach(PerformancePriority.allCases) { p in
+                    Text(p == .automatic ? L("%@ (recommandé)", p.label) : p.label).tag(Optional(p))
                 }
-                .pickerStyle(.radioGroup)
-                caption(current?.summary ?? L("Réglages modifiés à la main en mode Avancé."))
-                LabeledContent("Résultat", value: fpsResultText)
-                if isAdvanced {
-                    Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
-                    caption(L("Affiche les mesures pendant le jeu : résolutions, FPS reçus et affichés, images perdues, temps de décodage et de rendu GPU, processeur, mémoire, latence réseau, synchronisation audio/vidéo."))
+                if current == nil {
+                    Text(appState.settings.activeGameProfile.map { L("Profil de jeu : %@", $0.label) } ?? L("Personnalisé")).tag(PerformancePriority?.none)
                 }
-            } header: {
-                Text("Fluidité et réactivité")
-            } footer: {
-                Text("Aucune de ces options ne baisse la résolution ou le débit du flux envoyé par la console.")
             }
+            .pickerStyle(.radioGroup)
+            caption(current?.summary ?? L("Réglages modifiés à la main en mode Avancé."))
+            LabeledContent("Résultat", value: fpsResultText)
+            Toggle("Tableau de bord des performances pendant le jeu", isOn: $appState.settings.preferences.showVideoDiagnostics)
+            caption(L("Affiche en haut à droite, dans la couleur de l'interface, les FPS du jeu et de l'écran, le GPU, le processeur, la mémoire, le décodage, la latence, le débit et les pertes. « 1 % » et « 0,1 % » sont les FPS pendant les moments les plus lents."))
+        } footer: {
+            Text("Aucune de ces options ne baisse la résolution ou le débit du flux envoyé par la console.")
+        }
+    }
 
-            gameProfilesSection
-
-            if isAdvanced {
-                smoothnessSection
-                Section {
-                    Toggle("Baisser la résolution de sortie automatique si le GPU n'arrive plus à suivre", isOn: $appState.settings.preferences.allowOutputStepDown)
-                    caption(L("Seulement avec la résolution de sortie « Automatique ». Si le GPU dépasse 80 % du temps d'un rafraîchissement et qu'au moins une image sur dix est abandonnée pendant 3 s, la sortie baisse d'un cran. L'app réessaie plus tard. Le flux de la console n'est jamais touché."))
-                    if prefs.measuredOutputCeiling > 0 {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                caption(L("Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique.", String(prefs.measuredOutputCeiling)))
-                                if let retry = prefs.outputCeilingRetryDate {
-                                    caption(L("Nouvel essai à la première partie après le %@.", retry.formatted(date: .abbreviated, time: .shortened)))
-                                }
-                            }
-                            Spacer()
-                            Button("Oublier cette mesure") {
-                                appState.settings.preferences.forgetOutputCeiling()
-                            }
-                            .controlSize(.small)
+    @ViewBuilder
+    private var adaptationSections: some View {
+        let prefs = appState.settings.preferences
+        Section {
+            Toggle("Baisser la résolution de sortie automatique si le GPU n'arrive plus à suivre", isOn: $appState.settings.preferences.allowOutputStepDown)
+            caption(L("Seulement avec la résolution de sortie « Automatique ». Si le GPU dépasse 80 % du temps d'un rafraîchissement et qu'au moins une image sur dix est abandonnée pendant 3 s, la sortie baisse d'un cran. L'app réessaie plus tard. Le flux de la console n'est jamais touché."))
+            if prefs.measuredOutputCeiling > 0 {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        caption(L("Mesuré : le GPU n'a pas tenu au-delà de %@p en automatique.", String(prefs.measuredOutputCeiling)))
+                        if let retry = prefs.outputCeilingRetryDate {
+                            caption(L("Nouvel essai à la première partie après le %@.", retry.formatted(date: .abbreviated, time: .shortened)))
                         }
                     }
-                } header: {
-                    Text("Adaptation automatique")
-                }
-                Section {
-                    let caps = MacVideoCapabilities.current
-                    LabeledContent("Décodage", value: L("Matériel (VideoToolbox), zéro copie vers Metal"))
-                    caption(L("Le Mac décode la vidéo avec sa puce. Un décodage logiciel serait plus lent et consommerait plus sur Apple Silicon, sans améliorer l'image."))
-                    LabeledContent("GPU", value: caps.summary)
-                    LabeledContent("MetalFX spatial", value: caps.metalFXSpatial ? L("disponible") : L("indisponible (FSR 1 utilisé)"))
-                    LabeledContent("Image affichée", value: L("10 bits par couleur (bgr10a2), espace sRGB, 3 images en file au plus"))
-                    LabeledContent("Passes GPU par image", value: "\(MetalImagePipeline.passCount(prefs.frameEnhancement, upscaling: true))")
-                } header: {
-                    Text("Traitement")
+                    Spacer()
+                    Button("Oublier cette mesure") {
+                        appState.settings.preferences.forgetOutputCeiling()
+                    }
+                    .controlSize(.small)
                 }
             }
-            resetSection(.performance)
+        } header: {
+            Text("Adaptation automatique")
         }
-        .formStyle(.grouped)
-        .navigationTitle(L("Performances"))
+        Section {
+            let caps = MacVideoCapabilities.current
+            LabeledContent("Décodage", value: L("Matériel (VideoToolbox), zéro copie vers Metal"))
+            caption(L("Le Mac décode la vidéo avec sa puce. Un décodage logiciel serait plus lent et consommerait plus sur Apple Silicon, sans améliorer l'image."))
+            LabeledContent("GPU", value: caps.summary)
+            LabeledContent("MetalFX spatial", value: caps.metalFXSpatial ? L("disponible") : L("indisponible (FSR 1 utilisé)"))
+            LabeledContent("Image affichée", value: L("10 bits par couleur (bgr10a2), espace sRGB, 3 images en file au plus"))
+            LabeledContent("Passes GPU par image", value: "\(MetalImagePipeline.passCount(prefs.frameEnhancement, upscaling: true))")
+        } header: {
+            Text("Traitement")
+        }
     }
 
     private var gameProfilesSection: some View {
@@ -1432,8 +1591,6 @@ public struct StudioWorkspaceView: View {
                 }
                 .padding(.vertical, 2)
             }
-        } header: {
-            Text("Profils de jeu")
         } footer: {
             Text("Le nombre d'images reçues change à la connexion suivante ; la génération d'images s'applique tout de suite. « Revenir à la configuration précédente » (Général) annule le changement.")
         }
@@ -1483,7 +1640,7 @@ public struct StudioWorkspaceView: View {
                 Picker("Si le casque se déconnecte en jeu", selection: $appState.settings.preferences.headphoneLoss) {
                     ForEach(HeadphoneLoss.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                caption(L("Marche aussi quand vous retirez vos AirPods, si macOS passe alors le son sur une autre sortie. Le son revient quand vous remettez le casque. Options ne met pas tous les jeux en pause, et peut relancer un jeu déjà en pause."))
+                caption(L("Fonctionne aussi quand vous retirez vos AirPods, si macOS fait alors passer le son ailleurs. Le son revient dès que vous remettez le casque. Options ne met pas tous les jeux en pause, et peut relancer un jeu déjà en pause."))
                 Toggle("Spatialisation pour casque (crossfeed)", isOn: $appState.settings.preferences.headphoneCrossfeed)
                 caption(L("Chaque oreille entend aussi un peu de l'autre côté, comme avec des enceintes. Le son ne semble plus « dans la tête », et aucun retard n'est ajouté. Le Remote Play n'envoie que de la stéréo. Pour l'audio spatial avec suivi de la tête sur AirPods, activez « Spatialiser la stéréo » dans le Centre de contrôle de macOS. DualStream ne peut pas le faire à votre place."))
             }
@@ -1511,7 +1668,7 @@ public struct StudioWorkspaceView: View {
                     Slider(value: $appState.settings.preferences.microphoneGain, in: 0...3, step: 0.05)
                 }
                 Toggle("Réduire le bruit et l'écho", isOn: $appState.settings.preferences.cleansVoice)
-                caption(L("Retire de votre voix le ventilateur, le clavier et le son du jeu qui revient par les haut-parleurs, dans le chat vocal et dans vos vidéos. Votre voix arrive environ 0,06 seconde plus tard. L'écho disparaît après quelques secondes de jeu."))
+                caption(L("Atténue le bruit du ventilateur et du clavier, et le son du jeu que le micro reprend quand vous jouez sur haut-parleurs. Fonctionne dans le chat vocal et dans vos vidéos. Votre voix arrive environ 0,06 seconde plus tard, et l'écho met quelques secondes à disparaître."))
                 if appState.isMicEnabled {
                     LabeledContent("Niveau") {
                         ProgressView(value: Double(min(1, appState.micInputLevel)))
@@ -1864,7 +2021,7 @@ public struct StudioWorkspaceView: View {
         let display = DisplayInfo.primary
         let rec = prefs.recommendation
         let effective = prefs.effectiveOutputResolution
-        let presets = VideoQualityAdvisor.availablePresets(displays: DisplayInfo.connected)
+        let presets = VideoQualityAdvisor.selectablePresets(displays: DisplayInfo.connected, upscales: prefs.resolvedQuality.upscaler != .off)
         let profiles: [VideoQualityProfile] = VideoQualityProfile.allCases.filter { $0 != .custom || prefs.videoQualityProfile == .custom || isAdvanced }
 
         Section {
@@ -1889,6 +2046,11 @@ public struct StudioWorkspaceView: View {
                 }
             }
             caption(L("Taille de l'image calculée sur le Mac. Elle ne change pas la résolution envoyée par la console."))
+            if prefs.resolvedQuality.upscaler == .off {
+                caption(L("Choisissez une qualité avec agrandissement pour aller jusqu'à la 4K."))
+            } else if let size = prefs.outputResolution.size, size.height > display.panelHeight {
+                caption(L("Cet écran a moins de pixels : l'image est calculée en %@ puis réduite, ce qui affine les contours. Sur un écran 4K, tous les pixels sont affichés.", pixelSize(size.width, size.height)))
+            }
             if isAdvanced {
                 if let picture = effective.pictureSize, let size = effective.size, picture != size {
                     caption(L("Image 16:9 rendue en %@ dans la sortie %@ (bandes noires en haut et en bas).", pixelSize(picture.width, picture.height), pixelSize(size.width, size.height)))
@@ -1911,7 +2073,6 @@ public struct StudioWorkspaceView: View {
     private var pictureChainSection: some View {
         let prefs = appState.settings.preferences
         let q = prefs.resolvedQuality
-        let caps = MacVideoCapabilities.current
         let display = DisplayInfo.primary
         let effective = prefs.effectiveOutputResolution
         let outputH = appState.settings.outputHeightForStream()
@@ -1925,7 +2086,7 @@ public struct StudioWorkspaceView: View {
             LabeledContent("Rendu sur le Mac", value: q.upscaler == .off
                 ? L("%@p → %@p, agrandissement bicubique", String(streamH), String(outputH))
                 : L("%@p → %@p (×%@), %@", String(streamH), String(renderH), Self.ratioText(stream: streamH, output: renderH),
-                    q.upscaler == .fsr1 || !caps.metalFXSpatial ? "FSR 1" : "MetalFX"))
+                    q.upscaler.shortName(generating: prefs.frameGeneration != .off)))
             LabeledContent("Affiché", value: L("sortie %@ • %@", Self.outputName(effective, display: display), fpsResultText))
             let d = appState.presenterDiagnostics
             if d.processedGPUMs > 0 {
@@ -1943,12 +2104,11 @@ public struct StudioWorkspaceView: View {
     private var imageProcessingSection: some View {
         let prefs = appState.settings.preferences
         let q = prefs.resolvedQuality
-        let caps = MacVideoCapabilities.current
         Section {
             Picker("Mise à l'échelle (upscaling spatial)", selection: qualityBinding({ $0.upscaler }, { $0.upscaler = $1 })) {
                 ForEach(VideoUpscaler.allCases) { up in
                     Text(up.label).tag(up)
-                        .selectionDisabledIfSupported(up == .metalFXSpatial && !caps.metalFXSpatial)
+                        .selectionDisabledIfSupported(!up.isAvailableOnThisMac)
                 }
             }
             caption(q.upscaler.summary)
@@ -1958,6 +2118,20 @@ public struct StudioWorkspaceView: View {
                         Text(level.label).tag(level)
                     }
                 }
+            }
+            if q.upscaler != .off {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Détails (textures et relief)")
+                        Spacer()
+                        Text("\(Int((q.detail * 100).rounded())) %")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: qualityBinding({ Double($0.detail) }, { $0.upscalerDetail = Float($1) }), in: 0...1, step: 0.05)
+                        .accessibilityLabel(L("Détails (textures et relief)"))
+                }
+                caption(L("C'est ce qui se voit le plus : feuillages, visages, façades et routes ressortent, sans contour blanc ni bruit en plus."))
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -1985,7 +2159,7 @@ public struct StudioWorkspaceView: View {
         } header: {
             Text("Traitement de l'image")
         } footer: {
-            Text("MetalFX temporel et FSR 2/3 ont besoin de la profondeur et des vecteurs de mouvement du jeu, qu'un flux vidéo ne contient pas. Seuls MetalFX spatial et FSR 1 sont donc utilisables, et jamais l'un après l'autre. Ces traitements sont ignorés en HDR10.")
+            Text("MetalFX temporel et FSR 2/3 ont besoin de la profondeur et des vecteurs de mouvement du jeu, qu'un flux vidéo ne contient pas. L'IA d'Apple, MetalFX spatial et FSR 1 travaillent sur l'image seule. Ces traitements sont ignorés en HDR10.")
         }
     }
 
@@ -2138,13 +2312,14 @@ public struct StudioWorkspaceView: View {
 
             Picker("Génération d'images", selection: $appState.settings.preferences.frameGeneration) {
                 ForEach(FrameGenerationMode.allCases) { mode in
-                    Text(mode.label).tag(mode)
+                    Text(mode == FrameGenerationMode.recommended(receiving: prefs.streamFrameRate == .fps30 && !prefs.lowLatencyMode ? 30 : 60)
+                         ? L("%@ — recommandée", mode.label) : mode.label).tag(mode)
                         .selectionDisabledIfSupported(!mode.isAvailableOnThisMac)
                 }
             }
             Text(generationAvailable
                  ? prefs.frameGeneration.summary
-                 : L("Apple Frame Generation nécessite macOS 26 sur un Mac Apple Silicon. Choisissez DualStream Motion Flow, qui fonctionne sur tous les Mac."))
+                 : L("« Meilleure image (Apple) » nécessite macOS 26 sur un Mac Apple Silicon. Choisissez « Tous les Mac (DualStream) »."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if prefs.frameGeneration == .motionPredict {
@@ -2174,7 +2349,7 @@ public struct StudioWorkspaceView: View {
         } header: {
             Text("Fluidité (détails)")
         } footer: {
-            Text(L("La génération d'images ajoute environ une image de latence. Votre écran est limité à %ld Hz : au-delà, les images ne se voient pas. Vous pouvez choisir l'interpolation d'Apple ou Motion Flow, celle de DualStream. FSR 3 d'AMD ne marche pas ici, car il a besoin des données internes du jeu. Ces options sont ignorées en HDR10.", maxHz))
+            Text(L("La génération d'images ajoute environ une image de latence, sauf avec « Moins de retard ». Votre écran est limité à %ld Hz : au-delà, les images ne se voient pas. FSR 3 d'AMD ne marche pas ici, car il a besoin des données internes du jeu. Ces options sont ignorées en HDR10.", maxHz))
         }
     }
 

@@ -176,7 +176,7 @@ struct GalleryView: View {
                         .contentTransition(.opacity)
                     }
                     .buttonStyle(PillStyle(isOn: isChoosing))
-                    .help(L("Choisir plusieurs captures (⌘ clic ou ⇧ clic)"))
+                    .help(L("Sélectionner plusieurs captures (⌘ clic ou ⇧ clic)"))
                 }
                 .frame(height: 30)
                 .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86), value: isChoosing)
@@ -272,7 +272,7 @@ struct GalleryView: View {
                     .padding(.leading, -Self.lineGap).padding(.trailing, -20)
                 HStack(spacing: 10) {
                     if isChoosing {
-                        Text(chosen.isEmpty ? L("Cliquez sur les captures à choisir") : chosen.count == 1 ? L("1 capture choisie") : L("%ld captures choisies", chosen.count))
+                        Text(chosen.isEmpty ? L("Cliquez sur les captures que vous voulez") : chosen.count == 1 ? L("1 capture sélectionnée") : L("%ld captures sélectionnées", chosen.count))
                             .font(.headline).lineLimit(1).monospacedDigit()
                     } else { VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: selected.kindName + ", " + selected.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(languageManager.locale)))

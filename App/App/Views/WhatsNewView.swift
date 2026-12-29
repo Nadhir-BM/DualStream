@@ -2,10 +2,10 @@ import AVFoundation
 import SwiftUI
 
 /// Presentation of a new version, shown once to those who update: what its last build
-/// brings, then the editors of the second one, then the captures and widgets of the first.
+/// brings, then the third one, then the editors of the second one, then the captures and widgets of the first.
 enum WhatsNew {
     /// Version these pages talk about.
-    static let version = "1.0.9", build = 3
+    static let version = "1.0.9", build = 4
     private static let key = "DualStreamPresentedVersion", buildKey = "DualStreamPresentedBuild"
 
     /// Someone who updates sees it at the first launch; a new user does not: everything is new to them.
@@ -34,12 +34,13 @@ enum WhatsNew {
     }
 
     enum Page: Int, CaseIterable, Identifiable {
-        case phone, voice, bar, care, editPhoto, editVideo, photo, video, replay, gallery, widgets
+        case sharper, phone, voice, bar, care, editPhoto, editVideo, photo, video, replay, gallery, widgets
         var id: Int { rawValue }
 
         /// What it came with.
         var release: String {
             switch self {
+            case .sharper: return "\(WhatsNew.version) - Build 4"
             case .phone, .voice, .bar, .care: return "\(WhatsNew.version) - Build 3"
             case .editPhoto, .editVideo: return "\(WhatsNew.version) - Build 2"
             default: return WhatsNew.version
@@ -48,9 +49,10 @@ enum WhatsNew {
 
         var title: String {
             switch self {
+            case .sharper: return L("Une image plus nette, plus fluide")
             case .phone: return L("Vos captures sur votre téléphone")
             case .voice: return L("On vous entend mieux")
-            case .bar: return L("Arrangez la barre de jeu")
+            case .bar: return L("Une barre de jeu à votre goût")
             case .care: return L("Casque débranché, jeu en pause")
             case .editPhoto: return L("Retouchez vos photos")
             case .editVideo: return L("Montez vos vidéos")
@@ -64,10 +66,11 @@ enum WhatsNew {
 
         func text(photoShortcut: String) -> String {
             switch self {
-            case .phone: return L("Dans la Galerie, choisissez une ou plusieurs captures, puis cliquez sur Téléphone. Visez le code avec l'appareil photo. Tout reste sur votre Wi-Fi.")
-            case .voice: return L("Votre micro laisse de côté le ventilateur, le clavier et l'écho du jeu, dans le chat vocal comme dans vos vidéos. C'est déjà activé. Pour changer : Réglages, puis Audio.")
-            case .bar: return L("Gardez les boutons qui vous servent, dans l'ordre que vous voulez, en bas, en haut ou sur un côté. Tout se passe dans Réglages, Général.")
-            case .care: return L("Si votre casque ou vos AirPods se déconnectent, DualStream coupe le son et appuie sur Options. C'est à activer dans Réglages, Audio.")
+            case .sharper: return L("DualStream agrandit mieux l'image, avec des contours plus naturels. Et les images ajoutées entre celles du jeu sont moins floues quand la caméra tourne. Pour choisir, ouvrez Réglages, Image et fluidité.")
+            case .phone: return L("Dans la Galerie, choisissez une ou plusieurs captures, cliquez sur Téléphone, puis scannez le code avec l'appareil photo. Tout reste sur votre Wi-Fi.")
+            case .voice: return L("DualStream atténue le bruit du ventilateur, celui du clavier et l'écho du jeu, dans le chat vocal et dans vos vidéos. C'est déjà activé. Vous pouvez le désactiver dans Réglages, Audio.")
+            case .bar: return L("Gardez les boutons qui vous servent, dans l'ordre que vous voulez, et placez la barre en bas, en haut ou sur un côté. Ouvrez Réglages, puis Général.")
+            case .care: return L("Si votre casque ou vos AirPods se déconnectent, DualStream peut couper le son et appuyer sur Options, qui met en pause beaucoup de jeux. Activez cette option dans Réglages, Audio.")
             case .editPhoto: return L("Changez les couleurs, ajoutez un texte ou un sticker, cachez un pseudo. Ouvrez une photo dans la Galerie, puis cliquez sur Modifier. Votre photo d'origine ne change pas.")
             case .editVideo: return L("Gardez le meilleur moment, accélérez-le, mettez une musique ou passez en vertical pour votre téléphone. Ouvrez une vidéo dans la Galerie, puis cliquez sur Modifier.")
             case .photo: return L("Pendant le jeu, appuyez brièvement sur Create (Share sur PS4) ou faites %@. L'image est rangée dans le dossier de votre console.", photoShortcut)
@@ -185,7 +188,7 @@ struct WhatsNewView: View {
     let photoShortcut: String
     @Binding var keepsReplay: Bool
     let onClose: () -> Void
-    @State var page: WhatsNew.Page = .phone
+    @State var page: WhatsNew.Page = .sharper
     /// The pages on screen just before this one, the latest first.
     @State private var trail: [WhatsNew.Page] = []
     @State private var pictures: [String: CGImage] = [:]
@@ -357,7 +360,7 @@ struct WhatsNewWords: View {
 
 /// Large picture of a page, with a small scene that plays when the page comes.
 private struct WhatsNewPicture: View {
-    static let names = ["News-photo", "News-video", "News-replay", "News-walk", "News-car"]
+    static let names = ["News-photo", "News-video", "News-replay", "News-walk", "News-car", "News-soft", "News-sharp"]
     let page: WhatsNew.Page
     let isCurrent: Bool
     let pictures: [String: CGImage]
@@ -372,6 +375,7 @@ private struct WhatsNewPicture: View {
     var body: some View {
         Group {
             switch page {
+            case .sharper: NewsSharper(soft: pictures["News-soft"], sharp: pictures["News-sharp"], isCurrent: isCurrent, size: size)
             case .phone: NewsPhoneSending(pictures: ["News-car", "News-replay", "News-photo"].compactMap { pictures[$0] }, isCurrent: isCurrent, size: size)
             case .voice: NewsCleanVoice(picture: pictures["News-walk"], isCurrent: isCurrent, size: size)
             case .bar:

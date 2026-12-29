@@ -380,7 +380,7 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
     public var summary: String {
         switch self {
         case .thirtyToSixty:
-            return L("Pour les jeux limités à 30 FPS sur la console (GTA VI…). Comme la console n'envoie que 30 FPS, chaque image reçoit deux fois plus de données au même débit. DualStream Motion Flow crée ensuite l'image intermédiaire pour afficher 60 FPS. Ces images sont estimées : le jeu calcule toujours 30 images par seconde. L'interpolation ajoute environ une image de retard (≈ 33 ms), plus l'anti-saccades renforcé.")
+            return L("Pour les jeux limités à 30 FPS sur la console (GTA VI…). Comme la console n'envoie que 30 FPS, chaque image reçoit deux fois plus de données au même débit. DualStream ajoute ensuite une image entre deux pour afficher 60 FPS. Ces images ajoutées sont estimées : le jeu en calcule toujours 30 par seconde. Comptez environ une image de retard en plus (≈ 33 ms), sans oublier celui de l'anti-saccades renforcé.")
         case .callOfDuty:
             return L("Pour les jeux de tir en ligne (Call of Duty…). 60 FPS, aucune image générée, plus petit tampon anti-saccades même en Wi-Fi, image en qualité Performance (2 passes GPU, sans filtre). C'est le réglage qui garde le moins de retard possible entre la manette et l'image. En Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie.")
         case .sims:
@@ -395,9 +395,7 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
             p.pacingFollowsNetwork = false
             p.strongFramePacing = true
             p.streamFrameRate = .fps30
-            // Measured on M3 (FrameGenerationBenchmarkTests): Motion Flow 37.7 dB / 2.6 ms per frame,
-            // Apple Frame Generation 36.4 dB / 14.2 ms, repeated frame 21.5 dB.
-            p.frameGeneration = .motionFlow
+            p.frameGeneration = .recommended(receiving: 30)
             p.targetDisplayFPS = 60
             p.allowOutputStepDown = true
         case .callOfDuty:
@@ -499,6 +497,98 @@ public enum PictureChoice: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The three questions of the advanced page "Image et fluidité". Each answer writes real settings and leaves the
+/// other two answers as they are; `nil` when the settings, changed by hand, match none of them.
+public enum SmoothnessAnswer: String, CaseIterable, Identifiable, Sendable {
+    case thirty, sixty, screenMaximum
+    public var id: String { rawValue }
+
+    static func current(in p: SettingsStore.StoredPreferences, screenMaxFPS: Int) -> SmoothnessAnswer? {
+        let received = p.lowLatencyMode ? 60 : p.streamFrameRate.rawValue
+        let enhancement = p.frameEnhancement
+        let shown = p.frameGeneration == .off
+            ? min(received, p.targetDisplayFPS > 0 ? p.targetDisplayFPS : screenMaxFPS)
+            : received * enhancement.frameMultiplier(streamFPS: received, screenMaxFPS: screenMaxFPS)
+        switch shown {
+        case ...30: return .thirty
+        case 60: return .sixty
+        default: return shown > 60 && p.targetDisplayFPS == 0 ? .screenMaximum : nil
+        }
+    }
+
+    /// `gameAt30`: the console's game runs at 30 FPS, DualStream makes the pictures in between.
+    func apply(to p: inout SettingsStore.StoredPreferences, gameAt30: Bool) {
+        // An engine already chosen by hand is kept.
+        let receives30 = self == .thirty || gameAt30
+        let engine = p.frameGeneration == .off ? FrameGenerationMode.recommended(receiving: receives30 ? 30 : 60) : p.frameGeneration
+        // "Latence minimale" always asks for 60 FPS: the fast answer keeps its small buffer another way.
+        if receives30 && p.lowLatencyMode {
+            p.strongFramePacing = p.pacingFollowsNetwork
+            p.lowLatencyMode = false
+            p.pacingFollowsNetwork = false
+        }
+        // Back to 60 FPS: the fast answer finds "Latence minimale" again.
+        if !receives30 && !p.lowLatencyMode && p.streamFrameRate == .fps30 && !p.strongFramePacing { p.lowLatencyMode = true }
+        p.streamFrameRate = receives30 ? .fps30 : .fps60
+        switch self {
+        case .thirty:
+            p.frameGeneration = .off
+            p.targetDisplayFPS = 0
+        case .sixty:
+            p.frameGeneration = gameAt30 ? engine : .off
+            p.targetDisplayFPS = gameAt30 ? 60 : 0
+        case .screenMaximum:
+            p.frameGeneration = engine
+            p.targetDisplayFPS = 0
+        }
+    }
+}
+
+public enum QualityAnswer: String, CaseIterable, Identifiable, Sendable {
+    case automatic, light, balanced, maximum
+    public var id: String { rawValue }
+
+    var profile: VideoQualityProfile {
+        switch self {
+        case .automatic: return .automatic
+        case .light: return .performance
+        case .balanced: return .balanced
+        case .maximum: return .maximumQuality
+        }
+    }
+
+    static func current(in p: SettingsStore.StoredPreferences) -> QualityAnswer? {
+        allCases.first { $0.profile == p.videoQualityProfile }
+    }
+}
+
+public enum ResponseAnswer: String, CaseIterable, Identifiable, Sendable {
+    case fast, normal, steady
+    public var id: String { rawValue }
+
+    /// "Normale" follows the network inside "Latence minimale", which needs 60 received FPS.
+    static func choices(for p: SettingsStore.StoredPreferences) -> [ResponseAnswer] {
+        receives30(p) ? [.fast, .steady] : allCases
+    }
+
+    static func current(in p: SettingsStore.StoredPreferences) -> ResponseAnswer? {
+        if p.lowLatencyMode { return p.pacingFollowsNetwork ? .normal : .fast }
+        if p.strongFramePacing { return .steady }
+        return receives30(p) ? .fast : nil
+    }
+
+    func apply(to p: inout SettingsStore.StoredPreferences) {
+        let at30 = Self.receives30(p)
+        p.lowLatencyMode = self != .steady && !at30
+        p.pacingFollowsNetwork = self == .normal && !at30
+        p.strongFramePacing = self != .fast
+    }
+
+    private static func receives30(_ p: SettingsStore.StoredPreferences) -> Bool {
+        !p.lowLatencyMode && p.streamFrameRate == .fps30
+    }
+}
+
 /// Well-known games of "Image et fluidité": picking one picks the card that suits it.
 public struct PictureGame: Identifiable, Equatable, Sendable {
     /// PlayStation title ID, used to read the cover from the PlayStation Store.
@@ -536,6 +626,7 @@ public struct PreferenceChanges: Equatable, Sendable {
             || old.microphoneDeviceUID != new.microphoneDeviceUID || old.headphoneLoss != new.headphoneLoss || old.cleansVoice != new.cleansVoice
         input = old.keyMap != new.keyMap || old.controllerMap != new.controllerMap
             || old.controlProfiles != new.controlProfiles || old.activeControlProfileID != new.activeControlProfileID || old.customLightBarColor != new.customLightBarColor
+            || old.rumbleIntensity != new.rumbleIntensity
         consoles = old.manualEntries != new.manualEntries || old.pairedConsoles != new.pairedConsoles
             || old.consoleNames != new.consoleNames
         appIcon = old.selectedAppIcon != new.selectedAppIcon
@@ -579,9 +670,9 @@ public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Se
         switch self {
         case .automatic: return L("Suit la recommandation pour ce Mac et cet écran, et s'adapte quand vous changez d'écran.")
         case .performance: return L("2 passes GPU : conversion puis agrandissement bicubique avec netteté légère. Aucun filtre. Résolution automatique un cran sous la recommandation.")
-        case .balanced: return L("3 passes : conversion, agrandissement FSR 1 (le plus fidèle mesuré), netteté RCAS légère. Aucun filtre.")
-        case .highQuality: return L("3 passes : conversion, agrandissement FSR 1, netteté RCAS plus marquée. Aucun filtre.")
-        case .maximumQuality: return L("Comme Haute qualité, avec une réduction d'artefacts légère et un débit plus élevé en qualité automatique (26 Mbps en Wi-Fi, 40 Mbps en Ethernet). C'est le débit qui compte le plus pour la qualité.")
+        case .balanced: return L("Agrandissement FSR 1, avec des détails et une netteté légers.")
+        case .highQuality: return L("Agrandissement FSR 1, avec des détails et une netteté bien visibles. Pas de délai en plus.")
+        case .maximumQuality: return L("La plus belle image : l'IA d'Apple redessine chaque image (macOS 26), l'image reste naturelle et le débit augmente en qualité automatique (26 Mbps en Wi-Fi, 40 Mbps en Ethernet). Ajoute environ 30 ms de délai.")
         case .custom: return L("Vos propres réglages ci-dessous.")
         }
     }
@@ -592,6 +683,8 @@ public struct ResolvedVideoQuality: Equatable, Sendable {
     public var upscaler: VideoUpscaler
     public var fsrLevel: FSRQualityLevel
     public var sharpness: Float
+    /// Texture and relief brought out (see `FrameEnhancementSettings.detail`).
+    public var detail: Float
     public var artifactReduction: ArtifactReductionLevel
     public var denoise: DenoiseLevel = .off
     public var temporalDenoise: Bool
@@ -621,6 +714,14 @@ public enum VideoQualityAdvisor {
             if preset.isSixteenByTen && !tenLike { return false }
             return size.width <= maxW && size.height <= maxH
         }
+    }
+
+    /// Presets the user can pick. With an upscaler, up to 4K on any screen: the picture is computed at that size, then
+    /// reduced to the screen's.
+    public static func selectablePresets(displays: [DisplayInfo], upscales: Bool) -> [OutputResolution] {
+        let fitting = availablePresets(displays: displays)
+        guard upscales else { return fitting }
+        return OutputResolution.presets.filter { fitting.contains($0) || !$0.isSixteenByTen }
     }
 
     /// Largest available preset whose height is at most `height`.
@@ -864,6 +965,7 @@ public final class SettingsStore: ObservableObject {
         /// FPS shown on screen (0 = maximum of the screen). Above the stream FPS, frame generation fills the gap.
         public var targetDisplayFPS: Int = 0
         public var upscalerSharpness: Float = 0.8
+        public var upscalerDetail: Float = 0.5
         /// Jitter buffer favours perfectly regular frames (a little more latency) over minimum latency.
         public var strongFramePacing: Bool = true
         /// Show the PlayStation home screen as soon as the stream starts (like pressing PS).
@@ -958,25 +1060,27 @@ public final class SettingsStore: ObservableObject {
         /// Options actually applied: from the profile, or the custom fields.
         public var resolvedQuality: ResolvedVideoQuality {
             // Profiles follow the offline measurements (VIDEO_QUALITY.fr.md): FSR 1 gave the most faithful
-            // enlargement, MetalFX spatial the least (it stays a manual choice); the spatial denoise showed no
+            // enlargement; MetalFX spatial comes close behind (it stays a manual choice); the spatial denoise showed no
             // gain on our test clip, so it stays manual too.
             switch activeQualityProfile {
             case .automatic, .custom:
-                return ResolvedVideoQuality(upscaler: upscaler, fsrLevel: fsrLevel, sharpness: upscalerSharpness,
+                return ResolvedVideoQuality(upscaler: upscaler, fsrLevel: fsrLevel, sharpness: upscalerSharpness, detail: upscaler == .off ? 0 : upscalerDetail,
                                             artifactReduction: artifactReduction, denoise: denoise,
                                             temporalDenoise: temporalDenoise, highBitrate: false)
             case .performance:
-                return ResolvedVideoQuality(upscaler: .off, fsrLevel: .automatic, sharpness: 0.3,
+                return ResolvedVideoQuality(upscaler: .off, fsrLevel: .automatic, sharpness: 0.3, detail: 0,
                                             artifactReduction: .off, denoise: .off, temporalDenoise: false, highBitrate: false)
             case .balanced:
-                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.3,
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.3, detail: 0.3,
                                             artifactReduction: .off, denoise: .off, temporalDenoise: false, highBitrate: false)
             case .highQuality:
                 // No artifact reduction: +1.05 ms per 1080p frame on an M3 for no measured gain (December 2026).
-                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
+                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5, detail: 0.5,
                                             artifactReduction: .off, denoise: .off, temporalDenoise: false, highBitrate: false)
             case .maximumQuality:
-                return ResolvedVideoQuality(upscaler: .fsr1, fsrLevel: .automatic, sharpness: 0.5,
+                // The network costs about 30 ms of delay (measured on screen, M3): only where quality was asked for. The artifact reduction
+                // serves when MetalFX replaces it (frame generation, older macOS).
+                return ResolvedVideoQuality(upscaler: .appleNeural, fsrLevel: .automatic, sharpness: 0.2, detail: 0.2,
                                             artifactReduction: .low, denoise: .off, temporalDenoise: false, highBitrate: true)
             }
         }
@@ -1023,6 +1127,8 @@ public final class SettingsStore: ObservableObject {
             let q = resolvedQuality
             var settings = FrameEnhancementSettings(upscaler: q.upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: q.sharpness, strongPacing: strongFramePacing)
             settings.fsrLevel = q.fsrLevel
+            settings.detail = q.detail
+            settings.supersamples = outputResolution.size != nil
             settings.predictionLevel = framePredictionLevel
             settings.artifactReduction = q.artifactReduction
             settings.denoise = q.denoise
@@ -1128,6 +1234,7 @@ public final class SettingsStore: ObservableObject {
             self.framePredictionLevel = (try? c.decodeIfPresent(FramePredictionLevel.self, forKey: .framePredictionLevel)) ?? .adaptive
             self.targetDisplayFPS = (try? c.decodeIfPresent(Int.self, forKey: .targetDisplayFPS)) ?? 0
             self.upscalerSharpness = (try? c.decodeIfPresent(Float.self, forKey: .upscalerSharpness)) ?? 0.8
+            self.upscalerDetail = (try? c.decodeIfPresent(Float.self, forKey: .upscalerDetail)) ?? 0.5
             self.strongFramePacing = (try? c.decodeIfPresent(Bool.self, forKey: .strongFramePacing)) ?? true
             self.openHomeOnConnect = (try? c.decodeIfPresent(Bool.self, forKey: .openHomeOnConnect)) ?? true
             self.psnCredentials = try? c.decodeIfPresent(DSPSNCredentials.self, forKey: .psnCredentials)
@@ -1510,6 +1617,7 @@ public final class SettingsStore: ObservableObject {
                 target.upscaler = source.upscaler
                 target.fsrLevel = source.fsrLevel
                 target.upscalerSharpness = source.upscalerSharpness
+                target.upscalerDetail = source.upscalerDetail
                 target.artifactReduction = source.artifactReduction
                 target.denoise = source.denoise
                 target.temporalDenoise = source.temporalDenoise
@@ -1699,6 +1807,13 @@ public final class SettingsStore: ObservableObject {
         preferences = p
     }
 
+    /// One answer of the advanced page "Image et fluidité", saved in a single change.
+    public func answerPictureQuestion(_ change: (inout StoredPreferences) -> Void) {
+        var p = preferences
+        change(&p)
+        preferences = p
+    }
+
     public var performancePriority: PerformancePriority? { PerformancePriority.matching(preferences) }
 
     public var activeGameProfile: GameProfile? { GameProfile.active(in: preferences) }
@@ -1749,6 +1864,7 @@ public final class SettingsStore: ObservableObject {
             p.upscaler = q.upscaler
             p.fsrLevel = q.fsrLevel
             p.upscalerSharpness = q.sharpness
+            if q.upscaler != .off { p.upscalerDetail = q.detail }
             p.artifactReduction = q.artifactReduction
             p.denoise = q.denoise
             p.temporalDenoise = q.temporalDenoise

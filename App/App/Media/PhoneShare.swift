@@ -424,7 +424,7 @@ struct PhoneShareView: View {
                 HStack(spacing: 26) {
                     code
                     VStack(alignment: .leading, spacing: 20) {
-                        step(1, L("Visez le code avec l'appareil photo"))
+                        step(1, L("Scannez le code avec l'appareil photo"))
                         step(2, L("Touchez « Enregistrer »"))
                         step(3, L("C'est reçu"))
                     }
@@ -469,7 +469,7 @@ struct PhoneShareView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white).opacity(isOver ? 0.1 : 1)
             if let address = share.address, let code = PhoneShare.code(address) {
                 Image(nsImage: code).interpolation(.none).resizable().padding(10).opacity(isOver ? 0 : 1).transition(.opacity)
-                    .accessibilityLabel(L("Code QR à viser avec le téléphone"))
+                    .accessibilityLabel(L("Code QR à scanner avec le téléphone"))
             }
             Image(systemName: "checkmark").font(.system(size: 64, weight: .bold)).foregroundStyle(.green)
                 .scaleEffect(isOver || reduceMotion ? 1 : 0.5).opacity(isOver ? 1 : 0).accessibilityHidden(true)

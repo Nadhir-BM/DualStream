@@ -141,6 +141,7 @@ extension FrameEnhancementSettings {
     var lightened: FrameEnhancementSettings {
         var s = self
         s.upscaler = .off
+        s.detail = 0
         s.frameGeneration = .off
         s.artifactReduction = .off
         s.denoise = .off
