@@ -429,7 +429,9 @@ public struct StreamStageView: View {
                         .font(.callout.weight(.medium))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .foregroundStyle(.white)
+                        // No blur over the game: it would be computed again for every picture.
+                        .background(.black.opacity(0.62), in: Capsule())
                         .padding(.bottom, 30)
                 }
                 .transition(.opacity)
@@ -642,7 +644,7 @@ public struct StreamStageView: View {
         case .microphone:
             return .init(icon: (appState.isMicEnabled && !appState.isMicMuted) ? "mic.fill" : "mic.slash.fill", label: "Micro", name: "Microphone") { appState.toggleMicrophone() }
         case .refresh:
-            return .init(icon: "arrow.clockwise", label: "Rafraîchir", name: "Rafraîchir l'image (Image clé IDR)") { appState.requestIDRKeyframe() }
+            return .init(icon: "arrow.clockwise", label: "Rafraîchir", name: "Demander une image complète à la console") { appState.requestIDRKeyframe() }
         case .screenshot:
             return .init(icon: "camera.fill", label: "Capture", name: "Capture d'écran") { appState.takeScreenshot() }
         case .record:
@@ -690,7 +692,7 @@ public struct StreamStageView: View {
     private var barDetails: [String] {
         let video = appState.videoStats, quality = appState.settings.preferences.resolvedQuality
         var out: [String] = []
-        if appState.usesEnhancedPresentation && quality.upscaler != .off && !appState.isSavingBattery, !appState.isCooling { out.append(quality.upscaler.shortName(generating: appState.settings.preferences.frameGeneration != .off)) }
+        if appState.usesEnhancedPresentation && quality.upscaler != .off && !appState.isSavingBattery, appState.heatStep < .plainPicture { out.append(quality.upscaler.shortName(generating: appState.settings.preferences.frameGeneration != .off)) }
         if video.width > 0 { out.append("\(video.width)×\(video.height)") }
         out.append(video.codecName + (video.isHardwareAccelerated ? " HW" : ""))
         out.append(String(format: "%.1f ms", video.decodeTimeMs))
@@ -760,7 +762,7 @@ public struct StreamStageView: View {
         }
         .padding(14)
         .frame(maxWidth: 560)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 14))
         .environment(\.colorScheme, .dark)
     }
 
@@ -798,7 +800,7 @@ public struct StreamStageView: View {
             }
         }
         .padding(24)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 18))
         .environment(\.colorScheme, .dark)
     }
 

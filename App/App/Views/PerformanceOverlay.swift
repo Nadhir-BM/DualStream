@@ -91,7 +91,7 @@ struct PerformanceOverlay: View {
     }
 }
 
-/// Time between the pictures on screen, drawn live: it reads the log itself at every refresh, so that only this
+/// Time between the pictures on screen, drawn live: it reads the log itself 30 times a second, so that only this
 /// small view is redrawn, not the whole window.
 struct FrameTimeGraph: View {
     let log: FrameTimeLog
@@ -161,11 +161,12 @@ struct FrameTimeGraph: View {
             figure.contentsScale = window.backingScaleFactor
             if #available(macOS 14.0, *) {
                 let link = displayLink(target: self, selector: #selector(redraw))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+                // The curve loses nothing at half the pace: every picture is in the log, whenever it is read.
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
                 link.add(to: .main, forMode: .common)
                 stopClock = { link.invalidate() }
             } else {
-                let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.redraw() } }
+                let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.redraw() } }
                 RunLoop.main.add(timer, forMode: .common)
                 stopClock = { timer.invalidate() }
             }

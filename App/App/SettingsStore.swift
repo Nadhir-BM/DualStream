@@ -382,9 +382,9 @@ public enum GameProfile: String, CaseIterable, Identifiable, Sendable {
         case .thirtyToSixty:
             return L("Pour les jeux limités à 30 FPS sur la console (GTA VI…). Comme la console n'envoie que 30 FPS, chaque image reçoit deux fois plus de données au même débit. DualStream ajoute ensuite une image entre deux pour afficher 60 FPS. Ces images ajoutées sont estimées : le jeu en calcule toujours 30 par seconde. Comptez environ une image de retard en plus (≈ 33 ms), sans oublier celui de l'anti-saccades renforcé.")
         case .callOfDuty:
-            return L("Pour les jeux de tir en ligne (Call of Duty…). 60 FPS, aucune image générée, plus petit tampon anti-saccades même en Wi-Fi, image en qualité Performance (2 passes GPU, sans filtre). C'est le réglage qui garde le moins de retard possible entre la manette et l'image. En Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie.")
+            return L("Pour les jeux de tir en ligne (Call of Duty…). C'est le réglage qui garde le moins de retard possible entre la manette et l'image : 60 FPS, aucune image générée, le plus petit tampon anti-saccades même en Wi-Fi, et une image en qualité Performance (2 passes GPU, sans filtre). En Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie.")
         case .sims:
-            return L("Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. 60 FPS, anti-saccades renforcé pour une image régulière et profil d'image Haute qualité (FSR 1, netteté). La résolution de sortie ne baisse jamais en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4.")
+            return L("Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. DualStream affiche 60 FPS, renforce l'anti-saccades pour une image régulière et prend le profil d'image Haute qualité (FSR 1, netteté). La résolution de sortie ne baisse jamais en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4.")
         }
     }
 
@@ -669,10 +669,10 @@ public enum VideoQualityProfile: String, Codable, CaseIterable, Identifiable, Se
     public var summary: String {
         switch self {
         case .automatic: return L("Suit la recommandation pour ce Mac et cet écran, et s'adapte quand vous changez d'écran.")
-        case .performance: return L("2 passes GPU : conversion puis agrandissement bicubique avec netteté légère. Aucun filtre. Résolution automatique un cran sous la recommandation.")
+        case .performance: return L("2 passes GPU : conversion, puis agrandissement bicubique avec une netteté légère, sans filtre. La résolution automatique est un cran sous la recommandation.")
         case .balanced: return L("Agrandissement FSR 1, avec des détails et une netteté légers.")
-        case .highQuality: return L("Agrandissement FSR 1, avec des détails et une netteté bien visibles. Pas de délai en plus.")
-        case .maximumQuality: return L("La plus belle image : l'IA d'Apple redessine chaque image (macOS 26), l'image reste naturelle et le débit augmente en qualité automatique (26 Mbps en Wi-Fi, 40 Mbps en Ethernet). Ajoute environ 30 ms de délai.")
+        case .highQuality: return L("Agrandissement FSR 1, avec des détails et une netteté bien visibles, sans délai en plus.")
+        case .maximumQuality: return L("La plus belle image. L'IA d'Apple redessine chaque image (macOS 26) en gardant un rendu naturel. En qualité automatique, le débit augmente aussi : 26 Mbps en Wi-Fi, 40 Mbps en Ethernet. Ajoute environ 30 ms de délai.")
         case .custom: return L("Vos propres réglages ci-dessous.")
         }
     }
@@ -1005,7 +1005,13 @@ public final class SettingsStore: ObservableObject {
         }
 
         /// The GPU could not keep up above `height`. A second step down in the same spell is not a new failure.
-        public mutating func rememberOutputCeiling(_ height: Int, now: Date = Date()) {
+        /// `lasting` false (battery nearly empty): only for this stream. Without a date, the next one lifts it.
+        public mutating func rememberOutputCeiling(_ height: Int, now: Date = Date(), lasting: Bool = true) {
+            guard lasting else {
+                measuredOutputCeiling = height
+                measuredOutputCeilingDate = nil
+                return
+            }
             if measuredOutputCeiling == 0 { measuredOutputCeilingCount += 1 }
             measuredOutputCeiling = height
             measuredOutputCeilingDate = now
@@ -1128,6 +1134,8 @@ public final class SettingsStore: ObservableObject {
             var settings = FrameEnhancementSettings(upscaler: q.upscaler, frameGeneration: frameGeneration, targetDisplayFPS: targetDisplayFPS, sharpness: q.sharpness, strongPacing: strongFramePacing)
             settings.fsrLevel = q.fsrLevel
             settings.detail = q.detail
+            // Every enlargement: a staircase gets larger with the picture.
+            settings.edges = q.upscaler == .off ? 0 : 1
             settings.supersamples = outputResolution.size != nil
             settings.predictionLevel = framePredictionLevel
             settings.artifactReduction = q.artifactReduction

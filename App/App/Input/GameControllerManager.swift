@@ -1,6 +1,7 @@
 import Foundation
 @preconcurrency import GameController
 import CoreHaptics
+import IOKit.hid
 import QuartzCore
 import os
 import DualStreamKit
@@ -46,6 +47,8 @@ public final class GameControllerManager: ObservableObject {
     private var runningMotors = Set<HapticMotor>()
     /// Direct output to the DualSense controllers during a game (haptic audio, exact triggers).
     private var dualSenseOutput: DualSenseOutput?
+    /// Sticks of the DualSense during a game, read without the correction of macOS.
+    private var stickReader: DualSenseStickReader?
     /// Strength set on the PS5, for the controllers DualStream does not drive directly.
     private var consoleIntensity: (haptics: DSEffectIntensity, triggers: DSEffectIntensity) = (.strong, .strong)
     private var lastRumbleRequest: (left: UInt8, right: UInt8, multiplier: Float)?
@@ -111,6 +114,7 @@ public final class GameControllerManager: ObservableObject {
         }
         // A controller that joins or comes back during a game gets the effects already running.
         if newPads { reapplyFeedback() }
+        updateStickReader()
 
         for key in Array(hapticEngines.keys) where !activeIDs.contains(key.pad) {
             try? hapticPlayers[key]?.stop(atTime: CHHapticTimeImmediate)
@@ -133,7 +137,19 @@ public final class GameControllerManager: ObservableObject {
         output.setGain(intensity)
         dualSenseOutput = output
         output.start()
+        if stickReader == nil {
+            let reader = DualSenseStickReader(router: router, queue: Self.inputQueue)
+            stickReader = reader
+            updateStickReader()
+            reader.start()
+        }
         return { [weak output] frame in output?.playHaptics(frame) ?? false }
+    }
+
+    /// A report does not tell which `GCController` it belongs to: with two DualSense, both keep the sticks of macOS.
+    private func updateStickReader() {
+        let pads = connectedGamepads.filter { $0.controller.physicalInputProfile is GCDualSenseGamepad }
+        stickReader?.setTarget(pads.count == 1 ? pads[0].id : nil)
     }
 
     /// The slider of the settings moved during a game.
@@ -327,6 +343,8 @@ public final class GameControllerManager: ObservableObject {
     public func resetAllFeedback(wait: Bool = false) {
         dualSenseOutput?.finish(wait: wait)
         dualSenseOutput = nil
+        stickReader?.stop()
+        stickReader = nil
         consoleIntensity = (.strong, .strong)
         lastRumbleRequest = nil
         pendingRumbleTask?.cancel()
@@ -379,7 +397,7 @@ public final class GameControllerManager: ObservableObject {
                 // Gyro and accelerometer only feed a stream: outside one, skip the ~125 reads a second.
                 guard let controller, router.hasSession else { return }
                 let now = CFAbsoluteTimeGetCurrent()
-                guard now - motionGate.last >= 0.008 else { return }
+                guard now - motionGate.last >= MotionGate.interval else { return }
                 motionGate.last = now
                 router.controllerChanged(oid, physical: Self.readState(from: controller))
             }
@@ -511,7 +529,64 @@ public final class GameControllerManager: ObservableObject {
     }
 }
 
-private final class MotionGate: @unchecked Sendable {
+/// Reads the sticks in the input reports of a DualSense, next to GameController (the device is opened shared).
+///
+/// GameController holds a stick at 0 around its centre. Measured on a DualSense (128 = centre, 255 = end): moves of
+/// 3 to 10 steps never came out, and a large move started 8 to 30 ms late, with a jump. The console applies no such
+/// correction: games have their own dead zone, and that one came on top. The dead zones of the settings still apply.
+final class DualSenseStickReader: @unchecked Sendable {
+    private let router: InputRouter
+    private let queue: DispatchQueue
+    private var manager: IOHIDManager?
+    private let target = OSAllocatedUnfairLock<ObjectIdentifier?>(initialState: nil)
+
+    init(router: InputRouter, queue: DispatchQueue) {
+        self.router = router
+        self.queue = queue
+    }
+
+    func setTarget(_ id: ObjectIdentifier?) { target.withLock { $0 = id } }
+
+    func start() {
+        guard manager == nil else { return }
+        let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let matching = DualSenseMuteButtonMonitor.productIDs.map {
+            [kIOHIDVendorIDKey as String: DualSenseMuteButtonMonitor.vendorID, kIOHIDProductIDKey as String: $0]
+        }
+        IOHIDManagerSetDeviceMatchingMultiple(m, matching as CFArray)
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDManagerRegisterInputReportCallback(m, { context, _, _, _, reportID, report, length in
+            guard let context else { return }
+            Unmanaged<DualSenseStickReader>.fromOpaque(context).takeUnretainedValue()
+                .handle(reportID: reportID, report: UnsafeBufferPointer(start: report, count: length))
+        }, context)
+        IOHIDManagerSetDispatchQueue(m, queue)
+        // Keeps the reader alive until its last callback.
+        IOHIDManagerSetCancelHandler(m) { withExtendedLifetime(self) {} }
+        // Open before activating, as in `DualSenseMuteButtonMonitor`.
+        IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerActivate(m)
+        manager = m
+    }
+
+    func stop() {
+        guard let m = manager else { return }
+        manager = nil
+        setTarget(nil)
+        IOHIDManagerClose(m, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerCancel(m)
+    }
+
+    private func handle(reportID: UInt32, report: UnsafeBufferPointer<UInt8>) {
+        guard let id = target.withLock({ $0 }), let sticks = DirectSticks(reportID: reportID, report: report) else { return }
+        router.directSticksChanged(id, sticks)
+    }
+}
+
+final class MotionGate: @unchecked Sendable {
+    /// Just under the shortest time between two reports (4 ms on USB, 7.5 ms on Bluetooth): every report passes.
+    /// With 8 ms, 45 % of the Bluetooth ones were dropped (measured on a DualSense) and the gyro moved every 15 ms.
+    static let interval: CFTimeInterval = 0.003
     var last: CFAbsoluteTime = 0
 }
 

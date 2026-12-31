@@ -24,6 +24,12 @@ size_t ds_scan_annexb_units(
     size_t max_spans
 );
 
+/// Compares two runs of bytes: true when every pair is at most `tolerance` apart. Stops at the first block that is not.
+bool ds_bytes_match(const uint8_t *a, const uint8_t *b, size_t count, uint8_t tolerance);
+
+/// Mixes `src` into `dst`; `share` goes from 0 (dst kept) to 256 (src copied).
+void ds_blend_bytes(uint8_t *dst, const uint8_t *src, size_t count, int32_t share);
+
 /// Reconstructs missing data shards in-place using Cauchy Reed-Solomon erasure coding over GF(2^8)
 /// (primitive polynomial 0x11d), accelerated with ARM64 NEON 16-byte vector table lookups.
 ///

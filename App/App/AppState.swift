@@ -136,9 +136,12 @@ public final class AppState: ObservableObject {
     var screenshotNumber = 0
     /// Unplugged with 20 % of charge or less: the picture is lightened (Réglages › Général).
     @Published var isSavingBattery = false
-    /// The Mac is hot: the picture is lightened until it has cooled down.
-    @Published var isCooling = false
+    /// What the heat has taken off the picture, until the Mac has cooled down.
+    @Published var heatStep = HeatStep.none
+    var isCooling: Bool { heatStep != .none }
     let heatMonitor = HeatMonitor()
+    /// The advice to unplug a hot Mac was given in this game.
+    var unplugAdviceGiven = false
     let batteryMonitor = BatteryMonitor()
     var headphoneWatch: HeadphoneWatch?
     /// Read by the watch, on its queue.
@@ -268,11 +271,13 @@ public final class AppState: ObservableObject {
         batteryMonitor.onChange = { [weak self] _ in
             guard let self else { return }
             self.updateBatterySaving(self.settings.preferences)
+            self.adviseUnplugging(after: 0.5)
         }
         batteryMonitor.start()
         heatMonitor.onChange = { [weak self] in
             guard let self else { return }
             self.updateCooling(self.settings.preferences)
+            self.adviseUnplugging(after: Self.heatNoticeSeconds - 0.2)   // takes the place of the first notice
         }
         heatMonitor.start()
         startHeadphoneWatch()
@@ -1990,6 +1995,7 @@ public final class AppState: ObservableObject {
                                 + stages.joined(separator: " • ")
                                 + (counts.map { " • décodées \($0.decodedFrames), jetées par le tampon (générées comprises) \($0.droppedFrames)" } ?? ""),
                               subsystem: "Session")
+        if let counts { telemetryLogger.info(counts.losses.logLine, subsystem: "Session") }
     }
 
     /// Read directly by the dashboard's graph, at every refresh (nil for HDR10: macOS does not tell).
@@ -2274,7 +2280,7 @@ public final class AppState: ObservableObject {
         outputStepDownNote = L("Résolution abaissée à %@ : GPU %.1f ms par image pour %.1f ms disponibles, images abandonnées.",
                                lower.label, d.processedGPUMs, d.refreshPeriodMs)
         telemetryLogger.info("Sortie automatique abaissée à \(lower.label) (GPU \(String(format: "%.1f", d.processedGPUMs)) ms / \(String(format: "%.1f", d.refreshPeriodMs)) ms)", subsystem: "Video")
-        settings.preferences.rememberOutputCeiling(h)
+        settings.preferences.rememberOutputCeiling(h, lasting: !batteryMonitor.status.isLow)
     }
 
     /// Process CPU usage from getrusage deltas (user + system time over wall time).
@@ -2353,6 +2359,9 @@ public final class AppState: ObservableObject {
                 startMicrophoneIfAllowed()
             }
             if resumed != nil { showStreamNotice(L("Partie reprise"), systemImage: "wifi", seconds: 3) }
+            // The Mac may be hot already, from the game before.
+            if resumed == nil { unplugAdviceGiven = false }
+            adviseUnplugging(after: 4)
             if settings.preferences.openHomeOnConnect, resumed == nil {
                 // Leave the console a moment to finish switching to the stream, then show
                 // the PlayStation home screen (same as pressing the PS button).

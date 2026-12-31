@@ -11,6 +11,7 @@ xcuserdata/
 /App/Tests/
 /App/Scripts/icon-sources/
 /App/Scripts/make_app_icons.swift
+/App/Scripts/SuperResolution/
 /.github/
 /.claude/
 /assets/screenshots/*/controller.png

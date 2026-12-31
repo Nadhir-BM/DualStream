@@ -1,5 +1,6 @@
 import Foundation
 import os
+import QuartzCore
 import DualStreamKit
 
 /// A PlayStation input that a controller button or a keyboard key can trigger.
@@ -242,6 +243,30 @@ struct ControllerButtonEvents: Equatable {
     }
 }
 
+/// Stick positions of a DualSense input report, on the scale of the console (right and down are positive).
+struct DirectSticks: Equatable, Sendable {
+    var leftX: Int16, leftY: Int16, rightX: Int16, rightY: Int16
+
+    /// Nil for a report that does not carry the full state (see `DualSenseMuteButtonMonitor.muteButtonState`).
+    init?(reportID: UInt32, report: UnsafeBufferPointer<UInt8>) {
+        let start = (report.count > 0 && UInt32(report[0]) == reportID) ? 1 : 0
+        let payload = report.count - start
+        let first: Int
+        switch reportID {
+        case 0x01 where payload >= 63: first = start
+        case 0x31 where payload >= 77: first = start + 1
+        default: return nil
+        }
+        func axis(_ i: Int) -> Int16 { Int16(max(-32_767, Int(report[first + i]) * 257 - 32_768)) }
+        leftX = axis(0); leftY = axis(1); rightX = axis(2); rightY = axis(3)
+    }
+
+    func write(to state: inout DSGamepadState) {
+        state.leftStickX = leftX; state.leftStickY = leftY
+        state.rightStickX = rightX; state.rightStickY = rightY
+    }
+}
+
 /// Collects controller and keyboard input from any thread and forwards the merged state straight to
 /// the session without main-thread hops. Uses heap-allocated `OSAllocatedUnfairLock` so concurrent
 /// calls never violate Swift dynamic `inout` exclusivity.
@@ -249,6 +274,8 @@ public final class InputRouter: @unchecked Sendable {
     private struct State {
         var controllerStates: [ObjectIdentifier: DSGamepadState] = [:]
         var physicalStates: [ObjectIdentifier: DSGamepadState] = [:]
+        /// Sticks read in the controller's own reports: they replace the ones of GameController while they keep coming.
+        var directSticks: [ObjectIdentifier: (sticks: DirectSticks, at: CFTimeInterval)] = [:]
         /// Disconnected controllers: a report of theirs still queued on the input queue must not
         /// bring their buttons back (they would stay held on the console).
         var removedControllers = Set<ObjectIdentifier>()
@@ -355,6 +382,14 @@ public final class InputRouter: @unchecked Sendable {
     public func controllerChanged(_ id: ObjectIdentifier, physical: DSGamepadState) {
         let event: ControllerButtonEvents.Event = stateLock.withLock { s in
             guard !s.removedControllers.contains(id) else { return .none }
+            var physical = physical
+            if let direct = s.directSticks[id] {
+                if CACurrentMediaTime() - direct.at < Self.directSticksLife {
+                    direct.sticks.write(to: &physical)
+                } else {
+                    s.directSticks.removeValue(forKey: id)
+                }
+            }
             s.physicalStates[id] = physical
             s.controllerStates[id] = s.stickTuning.apply(to: s.controllerMap.apply(to: physical))
             let event = s.buttonEvents.update(buttons: s.physicalButtons, inSession: s.session != nil, now: CFAbsoluteTimeGetCurrent())
@@ -370,6 +405,24 @@ public final class InputRouter: @unchecked Sendable {
             DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + Self.shareLongPress) { [weak self] in
                 self?.shareHoldElapsed(since: since)
             }
+        }
+    }
+
+    /// Without a report for this long, the sticks of GameController are used again.
+    static let directSticksLife: CFTimeInterval = 0.25
+
+    /// Sticks as the controller sent them, called for every report of a DualSense during a game.
+    func directSticksChanged(_ id: ObjectIdentifier, _ sticks: DirectSticks, now: CFTimeInterval = CACurrentMediaTime()) {
+        stateLock.withLock { s in
+            // The buttons come from GameController: wait for its first state.
+            guard !s.removedControllers.contains(id), var physical = s.physicalStates[id] else { return }
+            s.directSticks[id] = (sticks, now)
+            let before = physical
+            sticks.write(to: &physical)
+            guard physical != before else { return }
+            s.physicalStates[id] = physical
+            s.controllerStates[id] = s.stickTuning.apply(to: s.controllerMap.apply(to: physical))
+            s.publish()
         }
     }
 
@@ -392,6 +445,7 @@ public final class InputRouter: @unchecked Sendable {
             s.removedControllers.insert(id)
             s.physicalStates.removeValue(forKey: id)
             s.controllerStates.removeValue(forKey: id)
+            s.directSticks.removeValue(forKey: id)
             // Share was held on the controller that left: no screenshot when it "comes up".
             s.buttonEvents.controllerLeft(remaining: s.physicalButtons)
             s.publish()

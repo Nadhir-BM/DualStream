@@ -158,10 +158,13 @@ public final class DSVideoFrameAssembler: @unchecked Sendable {
     }
 
     /// Periodic tick hook from `DSTakionTransport` to flush aged-out incomplete slots.
-    public func pollTimeouts() {
+    /// Returns true while a frame is still waiting for packets: its delays have to be checked closely.
+    @discardableResult
+    public func pollTimeouts() -> Bool {
         let nowNs = DispatchTime.now().uptimeNanoseconds
-        assemblyLock.withLock {
+        return assemblyLock.withLock {
             expireStaleIncompleteSlotsLocked(nowNs: nowNs)
+            return slots.contains { $0.active && !$0.flushed }
         }
     }
 

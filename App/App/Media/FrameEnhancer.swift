@@ -7,12 +7,15 @@ import CoreVideo
 import CoreMedia
 import VideoToolbox
 import os
+import DualStreamCrypto
 
 // MARK: - User-facing options
 
 /// Spatial upscaling / sharpening applied to every displayed frame.
 public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable {
     case off
+    /// DualStream's own network (`SuperResolutionNetwork`), on the GPU: every game picture and every added one.
+    case dualStream
     /// Apple's super resolution network (`NeuralUpscaler`, macOS 26), finished by FSR 1 up to the output size.
     case appleNeural
     case metalFXSpatial
@@ -23,6 +26,7 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
     public var label: String {
         switch self {
         case .off: return L("Désactivé")
+        case .dualStream: return L("Super résolution DualStream (recommandé)")
         case .appleNeural: return L("IA Apple (super résolution)")
         case .metalFXSpatial: return "Apple MetalFX Upscaling"
         case .fsr1: return "AMD FidelityFX Super Resolution 1 (FSR)"
@@ -31,16 +35,17 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var summary: String {
         switch self {
-        case .off: return L("Pas de passe d'agrandissement : bicubique (Catmull-Rom) directement dans la passe d'affichage, la moins coûteuse.")
-        case .appleNeural: return L("La plus belle image. Une IA d'Apple redessine chaque image du jeu sur le Neural Engine : contours nets, blocs de compression effacés. Ajoute environ 30 ms de délai. Nécessite macOS 26. Quand DualStream ajoute des images entre celles du jeu, MetalFX prend le relais.")
-        case .metalFXSpatial: return L("Agrandissement spatial MetalFX d'Apple, calculé en plus grand puis réduit : contours nets, sans excès. Mesuré sur M3 : presque aussi fidèle que FSR 1, pour un coût proche.")
-        case .fsr1: return L("Agrandissement AMD FSR 1 (EASU) + netteté adaptative (RCAS avec anti-bruit, qui n'amplifie pas les blocs de compression). Fonctionne sur tous les Mac.")
+        case .off: return L("Pas de passe d'agrandissement. L'image est agrandie en bicubique (Catmull-Rom) au moment de l'affichage. C'est l'option la moins coûteuse.")
+        case .dualStream: return L("L'image la plus fidèle. Une petite IA, entraînée sur des jeux compressés comme un flux Remote Play, retrouve les contours et les textures sans durcir l'image. Elle n'ajoute aucun délai et traite aussi les images ajoutées.")
+        case .appleNeural: return L("La plus belle image. Une IA d'Apple redessine chaque image du jeu sur le Neural Engine, avec des contours nets et sans blocs de compression. Elle ajoute environ 30 ms de délai et nécessite macOS 26. Quand DualStream ajoute des images entre celles du jeu, MetalFX prend le relais.")
+        case .metalFXSpatial: return L("Agrandissement spatial MetalFX d'Apple, calculé en plus grand puis réduit pour des contours nets, sans excès. Mesuré sur un M3, il est presque aussi fidèle que FSR 1, pour un coût proche.")
+        case .fsr1: return L("Agrandissement AMD FSR 1 (EASU), suivi d'une netteté adaptative (RCAS avec anti-bruit) qui n'amplifie pas les blocs de compression. Fonctionne sur tous les Mac.")
         }
     }
 
     public var isAvailableOnThisMac: Bool {
         switch self {
-        case .off, .fsr1: return true
+        case .off, .dualStream, .fsr1: return true
         case .metalFXSpatial: return MacVideoCapabilities.current.metalFXSpatial
         case .appleNeural:
             if #available(macOS 26.0, *) { return VTLowLatencySuperResolutionScalerConfiguration.isSupported }
@@ -53,6 +58,7 @@ public enum VideoUpscaler: String, Codable, CaseIterable, Identifiable, Sendable
     public func shortName(generating: Bool = false) -> String {
         switch self {
         case .off: return ""
+        case .dualStream: return L("IA DualStream")
         case .appleNeural: return isAvailableOnThisMac && !generating ? L("IA Apple") : VideoUpscaler.metalFXSpatial.shortName()
         case .metalFXSpatial: return isAvailableOnThisMac ? "MetalFX" : "FSR 1"
         case .fsr1: return "FSR 1"
@@ -339,6 +345,8 @@ public struct FrameEnhancementSettings: Equatable, Sendable {
     public var outputHeight: Int = 0
     /// The output was picked by hand: it is computed at that size even in a smaller window, then reduced (finer edges).
     public var supersamples = false
+    /// Staircase taken out of slanted edges, 0…1 (see `MetalImagePipeline.encodeEdges`). Not sharpening.
+    public var edges: Float = 0
     /// Colour-vision / contrast filters, applied in the final draw only (the stream is untouched).
     public var accessibility = DisplayAccessibility()
     /// Motion Predict (beta) level.
@@ -481,6 +489,21 @@ public enum DrawFilter: UInt32, Sendable { case nearest = 0, bilinear = 1, catmu
 
 // MARK: - Metal image pipeline (conversion, artifact reduction, FSR 1, MetalFX spatial, final draw)
 
+/// What the GPU still reads, kept until it has finished. CoreVideo textures give themselves back to the cache they came
+/// from, and crash when it is gone: the pipeline that owns the cache stays until they are released.
+final class GPUHold: @unchecked Sendable {
+    private var objects: [AnyObject]
+    private let owner: AnyObject
+
+    init(_ objects: [AnyObject], owner: AnyObject) {
+        self.objects = objects
+        self.owner = owner
+    }
+
+    // The objects first; the owner goes with the instance, after this.
+    deinit { objects.removeAll() }
+}
+
 /// Shared GPU helpers. All methods encode into a caller-provided command buffer.
 public final class MetalImagePipeline: @unchecked Sendable {
     public let device: MTLDevice
@@ -490,6 +513,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
     private let yuvPipeline: MTLComputePipelineState
     /// Conversion + artifact reduction + denoise in one pass (threadgroup tile, no intermediate texture).
     private let yuvFilteredPipeline: MTLComputePipelineState
+    private let yuvTiledPipeline: MTLComputePipelineState
     private let bgraPipeline: MTLComputePipelineState
     private let easuPipeline: MTLComputePipelineState
     private let deringPipeline: MTLComputePipelineState
@@ -497,9 +521,13 @@ public final class MetalImagePipeline: @unchecked Sendable {
     private let detailBasePipeline: MTLComputePipelineState
     private let detailBlurPipeline: MTLComputePipelineState
     private let detailPipeline: MTLComputePipelineState
+    private let edgeMapPipeline: MTLComputePipelineState
+    private let edgesPipeline: MTLComputePipelineState
     private let drawPipeline: MTLRenderPipelineState
     private let linearSampler: MTLSamplerState
 
+    /// Nil if this GPU cannot run it (FSR 1 takes over).
+    private let superResolution: SuperResolutionNetwork?
     /// MetalFX spatial scaling is available on this GPU (falls back to FSR 1 otherwise).
     public let supportsMetalFXSpatial: Bool
     private var spatialScaler: MTLFXSpatialScaler?
@@ -507,7 +535,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
 
     private struct ScratchKey: Hashable { let slot: Int; let width: Int; let height: Int; let format: UInt; let usage: UInt }
     private var scratchTextures: [ScratchKey: MTLTexture] = [:]
-    private enum Slot: Int { case easu, mfx, dering, temporalA, temporalB, detailBase, detailBlur, detail }
+    private enum Slot: Int { case easu, mfx, dering, temporalA, temporalB, detailBase, detailBlur, detail, edgeMap, edges }
 
     /// Temporal history (ping-pong): `historyIsA` = the last output lives in temporalA.
     private var historyValid = false
@@ -524,6 +552,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
         }
         guard let yuv = compute("dsYUVToRGB"),
               let yuvFiltered = compute("dsYUVToRGBFiltered"),
+              let yuvTiled = compute("dsYUVToRGBTiled"),
               let bgra = compute("dsCopyRGB"),
               let easu = compute("dsFsrEasu"),
               let dering = compute("dsDering"),
@@ -531,6 +560,8 @@ public final class MetalImagePipeline: @unchecked Sendable {
               let detailBase = compute("dsDetailBase"),
               let detailBlur = compute("dsDetailBlur"),
               let detail = compute("dsDetail"),
+              let edgeMap = compute("dsEdgeMap"),
+              let edges = compute("dsEdges"),
               let vfn = library.makeFunction(name: "dsFullscreenVertex"),
               let ffn = library.makeFunction(name: "dsFullscreenFragment") else {
             return nil
@@ -554,6 +585,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
         self.textureCache = cache
         self.yuvPipeline = yuv
         self.yuvFilteredPipeline = yuvFiltered
+        self.yuvTiledPipeline = yuvTiled
         self.bgraPipeline = bgra
         self.easuPipeline = easu
         self.deringPipeline = dering
@@ -561,9 +593,12 @@ public final class MetalImagePipeline: @unchecked Sendable {
         self.detailBasePipeline = detailBase
         self.detailBlurPipeline = detailBlur
         self.detailPipeline = detail
+        self.edgeMapPipeline = edgeMap
+        self.edgesPipeline = edges
         self.drawPipeline = draw
         self.linearSampler = sampler
         self.supportsMetalFXSpatial = MTLFXSpatialScalerDescriptor.supportsDevice(device)
+        self.superResolution = SuperResolutionNetwork(device: device)
     }
 
     /// Wraps one plane of a pixel buffer as a Metal texture (zero copy through the texture cache).
@@ -636,10 +671,11 @@ public final class MetalImagePipeline: @unchecked Sendable {
     /// Converts a decoded frame (NV12 4:2:0 8/10-bit, any matrix/range, or BGRA) into an RGBA16F working
     /// texture of the same size, applying artifact reduction and denoise in the same pass when asked.
     /// `crispness` (0 = off) brings back the fine detail a generated 4:2:0 frame lost, never past its neighbours.
+    /// `firstLine` (even): `out` is smaller than the frame, and holds the lines from this one on.
     /// Returns the CoreVideo objects that must stay alive until the GPU is done.
     public func encodeConversion(_ pixelBuffer: CVPixelBuffer, into out: MTLTexture,
                                  artifacts: ArtifactReductionLevel = .off, denoise: DenoiseLevel = .off,
-                                 crispness: Float = 0, commandBuffer: MTLCommandBuffer) -> [AnyObject]? {
+                                 crispness: Float = 0, firstLine: Int = 0, commandBuffer: MTLCommandBuffer) -> [AnyObject]? {
         let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
         // A frame to sharpen is already smoother than the game's: the filters would take away what is brought back.
         let filter = crispness > 0 ? nil : Self.filterParameters(artifacts: artifacts, denoise: denoise)
@@ -675,6 +711,12 @@ public final class MetalImagePipeline: @unchecked Sendable {
                 enc.setTexture(out, index: 1)
                 enc.setBytes(&f, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
                 dispatch(enc, pipeline: deringPipeline, width: out.width, height: out.height)
+            } else if yuvTiledPipeline.maxTotalThreadsPerThreadgroup >= 256 && out.width == y.width && firstLine + out.height <= y.height {
+                var first = Int32(firstLine)
+                enc.setComputePipelineState(yuvTiledPipeline)
+                enc.setBytes(&first, length: 4, index: 1)
+                let groups = MTLSize(width: (out.width + 15) / 16, height: (out.height + 15) / 16, depth: 1)
+                enc.dispatchThreadgroups(groups, threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
             } else {
                 enc.setComputePipelineState(yuvPipeline)
                 dispatch(enc, pipeline: yuvPipeline, width: out.width, height: out.height)
@@ -762,6 +804,10 @@ public final class MetalImagePipeline: @unchecked Sendable {
         guard upscaler != .off, width > source.width || height > source.height, width > 0, height > 0 else {
             return source
         }
+        if upscaler == .dualStream,
+           let out = superResolution?.encode(source, width: width, height: height, commandBuffer: commandBuffer) {
+            return out
+        }
         let useFSR = upscaler != .metalFXSpatial || !supportsMetalFXSpatial
         if useFSR {
             guard let easuOut = scratch(.easu, width: width, height: height),
@@ -801,6 +847,30 @@ public final class MetalImagePipeline: @unchecked Sendable {
         commandBuffer.pushDebugGroup("MetalFX")
         scaler.encode(commandBuffer: commandBuffer)
         commandBuffer.popDebugGroup()
+        return out
+    }
+
+    /// Takes the staircase out of slanted edges (`amount` 0…1): each edge is averaged along its own direction, never
+    /// across it, so it stays as crisp. Before the enlargement, which would otherwise draw every step larger.
+    func encodeEdges(_ source: MTLTexture, amount: Float, commandBuffer: MTLCommandBuffer) -> MTLTexture {
+        let w = source.width, h = source.height, mw = max(1, w / 2), mh = max(1, h / 2)
+        guard amount > 0.001, let map = scratch(.edgeMap, width: mw, height: mh, format: .rgba16Float),
+              let out = scratch(.edges, width: w, height: h),
+              let enc = commandBuffer.makeComputeCommandEncoder() else { return source }
+        enc.label = "Edges"
+        enc.setSamplerState(linearSampler, index: 0)
+        enc.setComputePipelineState(edgeMapPipeline)
+        enc.setTexture(source, index: 0)
+        enc.setTexture(map, index: 1)
+        dispatch(enc, pipeline: edgeMapPipeline, width: mw, height: mh)
+        enc.setComputePipelineState(edgesPipeline)
+        enc.setTexture(source, index: 0)
+        enc.setTexture(map, index: 1)
+        enc.setTexture(out, index: 2)
+        var strength = min(1, amount)
+        enc.setBytes(&strength, length: MemoryLayout<Float>.size, index: 0)
+        dispatch(enc, pipeline: edgesPipeline, width: w, height: h)
+        enc.endEncoding()
         return out
     }
 
@@ -873,6 +943,12 @@ public final class MetalImagePipeline: @unchecked Sendable {
     /// With two frames in between (×3), they keep less: 72 %.
     static func appleFrameCrispness(multiplier: Int) -> Float { multiplier == 3 ? 1.3 : (multiplier == 4 ? 0.8 : 0.7) }
 
+    /// DualStream's network brings back more of a crisp picture than of a soft one: added pictures need a little more to
+    /// come out like the game's (98 % of their detail otherwise, 100 % with it).
+    static let crispnessBeforeSuperResolution: Float = 1.15
+    /// Share of the "Details" setting kept before DualStream's network.
+    static let detailBeforeSuperResolution: Float = 0.7
+
     /// False once the GPU proved too slow for the larger MetalFX size below (set by the presenter).
     var hasRoomForLargeMetalFX = true
 
@@ -895,10 +971,12 @@ public final class MetalImagePipeline: @unchecked Sendable {
     public func encodeProcess(_ pixelBuffer: CVPixelBuffer, working: MTLTexture, settings s: FrameEnhancementSettings,
                               viewportSize: (Int, Int), isSource: Bool, streamWidth: Int? = nil, crispness: Float = 0,
                               commandBuffer cb: MTLCommandBuffer) -> (MTLTexture, [AnyObject])? {
+        let requested = s.upscaleTarget(source: (working.width, working.height), viewport: viewportSize)
+        let learnt = s.upscaler == .dualStream && superResolution != nil && (requested.0 > working.width || requested.1 > working.height)
         // Already enlarged by the network, which cleans what these filters are for.
         let neural = streamWidth.map { $0 < working.width } ?? false
-        guard let keep = encodeConversion(pixelBuffer, into: working, artifacts: neural ? .off : s.artifactReduction, denoise: neural ? .off : s.denoise,
-                                          crispness: crispness, commandBuffer: cb) else {
+        guard let keep = encodeConversion(pixelBuffer, into: working, artifacts: neural || learnt ? .off : s.artifactReduction, denoise: neural || learnt ? .off : s.denoise,
+                                          crispness: learnt ? crispness * Self.crispnessBeforeSuperResolution : crispness, commandBuffer: cb) else {
             return nil
         }
         var image: MTLTexture = working
@@ -909,12 +987,16 @@ public final class MetalImagePipeline: @unchecked Sendable {
         } else if !temporal {
             resetTemporalHistory()
         }
-        var up = s.upscaleTarget(source: (working.width, working.height), viewport: viewportSize)
+        var up = requested
         if hasRoomForLargeMetalFX && supportsMetalFXSpatial && s.upscaler.enlarger(afterNetwork: neural) == .metalFXSpatial {
             up = Self.metalFXSize(source: (working.width, working.height), asked: up)
         }
+        // The network smooths the edges itself.
+        if s.upscaler != .off && !neural { image = encodeEdges(image, amount: s.edges, commandBuffer: cb) }
         // Before the enlargement: as visible there as after it, for a fraction of the pixels (a quarter in 4K).
-        if s.upscaler != .off { image = encodeDetail(image, amount: s.detail, sourceWidth: streamWidth ?? working.width, commandBuffer: cb) }
+        // DualStream's network brings fine texture back itself: less of it is needed.
+        let detail = learnt ? s.detail * Self.detailBeforeSuperResolution : s.detail
+        if s.upscaler != .off { image = encodeDetail(image, amount: detail, sourceWidth: streamWidth ?? working.width, commandBuffer: cb) }
         // The network's picture is within a few percent of the output: the final draw does the rest at no cost.
         let closeEnough = neural && Double(up.0) < Double(working.width) * 1.1
         let display = closeEnough ? image : encodeUpscale(image, upscaler: s.upscaler.enlarger(afterNetwork: neural), width: up.0, height: up.1, commandBuffer: cb)
@@ -941,6 +1023,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
         if s.temporalDenoise && s.frameGeneration == .off { n += 1 }
         if upscaling && s.upscaler != .off { n += 1 }
         if s.upscaler != .off && s.detail > 0.001 { n += 1 }
+        if s.upscaler != .off && s.edges > 0.001 { n += 1 }
         return n
     }
 
@@ -1049,53 +1132,137 @@ public final class MetalImagePipeline: @unchecked Sendable {
     // acts where codec noise is what we see: a flat neighbourhood, or a flat side next to a strong edge
     // (ringing / mosquito noise). Textured areas are left untouched.
     // f.x: range sigma, f.y: amount next to strong edges (artifacts), f.z: amount in flat areas (denoise).
-    constant half dsSpatial[5] = { 0.41116h, 0.80074h, 1.0h, 0.80074h, 0.41116h }; // exp(-0.2222 d²)
+    // One neighbour; `near` is its weight for its distance, exp(-0.2222 d²). Written out rather than looped over: this
+    // is the costliest part of the conversion.
+    #define DS_TAP(FETCH, dx, dy, near, mn, mx) \
+        sv = FETCH(dx, dy); mn = min(mn, sv.a); mx = max(mx, sv.a); e = sv.rgb - c.rgb; \
+        w = near * exp(-dot(e, e)); acc += e * w; wsum += w;
+    // In half precision, on differences already divided by the range: they stay well inside what it can hold.
+    // FETCH gives the colours times dsFilterScale, and the luma as it is.
+    static half3 dsFilterScale(constant float4 &f) { return half3(sqrt(float3(0.3, 0.55, 0.15) * 0.5) / f.x); }
     #define DS_FILTER_BODY(FETCH) \
-        float inv2s2 = 1.0 / (2.0 * f.x * f.x); \
-        half3 acc = half3(0.0h); half wsum = 0.0h; \
-        half mn3 = 2.0h, mx3 = -1.0h, mn5 = 2.0h, mx5 = -1.0h; \
-        for (int dy = -2; dy <= 2; dy++) { \
-            for (int dx = -2; dx <= 2; dx++) { \
-                half4 sv = FETCH(dx, dy); \
-                mn5 = min(mn5, sv.a); mx5 = max(mx5, sv.a); \
-                if (abs(dx) <= 1 && abs(dy) <= 1) { mn3 = min(mn3, sv.a); mx3 = max(mx3, sv.a); } \
-                float3 d = float3(sv.rgb - c.rgb); \
-                half w = dsSpatial[dy + 2] * dsSpatial[dx + 2] * half(exp(-dot(d * d, float3(0.3, 0.55, 0.15)) * inv2s2)); \
-                acc += (sv.rgb - c.rgb) * w; wsum += w; \
-            } \
-        } \
+        half3 acc = half3(0.0h); half wsum = 1.0h; \
+        half mn3 = c.a, mx3 = c.a, mn5, mx5; \
+        half4 sv; half3 e; half w; \
+        DS_TAP(FETCH, -1, -1, 0.64118h, mn3, mx3) DS_TAP(FETCH, 0, -1, 0.80074h, mn3, mx3) DS_TAP(FETCH, 1, -1, 0.64118h, mn3, mx3) \
+        DS_TAP(FETCH, -1, 0, 0.80074h, mn3, mx3) DS_TAP(FETCH, 1, 0, 0.80074h, mn3, mx3) \
+        DS_TAP(FETCH, -1, 1, 0.64118h, mn3, mx3) DS_TAP(FETCH, 0, 1, 0.80074h, mn3, mx3) DS_TAP(FETCH, 1, 1, 0.64118h, mn3, mx3) \
+        mn5 = mn3; mx5 = mx3; \
+        /* Strong texture or edge under the pixel: left as it is (selfFlat is 0), the wider ring has no say. */ \
+        if (mx3 - mn3 < 0.09h) { \
+        DS_TAP(FETCH, -2, -2, 0.16905h, mn5, mx5) DS_TAP(FETCH, -1, -2, 0.32923h, mn5, mx5) DS_TAP(FETCH, 0, -2, 0.41116h, mn5, mx5) \
+        DS_TAP(FETCH, 1, -2, 0.32923h, mn5, mx5) DS_TAP(FETCH, 2, -2, 0.16905h, mn5, mx5) \
+        DS_TAP(FETCH, -2, -1, 0.32923h, mn5, mx5) DS_TAP(FETCH, 2, -1, 0.32923h, mn5, mx5) \
+        DS_TAP(FETCH, -2, 0, 0.41116h, mn5, mx5) DS_TAP(FETCH, 2, 0, 0.41116h, mn5, mx5) \
+        DS_TAP(FETCH, -2, 1, 0.32923h, mn5, mx5) DS_TAP(FETCH, 2, 1, 0.32923h, mn5, mx5) \
+        DS_TAP(FETCH, -2, 2, 0.16905h, mn5, mx5) DS_TAP(FETCH, -1, 2, 0.32923h, mn5, mx5) DS_TAP(FETCH, 0, 2, 0.41116h, mn5, mx5) \
+        DS_TAP(FETCH, 1, 2, 0.32923h, mn5, mx5) DS_TAP(FETCH, 2, 2, 0.16905h, mn5, mx5) } \
         half selfFlat = 1.0h - smoothstep(0.03h, 0.09h, mx3 - mn3); \
         half edgeNear = smoothstep(0.10h, 0.25h, mx5 - mn5); \
         half amount = selfFlat * mix(half(f.z), half(f.y), edgeNear); \
-        half3 filtered = c.rgb + acc / wsum * amount;
+        half3 filtered = (c.rgb + acc / wsum * amount) / scale;
+
+    // Chroma for a 16x16 tile and its apron: each group reads the samples it needs once, instead of eleven texture
+    // reads per pixel. Same interpolation as dsChromaCatmullRom (Catmull-Rom, clamped to the 2x2 nearest samples).
+    #define DS_CHROMA_SIDE 14
+    static void dsLoadChroma(texture2d<float, access::read> tex, threadgroup half2 *tile, int2 base, uint index) {
+        if (index >= DS_CHROMA_SIDE * DS_CHROMA_SIDE) return;
+        int2 m = int2(tex.get_width() - 1, tex.get_height() - 1);
+        int2 at = base + int2(int(index % DS_CHROMA_SIDE), int(index / DS_CHROMA_SIDE));
+        tile[index] = half2(tex.read(uint2(clamp(at, int2(0), m))).rg - 0.5);
+    }
+    static float2 dsTileChroma(threadgroup const half2 *tile, int2 base, float2 pos) {
+        float2 whole = floor(pos);
+        half4 wx = half4(dsCatmullRomWeights(pos.x - whole.x)), wy = half4(dsCatmullRomWeights(pos.y - whole.y));
+        int2 at = int2(whole) - 1 - base;
+        half2 row[4], near[4];
+        for (int y = 0; y < 4; y++) {
+            int k = (at.y + y) * DS_CHROMA_SIDE + at.x;
+            half2 a = tile[k], b = tile[k + 1], c = tile[k + 2], d = tile[k + 3];
+            row[y] = a * wx.x + b * wx.y + c * wx.z + d * wx.w;
+            if (y == 1) { near[0] = b; near[1] = c; }
+            if (y == 2) { near[2] = b; near[3] = c; }
+        }
+        half2 v = row[0] * wy.x + row[1] * wy.y + row[2] * wy.z + row[3] * wy.w;
+        half2 lo = min(min(near[0], near[1]), min(near[2], near[3])), hi = max(max(near[0], near[1]), max(near[2], near[3]));
+        return float2(clamp(v, lo, hi)) + 0.5;
+    }
+    static float3 dsToRGB(float luma, float2 chroma, constant DSYUVParams &p) {
+        float y = (luma * p.code.x - p.code.y) / p.code.z;
+        float2 c = (chroma * p.code.x - p.chroma.x) / p.chroma.y;
+        return saturate(float3(y + p.matrix.x * c.y, y - p.matrix.y * c.x - p.matrix.z * c.y, y + p.matrix.w * c.x));
+    }
 
     // Conversion + artifact reduction + denoise in one pass. Each 16x16 threadgroup converts its tile plus a
     // 2-pixel apron (20x20) into threadgroup memory once, then filters from there: no intermediate texture,
     // no second read/write of the frame.
     kernel void dsYUVToRGBFiltered(texture2d<float, access::read> lumaTex [[texture(0)]],
-                                   texture2d<float, access::sample> chromaTex [[texture(1)]],
+                                   texture2d<float, access::read> chromaTex [[texture(1)]],
                                    texture2d<float, access::write> outTex [[texture(2)]],
                                    constant DSYUVParams &p [[buffer(0)]],
                                    constant float4 &f [[buffer(1)]],
-                                   sampler s [[sampler(0)]],
                                    uint2 tgid [[threadgroup_position_in_grid]],
                                    uint2 tid [[thread_position_in_threadgroup]]) {
-        threadgroup half4 tile[400]; // RGB, luma
+        threadgroup half4 tile[400]; // RGB divided by the filter's range, luma
+        half3 scale = dsFilterScale(f);
+        threadgroup half2 chroma[DS_CHROMA_SIDE * DS_CHROMA_SIDE];
         int2 maxP = int2(lumaTex.get_width() - 1, lumaTex.get_height() - 1);
         int2 origin = int2(tgid) * 16 - 2;
+        int2 base = int2(floor(float2(origin) * 0.5 - p.chroma.zw)) - 1;
+        dsLoadChroma(chromaTex, chroma, base, tid.y * 16 + tid.x);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
         for (uint i = tid.y * 16 + tid.x; i < 400u; i += 256u) {
-            int2 tp = origin + int2(int(i % 20u), int(i / 20u));
-            float3 rgb = dsConvertAt(lumaTex, chromaTex, p, s, uint2(clamp(tp, int2(0), maxP)));
-            tile[i] = half4(half3(rgb), half(dsLuma(rgb)));
+            int2 tp = clamp(origin + int2(int(i % 20u), int(i / 20u)), int2(0), maxP);
+            float3 rgb = dsToRGB(lumaTex.read(uint2(tp)).r, dsTileChroma(chroma, base, float2(tp) * 0.5 - p.chroma.zw), p);
+            tile[i] = half4(half3(rgb) * scale, half(dsLuma(rgb)));
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         uint2 gid = tgid * 16 + tid;
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
         int2 t0 = int2(tid) + 2;
-        half4 c = tile[t0.y * 20 + t0.x];
-        #define DS_TILE_FETCH(dx, dy) tile[(t0.y + (dy)) * 20 + t0.x + (dx)]
+        #define DS_TILE_FETCH(dx, dy) tile[at + (dy) * 20 + (dx)]
+        int at = t0.y * 20 + t0.x;
+        half4 c = tile[at];
         DS_FILTER_BODY(DS_TILE_FETCH)
         outTex.write(float4(float3(filtered), 1.0), gid);
+    }
+
+    // Conversion alone, by the same tiles; with the crispness of generated frames (see dsYUVToRGB).
+    kernel void dsYUVToRGBTiled(texture2d<float, access::read> lumaTex [[texture(0)]],
+                                texture2d<float, access::read> chromaTex [[texture(1)]],
+                                texture2d<float, access::write> outTex [[texture(2)]],
+                                constant DSYUVParams &p [[buffer(0)]],
+                                constant int &firstLine [[buffer(1)]],
+                                uint2 tgid [[threadgroup_position_in_grid]],
+                                uint2 tid [[thread_position_in_threadgroup]]) {
+        threadgroup float tile[324]; // luma, 1-pixel apron
+        threadgroup half2 chroma[DS_CHROMA_SIDE * DS_CHROMA_SIDE];
+        int2 maxP = int2(lumaTex.get_width() - 1, lumaTex.get_height() - 1);
+        int2 origin = int2(tgid) * 16 + int2(0, firstLine);
+        int2 base = int2(floor(float2(origin) * 0.5 - p.chroma.zw)) - 1;
+        uint index = tid.y * 16 + tid.x;
+        dsLoadChroma(chromaTex, chroma, base, index);
+        for (uint i = index; i < 324u; i += 256u) {
+            tile[i] = lumaTex.read(uint2(clamp(origin - 1 + int2(int(i % 18u), int(i / 18u)), int2(0), maxP))).r;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        uint2 gid = tgid * 16 + tid;
+        if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
+        int at = int(tid.y + 1) * 18 + int(tid.x + 1);
+        float y = tile[at];
+        float3 rgb = dsToRGB(y, dsTileChroma(chroma, base, float2(int2(gid) + int2(0, firstLine)) * 0.5 - p.chroma.zw), p);
+        if (p.code.w > 0.0) {
+            float sum = 0.0, lo = y, hi = y;
+            for (int i = 0; i < 9; i++) {
+                int2 o = int2(i % 3 - 1, i / 3 - 1);
+                float v = tile[at + o.y * 18 + o.x];
+                sum += v * float((2 - abs(o.x)) * (2 - abs(o.y)));
+                lo = min(lo, v); hi = max(hi, v);
+            }
+            float made = clamp(y + p.code.w * (y - sum / 16.0), lo, hi);
+            rgb = saturate(rgb + (made - y) * p.code.x / p.code.z);
+        }
+        outTex.write(float4(rgb, 1.0), gid);
     }
 
     kernel void dsCopyRGB(texture2d<float, access::sample> src [[texture(0)]],
@@ -1108,7 +1275,7 @@ public final class MetalImagePipeline: @unchecked Sendable {
     }
 
     // Separate artifact-reduction pass (software-decoded BGRA frames only).
-    static half4 dsWithLuma(float3 c) { return half4(half3(c), half(dsLuma(c))); }
+    static half4 dsWithLuma(float3 c, half3 scale) { return half4(half3(c) * scale, half(dsLuma(c))); }
     kernel void dsDering(texture2d<float, access::read> src [[texture(0)]],
                          texture2d<float, access::write> dst [[texture(1)]],
                          constant float4 &f [[buffer(0)]],
@@ -1116,8 +1283,9 @@ public final class MetalImagePipeline: @unchecked Sendable {
         int2 sz = int2(src.get_width(), src.get_height());
         if (int(gid.x) >= sz.x || int(gid.y) >= sz.y) return;
         int2 m = sz - 1;
-        half4 c = dsWithLuma(src.read(gid).rgb);
-        #define DS_TEX_FETCH(dx, dy) dsWithLuma(src.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), m))).rgb)
+        half3 scale = dsFilterScale(f);
+        half4 c = dsWithLuma(src.read(gid).rgb, scale);
+        #define DS_TEX_FETCH(dx, dy) dsWithLuma(src.read(uint2(clamp(int2(gid) + int2(dx, dy), int2(0), m))).rgb, scale)
         DS_FILTER_BODY(DS_TEX_FETCH)
         dst.write(float4(float3(filtered), 1.0), gid);
     }
@@ -1148,6 +1316,56 @@ public final class MetalImagePipeline: @unchecked Sendable {
         float w = strength * (1.0 - smoothstep(0.008, 0.04, diff)) * (1.0 - texture);
         float3 hc = clamp(h, mn, mx);
         dst.write(float4(mix(c, hc, w), 1.0), gid);
+    }
+
+    // ---- Edges: the direction of each edge (structure tensor, half size), then an average along it ----
+    kernel void dsEdgeMap(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::write> dst [[texture(1)]],
+                          sampler s [[sampler(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+        float2 px = 1.0 / float2(src.get_width(), src.get_height());
+        float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
+        float a = dsLuma(src.sample(s, uv + float2(-1, -1) * px).rgb), b = dsLuma(src.sample(s, uv + float2(1, -1) * px).rgb);
+        float c = dsLuma(src.sample(s, uv + float2(-1, 1) * px).rgb), d = dsLuma(src.sample(s, uv + float2(1, 1) * px).rgb);
+        float2 g = float2((b + d) - (a + c), (c + d) - (a + b)) * 0.5;
+        dst.write(float4(g.x * g.x, g.y * g.y, g.x * g.y, 0.0), gid);
+    }
+    kernel void dsEdges(texture2d<float, access::sample> src [[texture(0)]],
+                        texture2d<float, access::sample> map [[texture(1)]],
+                        texture2d<float, access::write> dst [[texture(2)]],
+                        constant float &amount [[buffer(0)]],
+                        sampler s [[sampler(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+        float2 px = 1.0 / float2(dst.get_width(), dst.get_height());
+        float2 uv = (float2(gid) + 0.5) * px;
+        float4 c = src.read(gid);
+        // The steps of a staircase must average out: directions are gathered over about ten pixels.
+        float2 mpx = 1.0 / float2(map.get_width(), map.get_height());
+        float3 t = map.sample(s, uv).xyz * 0.25;
+        t += (map.sample(s, uv + float2(1.2, 0) * mpx).xyz + map.sample(s, uv - float2(1.2, 0) * mpx).xyz
+            + map.sample(s, uv + float2(0, 1.2) * mpx).xyz + map.sample(s, uv - float2(0, 1.2) * mpx).xyz) * 0.125;
+        t += (map.sample(s, uv + float2(1.8, 1.8) * mpx).xyz + map.sample(s, uv - float2(1.8, 1.8) * mpx).xyz
+            + map.sample(s, uv + float2(1.8, -1.8) * mpx).xyz + map.sample(s, uv - float2(1.8, -1.8) * mpx).xyz) * 0.0625;
+        float gap = sqrt((t.x - t.y) * (t.x - t.y) + 4.0 * t.z * t.z), total = t.x + t.y;
+        // One clear direction only: corners, letters and foliage have several, and are left alone.
+        float one = smoothstep(0.55, 0.85, gap / max(total, 1e-6));
+        float strong = smoothstep(0.03, 0.09, sqrt(total));
+        float w = amount * one * strong;
+        if (w < 0.01) { dst.write(c, gid); return; }
+        // Across the edge, then along it.
+        float angle = 0.5 * atan2(2.0 * t.z, t.x - t.y);
+        float2 along = float2(-sin(angle), cos(angle));
+        // Exactly horizontal or vertical: no staircase to remove.
+        w *= smoothstep(0.02, 0.07, min(abs(along.x), abs(along.y)));
+        float3 sum = c.rgb;
+        float weight = 1.0;
+        const float share[4] = { 0.88, 0.61, 0.32, 0.14 };
+        for (int i = 0; i < 4; i++) {
+            float2 o = along * float(i + 1) * px;
+            sum += (src.sample(s, uv + o).rgb + src.sample(s, uv - o).rgb) * share[i];
+            weight += 2.0 * share[i];
+        }
+        dst.write(float4(mix(c.rgb, sum / weight, w), 1.0), gid);
     }
 
     // ---- Detail: texture and relief, at two scales, on the brightness only (colours keep their hue) ----
@@ -1464,25 +1682,7 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
     private var destinationPool: CVPixelBufferPool?
     private var transfer: VTPixelTransferSession?
     private let supportedFormats: Set<OSType>
-    /// Apple's model always answers, even when the two frames have nothing in common (it then melts one scene into
-    /// the other). This check of ours decides whether its frames can be shown.
-    private let check: MetalOpticalFlowFrameGenerator?
-    private let checkQueue = DispatchQueue(label: "com.nadhir.dualstream.framecheck", qos: .userInteractive)
-
-    /// Beyond the edges of the picture, the model reads zeros, which are green in video. With 1080 lines (it works on
-    /// 64-pixel blocks), a green line flickered along the bottom; along the top, when the camera looks up. It
-    /// refuses any other size close to 1080, so the lines at both edges come from our own engine.
-    private let bottomBand: EdgeBand?
-    private let topBand: EdgeBand?
-
-    /// Each field is written by one callback, and read once both are done.
-    private final class Verdict: @unchecked Sendable {
-        var sceneChanged = false
-        /// Our own version of the same frames, for the lines at the edges.
-        var bottom: [CVPixelBuffer] = []
-        var top: [CVPixelBuffer] = []
-        var failed = false
-    }
+    private let extras: AppleFrameExtras?
 
     init?(width: Int, height: Int, count: Int) {
         guard VTLowLatencyFrameInterpolationConfiguration.isSupported,
@@ -1495,9 +1695,7 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
         self.height = height
         self.count = count
         self.supportedFormats = Set(cfg.supportedPixelFormats)
-        self.check = MetalOpticalFlowFrameGenerator(width: width, height: height, count: count)
-        self.bottomBand = height % 64 == 0 ? nil : EdgeBand(width: width, height: height, count: count, isTop: false)
-        self.topBand = EdgeBand(width: width, height: height, count: count, isTop: true)
+        self.extras = AppleFrameExtras(width: width, height: height, count: count)
         CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, cfg.destinationPixelBufferAttributes as CFDictionary, &destinationPool)
         CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, cfg.sourcePixelBufferAttributes as CFDictionary, &sourcePool)
     }
@@ -1544,150 +1742,173 @@ final class AppleLowLatencyFrameGenerator: FrameGenerator {
         }
         // Same colour description as the game's frames, or they would be converted differently.
         for b in destBuffers { CVBufferPropagateAttachments(current, b) }
-        guard let check else {
-            processor.process(parameters: params) { _, error in completion(error == nil ? destBuffers : nil) }
+        let made = destBuffers
+        guard let extras else {
+            processor.process(parameters: params) { _, error in completion(error == nil ? made : nil) }
             return
         }
-        // Both at the same time: the check costs almost nothing on top of the model.
-        let both = DispatchGroup()
-        let verdict = Verdict()
-        both.enter()
-        check.isSceneChange(previous: previous, current: current) { verdict.sceneChanged = $0; both.leave() }
-        if let bottomBand {
-            both.enter()
-            bottomBand.generate(previous: previous, current: current) { verdict.bottom = $0; both.leave() }
-        }
-        if let topBand {
-            both.enter()
-            topBand.generate(previous: previous, current: current) { verdict.top = $0; both.leave() }
-        }
-        both.enter()
-        processor.process(parameters: params) { _, error in verdict.failed = error != nil; both.leave() }
-        both.notify(queue: checkQueue) {
-            if verdict.failed { completion(nil); return }
+        // Both at the same time, the slower first: the GPU has done its part long before the model answers.
+        let both = BothDone { modelWorked, seen in
+            if !modelWorked { completion(nil); return }
             // Scene change: nothing is made up, the old scene stays until the new one arrives.
-            if verdict.sceneChanged { completion([]); return }
-            let description = YCbCrDescription.of(current)
-            for (made, own) in zip(destBuffers, verdict.bottom) { EdgeBand.repair(made, with: own, isTop: false, description) }
-            for (made, own) in zip(destBuffers, verdict.top) { EdgeBand.repair(made, with: own, isTop: true, description) }
-            completion(destBuffers)
+            if seen?.sceneChanged == true { completion([]); return }
+            if let seen { extras.repair(made, seen) }
+            completion(made)
+        }
+        processor.process(parameters: params) { _, error in both.modelAnswered(error == nil) }
+        extras.look(previous: previous, current: current) { both.gpuAnswered($0) }
+    }
+
+    /// Runs its closure once, on the thread of the last of the two answers: no extra hop between queues.
+    private final class BothDone: @unchecked Sendable {
+        private let lock = NSLock()
+        private var model: Bool?
+        private var gpu: AppleFrameExtras.Seen??
+        private let then: (Bool, AppleFrameExtras.Seen?) -> Void
+
+        init(_ then: @escaping (Bool, AppleFrameExtras.Seen?) -> Void) { self.then = then }
+
+        func modelAnswered(_ worked: Bool) { answer { model = worked } }
+        func gpuAnswered(_ seen: AppleFrameExtras.Seen?) { answer { gpu = .some(seen) } }
+
+        private func answer(_ note: () -> Void) {
+            lock.lock()
+            note()
+            let (m, g) = (model, gpu)
+            lock.unlock()
+            if let m, let g { then(m, g) }
+        }
+    }
+}
+
+/// What our own engine adds to the frames of Apple's model, in one GPU job per game frame.
+///
+/// - The model always answers, even when the two frames have nothing in common (it then melts one scene into the
+///   other): this check decides whether its frames can be shown.
+/// - Beyond the edges of the picture, the model reads zeros, which are green in video. With 1080 lines (it works on
+///   64-pixel blocks), a green line flickered along the bottom; along the top, when the camera looks up. It refuses any
+///   other size close to 1080, so the lines at both edges come from our own engine.
+final class AppleFrameExtras: @unchecked Sendable {
+    struct Seen {
+        var sceneChanged = false
+        /// Which of the turning buffers holds our lines for these frames.
+        fileprivate var slot = 0
+    }
+
+    private let check: MetalOpticalFlowFrameGenerator
+    private let bands: [EdgeBand]
+    private let count: Int
+    private var turn = 0
+
+    init?(width: Int, height: Int, count: Int) {
+        // One set of shaders, one queue and one texture cache for all three.
+        guard let check = MetalOpticalFlowFrameGenerator(width: width, height: height, count: count) else { return nil }
+        self.check = check
+        self.count = count
+        var bands: [EdgeBand] = []
+        if height % 64 != 0, let bottom = EdgeBand(width: width, height: height, count: count, isTop: false, sharing: check) { bands.append(bottom) }
+        if let top = EdgeBand(width: width, height: height, count: count, isTop: true, sharing: check) { bands.append(top) }
+        self.bands = bands
+    }
+
+    /// Nil when the GPU could not do it: the model's frames are then shown as they are.
+    func look(previous: CVPixelBuffer, current: CVPixelBuffer, completion: @escaping (Seen?) -> Void) {
+        guard let cb = check.queue.makeCommandBuffer(),
+              var keep = check.encodeSceneCheck(previous: previous, current: current, commandBuffer: cb) else { completion(nil); return }
+        cb.label = "Around Apple's frames"
+        turn = (turn + 1) % EdgeBand.slots
+        let slot = turn
+        for band in bands { keep += band.encode(previous: previous, current: current, slot: slot, commandBuffer: cb) }
+        let hold = GPUHold(keep, owner: check.images), check = check
+        cb.addCompletedHandler { buffer in
+            _ = hold
+            completion(buffer.status == .completed ? Seen(sceneChanged: check.sceneChanged, slot: slot) : nil)
+        }
+        cb.commit()
+    }
+
+    /// Writes our lines over those of the model at both edges.
+    func repair(_ made: [CVPixelBuffer], _ seen: Seen) {
+        for (i, buffer) in made.enumerated() where i < count {
+            CVPixelBufferLockBaseAddress(buffer, [])
+            for band in bands { band.repair(buffer, index: i, slot: seen.slot) }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
         }
     }
 }
 
 /// The top or the bottom of the picture, interpolated by our own engine for the lines another engine gets wrong.
 /// It works on this part only: enough to follow what moves there, for a fraction of the time.
-private final class EdgeBand: @unchecked Sendable {
+private final class EdgeBand {
+    /// Lines the motion is searched in.
     private static let lines = 256
     private static let bottomLines = 32
     private static let topLines = 20
     /// The lines furthest from the edge, blended to hide the seam.
     private static let blendedLines = 12
+    /// A job given up for being late may still be read while the next one is written.
+    static let slots = 3
+
     private let engine: MetalOpticalFlowFrameGenerator
     private let width: Int
+    private let height: Int
     private let count: Int
     private let isTop: Bool
-    private var pool: CVPixelBufferPool?
-    /// The last band cut out: it is the "previous" one of the next call.
-    private var last: (source: CVPixelBuffer, band: CVPixelBuffer)?
+    /// Lines replaced at this edge.
+    private let repaired: Int
+    /// The band as made, then its brightness and its colours as a video frame stores them, ready to be copied.
+    private let targets: [MTLTexture]
+    private let results: [MTLBuffer]
+    /// False when the frame is in a format these lines cannot be written in, slot after slot.
+    private var usable = [Bool](repeating: false, count: EdgeBand.slots)
 
-    init?(width: Int, height: Int, count: Int, isTop: Bool) {
-        guard height > Self.lines, let engine = MetalOpticalFlowFrameGenerator(width: width, height: Self.lines, count: count) else { return nil }
+    init?(width: Int, height: Int, count: Int, isTop: Bool, sharing other: MetalOpticalFlowFrameGenerator) {
+        guard width % 2 == 0, height % 2 == 0, height > Self.lines,
+              let engine = MetalOpticalFlowFrameGenerator(width: width, height: Self.lines, count: count, sharing: other) else { return nil }
+        repaired = isTop ? Self.topLines : Self.bottomLines
+        engine.neededLines = isTop ? 0..<repaired : (Self.lines - repaired)..<Self.lines
+        engine.firstLine = isTop ? 0 : height - Self.lines
         self.engine = engine
         self.width = width
+        self.height = height
         self.count = count
         self.isTop = isTop
+        targets = (0..<count).compactMap { _ in engine.images.makeTexture(width: width, height: Self.lines, format: .bgra8Unorm, usage: [.shaderRead, .shaderWrite]) }
+        let size = width * repaired * 3 / 2 * count
+        results = (0..<Self.slots).compactMap { _ in engine.images.device.makeBuffer(length: size, options: .storageModeShared) }
+        guard targets.count == count, results.count == Self.slots else { return nil }
     }
 
-    /// The frames in between, for this band. Empty when they cannot be made.
-    func generate(previous: CVPixelBuffer, current: CVPixelBuffer, completion: @escaping ([CVPixelBuffer]) -> Void) {
-        guard let old = cut(from: previous), let new = cut(from: current) else { completion([]); return }
-        engine.generate(previous: old, current: new, count: count) { completion($0 ?? []) }
-    }
-
-    /// The lines of a decoded frame at this edge, as a picture of their own.
-    private func cut(from buffer: CVPixelBuffer) -> CVPixelBuffer? {
-        if let last, last.source === buffer { return last.band }
-        let format = CVPixelBufferGetPixelFormatType(buffer), planes = CVPixelBufferGetPlaneCount(buffer)
-        if pool == nil {
-            let attributes: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: format,
-                kCVPixelBufferWidthKey as String: width,
-                kCVPixelBufferHeightKey as String: Self.lines,
-                kCVPixelBufferMetalCompatibilityKey as String: true,
-                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
-            ]
-            CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &pool)
-        }
-        guard planes == 2, let pool else { return nil }
-        var cut: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &cut)
-        guard let cut, CVPixelBufferGetPixelFormatType(cut) == format else { return nil }
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
-        CVPixelBufferLockBaseAddress(cut, [])
-        defer {
-            CVPixelBufferUnlockBaseAddress(cut, [])
-            CVPixelBufferUnlockBaseAddress(buffer, .readOnly)
-        }
-        for plane in 0..<planes {
-            guard let from = CVPixelBufferGetBaseAddressOfPlane(buffer, plane), let to = CVPixelBufferGetBaseAddressOfPlane(cut, plane) else { return nil }
-            let fromRow = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane), toRow = CVPixelBufferGetBytesPerRowOfPlane(cut, plane)
-            let lines = CVPixelBufferGetHeightOfPlane(cut, plane), extra = CVPixelBufferGetHeightOfPlane(buffer, plane) - lines
-            guard extra >= 0 else { return nil }
-            let skipped = isTop ? 0 : extra
-            for y in 0..<lines { memcpy(to + y * toRow, from + (y + skipped) * fromRow, min(fromRow, toRow)) }
-        }
-        CVBufferPropagateAttachments(buffer, cut)
-        last = (buffer, cut)
-        return cut
-    }
-
-    /// Writes the lines of `own` (BGRA, the edge only) over those of `made` (8-bit 4:2:0).
-    static func repair(_ made: CVPixelBuffer, with own: CVPixelBuffer, isTop: Bool, _ description: YCbCrDescription) {
-        let format = CVPixelBufferGetPixelFormatType(made)
+    /// Adds the making of these lines to a GPU job. Returns what must stay alive until it is done.
+    func encode(previous: CVPixelBuffer, current: CVPixelBuffer, slot: Int, commandBuffer cb: MTLCommandBuffer) -> [AnyObject] {
+        let format = CVPixelBufferGetPixelFormatType(current)
+        usable[slot] = false
         guard format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-              CVPixelBufferGetPixelFormatType(own) == kCVPixelFormatType_32BGRA else { return }
-        let width = min(CVPixelBufferGetWidth(made), CVPixelBufferGetWidth(own)) & ~1, height = CVPixelBufferGetHeight(made) & ~1
-        let extra = CVPixelBufferGetHeight(made) - CVPixelBufferGetHeight(own), repairedLines = isTop ? topLines : bottomLines
-        guard extra >= 0, height > repairedLines, CVPixelBufferGetHeight(own) >= repairedLines + 2 else { return }
-        let skipped = isTop ? 0 : extra
-        CVPixelBufferLockBaseAddress(own, .readOnly)
-        CVPixelBufferLockBaseAddress(made, [])
-        defer {
-            CVPixelBufferUnlockBaseAddress(made, [])
-            CVPixelBufferUnlockBaseAddress(own, .readOnly)
-        }
-        guard let rgb = CVPixelBufferGetBaseAddress(own)?.assumingMemoryBound(to: UInt8.self),
+              let keep = engine.encodeBetween(previous: previous, current: current, into: targets, commandBuffer: cb) else { return [] }
+        // The conversion our engine applied, the other way round.
+        let matrix = YCbCrDescription.of(current).shaderParams.matrix
+        let kr = 1 - matrix.x / 2, kb = 1 - matrix.w / 2, full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        usable[slot] = engine.encodeVideoLines(targets, first: isTop ? 0 : Self.lines - repaired, lines: repaired, into: results[slot],
+                                               weights: SIMD4(kr, 1 - kr - kb, kb, 0), toBlue: matrix.w, toRed: matrix.x, fullRange: full, commandBuffer: cb)
+        return keep
+    }
+
+    /// `made` is locked by the caller.
+    func repair(_ made: CVPixelBuffer, index: Int, slot: Int) {
+        guard usable[slot], CVPixelBufferGetPlaneCount(made) == 2, CVPixelBufferGetWidth(made) >= width, CVPixelBufferGetHeight(made) >= height,
               let luma = CVPixelBufferGetBaseAddressOfPlane(made, 0)?.assumingMemoryBound(to: UInt8.self),
               let chroma = CVPixelBufferGetBaseAddressOfPlane(made, 1)?.assumingMemoryBound(to: UInt8.self) else { return }
-        let rgbRow = CVPixelBufferGetBytesPerRow(own), lumaRow = CVPixelBufferGetBytesPerRowOfPlane(made, 0), chromaRow = CVPixelBufferGetBytesPerRowOfPlane(made, 1)
-        // The conversion our engine applied, the other way round.
-        let toBlue = description.shaderParams.matrix.w, toRed = description.shaderParams.matrix.x
-        let kr = 1 - toRed / 2, kb = 1 - toBlue / 2, kg = 1 - kr - kb
-        let full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-        let lumaOffset: Float = full ? 0 : 16, lumaRange: Float = full ? 1 : 219 / 255, chromaRange: Float = full ? 1 : 224 / 255
-        let first = isTop ? 0 : height - repairedLines
-        for y in stride(from: first, to: first + repairedLines, by: 2) {
-            let inside = isTop ? repairedLines - 1 - y : y - first + 1
-            let share = min(1, Float(inside) / Float(blendedLines))
-            let uv = chroma + (y / 2) * chromaRow
-            for x in stride(from: 0, to: width, by: 2) {
-                var blue: Float = 0, red: Float = 0, light: Float = 0
-                for line in 0..<2 {
-                    let from = rgb + (y + line - skipped) * rgbRow + x * 4, to = luma + (y + line) * lumaRow + x
-                    for column in 0..<2 {
-                        let b = Float(from[column * 4]), g = Float(from[column * 4 + 1]), r = Float(from[column * 4 + 2])
-                        let l = kr * r + kg * g + kb * b
-                        blue += b; red += r; light += l
-                        let value = lumaOffset + l * lumaRange, old = Float(to[column])
-                        to[column] = UInt8(max(0, min(255, old + (value - old) * share + 0.5)))
-                    }
-                }
-                let cb = 128 + (blue - light) / 4 / toBlue * chromaRange, cr = 128 + (red - light) / 4 / toRed * chromaRange
-                let oldBlue = Float(uv[x]), oldRed = Float(uv[x + 1])
-                uv[x] = UInt8(max(0, min(255, oldBlue + (cb - oldBlue) * share + 0.5)))
-                uv[x + 1] = UInt8(max(0, min(255, oldRed + (cr - oldRed) * share + 0.5)))
-            }
+        let lumaRow = CVPixelBufferGetBytesPerRowOfPlane(made, 0), chromaRow = CVPixelBufferGetBytesPerRowOfPlane(made, 1)
+        let own = results[slot].contents().assumingMemoryBound(to: UInt8.self) + index * width * repaired * 3 / 2
+        let first = isTop ? 0 : CVPixelBufferGetHeight(made) - repaired
+        for pair in stride(from: 0, to: repaired, by: 2) {
+            // 256 = our line alone. The seam is hidden over the lines furthest from the edge.
+            let inside = isTop ? repaired - 1 - pair : pair + 1
+            let share = Int32(min(256, (Float(inside) / Float(Self.blendedLines) * 256).rounded()))
+            let y = first + pair
+            ds_blend_bytes(luma + y * lumaRow, own + pair * width, width, share)
+            ds_blend_bytes(luma + (y + 1) * lumaRow, own + (pair + 1) * width, width, share)
+            ds_blend_bytes(chroma + (y / 2) * chromaRow, own + (repaired + pair / 2) * width, width, share)
         }
     }
 }
@@ -1728,6 +1949,7 @@ public struct PresenterDiagnostics: Sendable {
     public var generatedFPS: Double = 0
     /// Frames dropped by the jitter buffer since the session started (too late, or superseded by newer content).
     public var droppedFrames = 0
+    var losses = PictureLosses()
     /// Game frames decoded since the session started.
     public var decodedFrames = 0
     /// GPU time of one presented frame (conversion, filters, upscaling, draw), smoothed.
@@ -1782,6 +2004,34 @@ public struct PresenterDiagnostics: Sendable {
     public var predictionsWithheld = 0
 }
 
+/// Why pictures were thrown away, for the report at the end of a session.
+struct PictureLosses: Equatable, Sendable {
+    /// The refresh before went by without being handled: two pictures were due at the next one.
+    var missedRefresh = 0
+    /// Pictures started to take one more or one fewer refresh to be seen.
+    var screenDelay = 0
+    /// Two pictures due at the same refresh, for another reason.
+    var sameRefresh = 0
+    /// A newer picture was already there.
+    var overtaken = 0
+
+    var missedRefreshes = 0
+    var drains = 0
+    /// Waits of more than 5 ms for a free surface to draw in, and the longest.
+    var slowSurfaces = 0
+    var longestSurfaceMs = 0.0
+    /// Refreshes whose work started more than 3 ms late, and the worst.
+    var lateWakes = 0
+    var worstWakeMs = 0.0
+
+    var logLine: String {
+        "Images jetées : rafraîchissement manqué \(missedRefresh), délai d'écran changé \(screenDelay), même rafraîchissement \(sameRefresh), doublées \(overtaken)"
+            + " • rafraîchissements manqués \(missedRefreshes), laissés exprès \(drains)"
+            + String(format: " • surface attendue plus de 5 ms %d fois (au pire %.0f ms), réveils tardifs %d (au pire %.0f ms)",
+                     slowSurfaces, longestSurfaceMs, lateWakes, worstWakeMs)
+    }
+}
+
 // MARK: - Frame pacing
 
 /// Schedules frames on a smoothed source clock plus an adaptive playout delay, so that every frame lands
@@ -1814,6 +2064,17 @@ struct FramePacer<Payload> {
     static var marginWindow: Int { 600 }
     private var groupsSinceReset = 0
     private var groupsSinceEvaluation = 0
+    /// Groups that came too late one after the other, and the smallest delay that would have saved them all.
+    private var lateStreak = 0
+    private var streakShortfall: CFTimeInterval = .infinity
+    /// Groups left before a delay raised at once may come down again.
+    private var holdBeforeLowering = 0
+    /// Part of the delay raised at once that the clock has not taken over yet (see `slot`).
+    private var borrowed: CFTimeInterval = 0
+    /// One late group is a hiccup, and costs a picture. Two in a row: the stream now comes later.
+    private static var lateStreakLimit: Int { 2 }
+    /// 5 s at 30 FPS: a connection that slipped once often does it again shortly after.
+    private static var holdLength: Int { 150 }
 
     init(nominalInterval: CFTimeInterval) {
         self.nominalInterval = nominalInterval
@@ -1827,6 +2088,10 @@ struct FramePacer<Payload> {
         margins.removeAll()
         groupsSinceReset = 0
         groupsSinceEvaluation = 0
+        lateStreak = 0
+        streakShortfall = .infinity
+        holdBeforeLowering = 0
+        borrowed = 0
     }
 
     /// Jitter-buffer limits for the chosen latency / smoothness settings.
@@ -1836,9 +2101,26 @@ struct FramePacer<Payload> {
             maxDelay = MetalVideoPresenter.lowLatencyMaxDelay(nominalInterval: nominalInterval)
         } else {
             coverage = strongPacing ? 0.99 : 0.97
-            maxDelay = 0.12
+            // "Très stable" only: a real connection slips by up to 80 ms on top of the time to generate a frame.
+            maxDelay = strongPacing ? 0.15 : 0.12
         }
     }
+
+    /// Pictures now have to leave `change` sooner before they are seen (later when negative): the window takes one more
+    /// refresh to show them. Known at once, rather than learnt from the frames that miss their refresh: for a second,
+    /// every other picture was lost.
+    mutating func leadChanged(by change: CFTimeInterval) {
+        guard change != 0 else { return }
+        leadTime = max(0, leadTime + change)
+        if margins.count >= Self.minimumMargins {
+            for i in margins.indices { margins[i] -= change }
+            groupsSinceEvaluation = Self.evaluationInterval
+        } else if change > 0 {
+            delay = min(maxDelay, delay + change)
+        }
+    }
+    private static var minimumMargins: Int { 45 }
+    private static var evaluationInterval: Int { 30 }
 
     /// First presentation time at or after `t`.
     private func vsync(after t: CFTimeInterval) -> CFTimeInterval {
@@ -1862,10 +2144,37 @@ struct FramePacer<Payload> {
             slot = max(arrival, last + 0.001)
         } else {
             // Slow phase-locked loop: follows the console clock, ignores network jitter.
-            slot += max(-0.001, min(0.001, error * 0.03))
+            let correction = max(-0.001, min(0.001, error * 0.03))
+            slot += correction
+            // The clock is catching up with a slip the delay already covers: counted twice, it is only latency.
+            let back = min(borrowed, max(0, correction))
+            borrowed -= back
+            delay -= back
         }
         lastSlot = slot
         return (last, slot)
+    }
+
+    /// When the connection slips, every group comes late until the smoothed clock has followed (1 ms per frame): one
+    /// picture in two was lost for up to a second or two. The delay takes the whole step at once instead.
+    private mutating func catchUp(margin: CFTimeInterval) {
+        guard margin < 0 else {
+            lateStreak = 0
+            streakShortfall = .infinity
+            return
+        }
+        lateStreak += 1
+        streakShortfall = min(streakShortfall, -margin)
+        guard lateStreak >= Self.lateStreakLimit else { return }
+        let step = ((streakShortfall + 0.001) / refreshPeriod).rounded(.up) * refreshPeriod
+        let change = min(step, maxDelay - delay)
+        lateStreak = 0
+        streakShortfall = .infinity
+        guard change > 0 else { return }
+        delay += change
+        borrowed += change
+        for i in margins.indices { margins[i] += change }
+        holdBeforeLowering = Self.holdLength
     }
 
     /// Adds frames in order: generated ones evenly spread over (previous, current), the source frame at `current`.
@@ -1886,7 +2195,9 @@ struct FramePacer<Payload> {
             margins.append(margin)
             if margins.count > Self.marginWindow { margins.removeFirst(margins.count - Self.marginWindow) }
             groupsSinceEvaluation += 1
-            if margins.count >= 45, groupsSinceEvaluation >= 30 {
+            holdBeforeLowering = max(0, holdBeforeLowering - 1)
+            catchUp(margin: margin)
+            if margins.count >= Self.minimumMargins, groupsSinceEvaluation >= Self.evaluationInterval {
                 groupsSinceEvaluation = 0
                 // Cover `coverage` of groups: the rest costs one repeated frame, not permanent latency.
                 let sorted = margins.sorted()
@@ -1897,13 +2208,14 @@ struct FramePacer<Payload> {
                     // pulls them back to the middle and the frames hop from one refresh to the other.
                     let step = ((0.001 - low) / refreshPeriod).rounded(.up) * refreshPeriod
                     change = delay + step <= maxDelay ? step : max(0, min(maxDelay, delay + (0.001 - low)) - delay)
-                } else if low > refreshPeriod + 0.002 {
+                } else if low > refreshPeriod + 0.002, holdBeforeLowering == 0 {
                     // Whole refreshes to spare: show everything that many refreshes earlier, at once.
                     let spare = ((low - 0.002) / refreshPeriod).rounded(.down) * refreshPeriod
                     change = max(0.001, delay - spare) - delay
                 }
                 if change != 0 {
                     delay += change
+                    if change < 0 { borrowed = max(0, borrowed + change) }
                     // Past groups would have had the same shift: keep the window consistent.
                     for i in margins.indices { margins[i] += change }
                 }
@@ -2050,6 +2362,8 @@ struct PredictionController {
 struct FrameGenerationGovernor {
     private(set) var emaTime: CFTimeInterval = 0
     private(set) var samples = 0
+    /// Since the start of the stream, pauses included.
+    private(set) var total = 0
     private(set) var pausedUntil: CFTimeInterval = 0
     private(set) var multiplierCap = Int.max
     private(set) var pauses = 0
@@ -2075,7 +2389,10 @@ struct FrameGenerationGovernor {
             pausedUntil = 0
             emaTime = 0; samples = 0; produced = 0; shown = 0
         }
-        if samples >= 8 && emaTime > Self.budget(interval: interval, lowLatency: lowLatency) {
+        // The first second and a half is slower (the model, the GPU and the video decoder all start at once): just over
+        // the budget there is no reason to stop. It used to remove the added pictures for five seconds.
+        let settled = lowLatency || total >= 45 || emaTime > interval * 1.3
+        if samples >= 8 && settled && emaTime > Self.budget(interval: interval, lowLatency: lowLatency) {
             if m > 2 {
                 multiplierCap = m - 1
                 m -= 1
@@ -2098,14 +2415,20 @@ struct FrameGenerationGovernor {
     }
 
     private mutating func pause(now: CFTimeInterval) {
-        pauses += 1
-        pausedUntil = now + min(60, 5 * pow(2, Double(pauses - 1)))
+        if total < 45 {
+            // Right after the first launch, macOS is still loading the model: a short break, which does not count.
+            pausedUntil = now + 1
+        } else {
+            pauses += 1
+            pausedUntil = now + min(60, 5 * pow(2, Double(pauses - 1)))
+        }
         emaTime = 0; samples = 0; produced = 0; shown = 0
     }
 
     mutating func recordTime(_ t: CFTimeInterval) {
         // The first runs include model warm-up (much slower): don't judge speed on them.
         samples += 1
+        total += 1
         if samples > 3 {
             emaTime = emaTime == 0 ? t : emaTime * 0.8 + t * 0.2
         }
@@ -2150,12 +2473,17 @@ struct PresentationScheduler {
     private(set) var probing = false
     private var onTimeStreak = 0
     private var cleanSinceFloor = 0
-    private var lateStreakAtMax = 0
+    /// Grows with each late picture rendered as early as possible, shrinks with each one on time: it only builds up
+    /// when more than a quarter are late.
+    private var latenessAtMax = 0
+    private static let latePictureWeight = 3
     private var warmup = 30
     private var cleanSinceProbe = 0
     private(set) var probeInterval = PresentationScheduler.firstProbeInterval
     private var probeSeen = 0
     private var probeHits = 0
+    /// Interval of the next probes once a sooner refresh adopted was lost again: going back and forth is seen, each time.
+    private var intervalAfterLoss = PresentationScheduler.firstProbeInterval
 
     static let minimumLead: CFTimeInterval = 0.0015
     static let stepDown: CFTimeInterval = 0.0005
@@ -2239,17 +2567,20 @@ struct PresentationScheduler {
             if leadUsed >= maxLead - 0.0005 {
                 // Even rendering right after the callback misses that refresh (the window changed path):
                 // ask for the later refresh instead of calling every picture late (probes ask again later).
-                lateStreakAtMax += 1
-                if lateStreakAtMax == 20 || lateStreakAtMax == 40 { drainRequested = true }
-                if lateStreakAtMax >= 60, targetOffset < Self.maxOffset {
+                // Not only when all are late: one in two is worse to look at, the delay changing with every picture.
+                let before = latenessAtMax
+                latenessAtMax += Self.latePictureWeight
+                if [20, 40].contains(where: { before < $0 * Self.latePictureWeight && latenessAtMax >= $0 * Self.latePictureWeight }) { drainRequested = true }
+                if latenessAtMax >= 60 * Self.latePictureWeight, targetOffset < Self.maxOffset {
                     targetOffset += 1
-                    lateStreakAtMax = 0
-                    probeInterval = Self.firstProbeInterval
+                    latenessAtMax = 0
+                    probeInterval = intervalAfterLoss
+                    intervalAfterLoss = min(Self.maxProbeInterval, intervalAfterLoss * 4)
                 }
             }
             return true
         }
-        lateStreakAtMax = 0
+        latenessAtMax = max(0, latenessAtMax - 1)
         onTimeStreak += 1
         cleanSinceFloor += 1
         cleanSinceProbe += 1
@@ -2376,6 +2707,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     /// same frame (resize, repeated refresh) reuses it instead of running the GPU chain again.
     private var processedBuffer: CVPixelBuffer?
     private var processedTexture: MTLTexture?
+    private var processedIsSource = false
     private var processedSettings: FrameEnhancementSettings?
     private var processedTarget: (Int, Int) = (0, 0)
     private var diagnosticsState = PresenterDiagnostics()
@@ -2396,6 +2728,12 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     let latencyProbe = LatencyProbe()
     /// Time between the pictures on screen, for the performance dashboard.
     let frameTimeLog = FrameTimeLog()
+    /// Refresh after the display link's target the pictures were last chosen for (nil: none yet).
+    private var glassOffset: Int?
+    private var losses = PictureLosses()
+    /// What a picture lost at this refresh is put down to.
+    private var lossCause: WritableKeyPath<PictureLosses, Int> = \.sameRefresh
+    private var drained = false
     private var needsRedraw = false
     private var lastTarget: CFTimeInterval = 0
 
@@ -2587,6 +2925,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         pipeline.resetTemporalHistory()
         os_unfair_lock_lock(lock)
         pacer.reset()
+        losses = PictureLosses()
         pacer.nominalInterval = 1.0 / Double(max(_streamFPS, 1))
         lastShown = nil
         emaGPUms = 0
@@ -2674,6 +3013,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         let linkObject = link.object
         os_unfair_lock_lock(lock)
         scheduler = PresentationScheduler(period: pacer.refreshPeriod)
+        glassOffset = nil
         lastTarget = 0
         displayLink = link
         linkProxy = proxy
@@ -2690,6 +3030,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             os_unfair_lock_unlock(self.lock)
             guard isCurrentLink else { return }
 
+            Self.askForRealTime(refresh: self.diagnostics.refreshPeriodMs / 1000)
             link.add(.current)
             while !Thread.current.isCancelled {
                 let ran = RunLoop.current.run(mode: .default, before: .distantFuture)
@@ -2702,6 +3043,25 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         linkThread = thread
         os_unfair_lock_unlock(lock)
         thread.start()
+    }
+
+    /// Real-time scheduling for the thread that draws, as audio threads have: it works a few milliseconds at every
+    /// refresh, and woken up late it misses that refresh. A high priority alone does not prevent it.
+    @discardableResult
+    static func askForRealTime(refresh: CFTimeInterval) -> Bool {
+        var base = mach_timebase_info_data_t()
+        guard mach_timebase_info(&base) == KERN_SUCCESS, base.numer > 0 else { return false }
+        let period = refresh > 0.003 && refresh < 0.1 ? refresh : 1.0 / 60
+        func ticks(_ seconds: Double) -> UInt32 { UInt32(seconds * 1e9 * Double(base.denom) / Double(base.numer)) }
+        var policy = thread_time_constraint_policy_data_t(period: ticks(period), computation: ticks(period * 0.15),
+                                                          constraint: ticks(period * 0.5), preemptible: 1)
+        let size = MemoryLayout<thread_time_constraint_policy_data_t>.size / MemoryLayout<integer_t>.size
+        let thread = pthread_mach_thread_np(pthread_self())
+        return withUnsafeMutablePointer(to: &policy) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: size) {
+                thread_policy_set(thread, thread_policy_flavor_t(THREAD_TIME_CONSTRAINT_POLICY), $0, mach_msg_type_number_t(size))
+            }
+        } == KERN_SUCCESS
     }
 
     private func updateDisplayLinkRate() {
@@ -2719,8 +3079,11 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     /// picks the newest due picture, renders it and presents it for the refresh it can still reach.
     fileprivate func vsyncTick(timestamp: CFTimeInterval, target linkTarget: CFTimeInterval) {
         os_unfair_lock_lock(lock)
+        var missed = 0
         if lastTarget > 0 {
             let d = linkTarget - lastTarget
+            missed = max(0, Int((d / pacer.refreshPeriod).rounded()) - 1)
+            losses.missedRefreshes += missed
             // Ignore skipped callbacks (2+ refreshes) when measuring the refresh period.
             if d > 0.003 && d < pacer.refreshPeriod * 1.5 {
                 pacer.refreshPeriod = pacer.refreshPeriod * 0.95 + d * 0.05
@@ -2735,11 +3098,22 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         let leadUsed = Self.forcedLead ?? scheduler.lead
         if scheduler.takeDrainRequest() {
             // Leave this refresh without a new picture: drains a standing queue (see the scheduler).
+            losses.drains += 1
+            drained = true
             os_unfair_lock_unlock(lock)
             return
         }
         let offsetAsked = scheduler.expectedOffset
-        let glass = linkTarget + Double(offsetAsked) * scheduler.period
+        lossCause = missed > 0 || drained ? \.missedRefresh : \.sameRefresh
+        drained = false
+        // While a sooner refresh is tried, pictures are still chosen for the usual one: most tries fail, and changing
+        // the choice repeated a picture at the start and lost one at the end.
+        if let known = glassOffset, known != scheduler.targetOffset {
+            pacer.leadChanged(by: Double(scheduler.targetOffset - known) * scheduler.period)
+            lossCause = \.screenDelay
+        }
+        glassOffset = scheduler.targetOffset
+        let glass = linkTarget + Double(scheduler.targetOffset) * scheduler.period
         let presentAt = linkTarget + Double(scheduler.requestOffset) * scheduler.period
         os_unfair_lock_unlock(lock)
 
@@ -2747,8 +3121,9 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         let wake = linkTarget - leadUsed
         let wait = wake - CACurrentMediaTime()
         if wait > 0.0002 { Thread.sleep(forTimeInterval: wait) }
+        let lateBy = CACurrentMediaTime() - wake
 
-        presentNext(glass: glass, presentAt: presentAt, drawable: { [weak self] in self?.currentLayer?.nextDrawable() }) { [weak self] presentedTime in
+        presentNext(glass: glass, presentAt: presentAt, lateBy: lateBy, drawable: { [weak self] in self?.currentLayer?.nextDrawable() }) { [weak self] presentedTime in
             guard let self else { return }
             // Lock held by the caller.
             self.scheduler.record(presentedTime: presentedTime, linkTarget: linkTarget, leadUsed: leadUsed, gpuTime: self.emaGPUms / 1000,
@@ -2780,14 +3155,20 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     /// Picks the newest picture due at `glass` (the refresh the render can still reach), renders and presents it.
     /// `presentAt` is the time given to the system (nil = as soon as possible).
     /// `feedback` gets the time it actually reached the screen (called with the lock held).
-    private func presentNext(glass: CFTimeInterval, presentAt: CFTimeInterval?, drawable getDrawable: () -> CAMetalDrawable?,
+    private func presentNext(glass: CFTimeInterval, presentAt: CFTimeInterval?, lateBy: CFTimeInterval = 0, drawable getDrawable: () -> CAMetalDrawable?,
                              feedback: ((CFTimeInterval) -> Void)?) {
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(lock)
         pacer.vsyncReference = glass
         let lead = max(0, glass - now)
         pacer.leadTime = lead > pacer.leadTime ? lead : pacer.leadTime * 0.98 + lead * 0.02
+        let droppedBefore = pacer.droppedFrames
         var chosen = pacer.select(target: glass)
+        losses[keyPath: lossCause] += pacer.droppedFrames - droppedBefore
+        if lateBy > 0.003 {
+            losses.lateWakes += 1
+            losses.worstWakeMs = max(losses.worstWakeMs, lateBy * 1000)
+        }
         let fresh = chosen != nil
         if let c = chosen, !c.isSource { governor.recordShown() }
         if chosen == nil && needsRedraw { chosen = lastShown }
@@ -2798,7 +3179,17 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         let roomy = !metalFXTooSlow
         os_unfair_lock_unlock(lock)
 
-        guard let frame = chosen, let drawable = getDrawable() else { return }
+        guard let frame = chosen else { return }
+        let asked = CACurrentMediaTime()
+        let surface = getDrawable()
+        let waited = (CACurrentMediaTime() - asked) * 1000
+        if waited > 5 {
+            os_unfair_lock_lock(lock)
+            losses.slowSurfaces += 1
+            losses.longestSurfaceMs = max(losses.longestSurfaceMs, waited)
+            os_unfair_lock_unlock(lock)
+        }
+        guard let drawable = surface else { return }
         let measureLatency = fresh && frame.isSource
         let receivedAt = frame.receivedAt
         if measureLatency {
@@ -2865,9 +3256,11 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         var processedNow = false
         let pb = paced.pixelBuffer
 
-        if pb === processedBuffer, let cached = processedTexture,
-           processedSettings == s, processedTarget == targetSize {
-            // Same frame shown again (resize, repeated refresh): no conversion / filtering / upscaling.
+        if let cached = processedTexture, let last = processedBuffer, processedSettings == s, processedTarget == targetSize,
+           pb === last || (paced.isSource && processedIsSource && !(s.temporalDenoise && s.frameGeneration == .off) && StillPicture.same(last, pb)) {
+            // Same frame shown again (resize, repeated refresh) or sent again (paused game, menu, 30 FPS game in a
+            // 60 FPS stream): no conversion / filtering / upscaling.
+            processedBuffer = pb
             display = cached
             sourceSize = paced.streamSize ?? (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb))
             keep = [pb]
@@ -2887,6 +3280,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             display = processed
             processedNow = true
             processedBuffer = pb
+            processedIsSource = paced.isSource
             processedTexture = display
             processedSettings = s
             processedTarget = targetSize
@@ -2904,12 +3298,14 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         if paced.streamSize != nil {
             upscalerName = display.width > CVPixelBufferGetWidth(pb) ? L("IA Apple") + " + FSR 1" : L("IA Apple")
         } else if upscaled {
-            upscalerName = s.upscaler == .off ? L("bicubique") : (s.upscaler.enlarger(afterNetwork: false) != .metalFXSpatial || !pipeline.supportsMetalFXSpatial ? "FSR 1" : "MetalFX")
+            upscalerName = s.upscaler == .off ? L("bicubique") : s.upscaler == .dualStream ? L("IA DualStream") : (s.upscaler.enlarger(afterNetwork: false) != .metalFXSpatial || !pipeline.supportsMetalFXSpatial ? "FSR 1" : "MetalFX")
         } else {
             upscalerName = viewport.width > Double(renderSize.0) + 0.5 ? L("bicubique") : L("aucun")
         }
+        let hold = GPUHold(keep, owner: pipeline)
+        keep = []
         cb.addCompletedHandler { [weak self] buffer in
-            _ = keep
+            _ = hold
             guard let self, buffer.status == .completed else { return }
             let ms = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
             drawnAt?.value = buffer.gpuEndTime
@@ -2961,6 +3357,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         d.sourcePresentedFPS = _sourcePresentedFPS
         d.generatedFPS = _generatedFPS
         d.droppedFrames = pacer.droppedFrames
+        d.losses = losses
         d.decodedFrames = decodedFrames
         d.gpuMs = emaGPUms
         d.latencyMs = emaLatencyMs
@@ -3060,7 +3457,8 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         generationQueue.async { [weak self] in
             guard let self else { return }
             var interpolated: [CVPixelBuffer] = []
-            if shouldGenerate, let previous,
+            // Nothing moves: the frames in between would be the one already on screen.
+            if shouldGenerate, let previous, !StillPicture.nothingBetween(previous, pixelBuffer),
                let gen = self.generator(for: mode, width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer), count: multiplier - 1) {
                 let startedAt = CACurrentMediaTime()
                 let box = GenerationResult()
@@ -3093,7 +3491,9 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
             self.interpolationJobs -= 1
             if jobEpoch == self.epoch {
                 self.governor.recordProduced(interpolated.count)
+                let droppedBefore = self.pacer.droppedFrames
                 self.pacer.enqueue(paced, previous: previousSlot, current: currentSlot, now: CACurrentMediaTime())
+                self.losses.overtaken += self.pacer.droppedFrames - droppedBefore
             }
             os_unfair_lock_unlock(self.lock)
         }
@@ -3126,7 +3526,7 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
         generationQueue.async { [weak self] in
             guard let self else { return }
             var predicted: [CVPixelBuffer] = []
-            if let gen = self.generator(for: .motionPredict, width: CVPixelBufferGetWidth(pixelBuffer),
+            if !StillPicture.nothingBetween(previous, pixelBuffer), let gen = self.generator(for: .motionPredict, width: CVPixelBufferGetWidth(pixelBuffer),
                                         height: CVPixelBufferGetHeight(pixelBuffer), count: multiplier - 1) as? MetalOpticalFlowFrameGenerator {
                 gen.predictionStrength = Float(strength)
                 gen.emitFrames = show
@@ -3280,6 +3680,40 @@ public final class MetalVideoPresenter: NSObject, @unchecked Sendable {
     }
 }
 
+/// Two decoded frames that show the same thing: a paused game, a menu, a loading screen, a 30 FPS game sent twice.
+/// While the game moves, one line in the middle of the picture is enough to know it: the answer costs next to nothing.
+enum StillPicture {
+    /// The very same picture.
+    static func same(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Bool { match(a, b, tolerance: 0) }
+
+    /// One level apart at most, everywhere: there is no value in between, so no picture to make between the two.
+    static func nothingBetween(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> Bool { match(a, b, tolerance: 1) }
+
+    private static func match(_ a: CVPixelBuffer, _ b: CVPixelBuffer, tolerance: UInt8) -> Bool {
+        let format = CVPixelBufferGetPixelFormatType(a), planes = CVPixelBufferGetPlaneCount(a)
+        guard a !== b else { return true }
+        guard planes > 0, format == CVPixelBufferGetPixelFormatType(b), planes == CVPixelBufferGetPlaneCount(b),
+              CVPixelBufferGetWidth(a) == CVPixelBufferGetWidth(b), CVPixelBufferGetHeight(a) == CVPixelBufferGetHeight(b) else { return false }
+        let eightBit = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        // Two bytes per value otherwise: a byte says nothing by itself, only equality does.
+        let tolerance = eightBit ? tolerance : 0
+        guard CVPixelBufferLockBaseAddress(a, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(a, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(b, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        func lines(_ plane: Int, _ range: Range<Int>) -> Bool {
+            guard let p = CVPixelBufferGetBaseAddressOfPlane(a, plane), let q = CVPixelBufferGetBaseAddressOfPlane(b, plane) else { return false }
+            let pRow = CVPixelBufferGetBytesPerRowOfPlane(a, plane), qRow = CVPixelBufferGetBytesPerRowOfPlane(b, plane)
+            let used = CVPixelBufferGetWidthOfPlane(a, plane) * (plane == 0 ? 1 : 2) * (eightBit ? 1 : 2)
+            guard used <= pRow, used <= qRow else { return false }
+            return range.allSatisfy { ds_bytes_match(p + $0 * pRow, q + $0 * qRow, used, tolerance) }
+        }
+        let middle = CVPixelBufferGetHeightOfPlane(a, 0) / 2
+        guard lines(0, middle..<middle + 1), YCbCrDescription.of(a) == YCbCrDescription.of(b) else { return false }
+        return (0..<planes).allSatisfy { lines($0, 0..<CVPixelBufferGetHeightOfPlane(a, $0)) }
+    }
+}
+
 /// Result slot shared between a generation job and the generator's completion callback.
 private final class GenerationResult: @unchecked Sendable {
     private let semaphore = DispatchSemaphore(value: 0)
@@ -3316,15 +3750,42 @@ private final class GenerationResult: @unchecked Sendable {
 /// 4. per-pixel motion-compensated blend, resampled with a sharp filter. Parts entering or leaving the screen come
 ///    from the one frame that shows them; across a scene change the old scene is repeated, never mixed.
 final class MetalOpticalFlowFrameGenerator: FrameGenerator {
-    private let images: MetalImagePipeline
-    private let device: MTLDevice
-    private let queue: MTLCommandQueue
-    private let lumaPipeline: MTLComputePipelineState
-    private let downPipeline: MTLComputePipelineState
-    private let searchPipeline: MTLComputePipelineState
-    private let compositePipeline: MTLComputePipelineState
-    private let cleanPipeline: MTLComputePipelineState
-    private let agreePipeline: MTLComputePipelineState
+    /// What several engines can share: the shaders, a queue and a texture cache.
+    private struct Shared {
+        let images: MetalImagePipeline
+        let queue: MTLCommandQueue
+        let luma, brightness, down, search, composite, clean, agree, globalCost, globalPick, sceneCut, predict, error, videoLines: MTLComputePipelineState
+
+        init?() {
+            guard let images = MetalImagePipeline(), let queue = images.device.makeCommandQueue(),
+                  var library = try? images.device.makeLibrary(source: MetalOpticalFlowFrameGenerator.shaderSource, options: nil) else { return nil }
+            let device = images.device
+            // The block search runs on 32-lane SIMD groups, the size Apple GPUs have. Intel and AMD GPUs have other
+            // sizes: the same search then shares its results through threadgroup memory.
+            let width32 = library.makeFunction(name: "dsFlowSearch")
+                .flatMap { try? device.makeComputePipelineState(function: $0) }?.threadExecutionWidth == 32
+            if !width32 || MetalOpticalFlowFrameGenerator.forcePortableSearch {
+                let options = MTLCompileOptions()
+                options.preprocessorMacros = ["DS_PORTABLE_SEARCH": NSNumber(value: 1)]
+                guard let portable = try? device.makeLibrary(source: MetalOpticalFlowFrameGenerator.shaderSource, options: options) else { return nil }
+                library = portable
+            }
+            func make(_ name: String) -> MTLComputePipelineState? {
+                library.makeFunction(name: name).flatMap { try? device.makeComputePipelineState(function: $0) }
+            }
+            guard let luma = make("dsFlowLumaFromRGB"), let brightness = make("dsFlowLumaFromPlane"), let down = make("dsFlowDown2"), let search = make("dsFlowSearch"),
+                  let composite = make("dsFlowComposite"), let globalCost = make("dsFlowGlobalCost"), let globalPick = make("dsFlowGlobalPick"),
+                  let sceneCut = make("dsFlowSceneCut"), let clean = make("dsFlowClean"), let agree = make("dsFlowAgree"),
+                  let predict = make("dsPredictComposite"), let error = make("dsPredictError"), let videoLines = make("dsFlowVideoLines") else { return nil }
+            self.images = images; self.queue = queue
+            self.luma = luma; self.brightness = brightness; self.down = down; self.search = search; self.composite = composite
+            self.clean = clean; self.agree = agree; self.globalCost = globalCost; self.globalPick = globalPick
+            self.sceneCut = sceneCut; self.predict = predict; self.error = error; self.videoLines = videoLines
+        }
+    }
+    private let shared: Shared
+    var images: MetalImagePipeline { shared.images }
+    var queue: MTLCommandQueue { shared.queue }
     /// Per-pixel motion at quarter resolution, one read while the other is written.
     private let quarterFlow: [MTLTexture]
     /// Distance to the neighbours each pixel asks at quarter resolution, pass after pass.
@@ -3341,6 +3802,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     private var prevRGB: MTLTexture
     private var curRGB: MTLTexture
     private var lastCurrent: CVPixelBuffer?
+    /// The last frame was prepared for `isSceneChange` only: no colour picture of it.
+    private var lastHasNoColour = false
     private var prevLuma: [MTLTexture]
     private var curLuma: [MTLTexture]
     private let flows: [MTLTexture]
@@ -3352,12 +3815,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     /// On the 1/16 level: ±12 px, or ±192 px on screen (a fast camera turn at 30 FPS).
     private static let globalCoarseRange: Int32 = 12
     private static let globalFineRange: Int32 = 2
-    private let globalCostPipeline: MTLComputePipelineState
-    private let globalPickPipeline: MTLComputePipelineState
     private let globalCosts: MTLBuffer
     private let globalVector: MTLBuffer
     private let globalCoarseVector: MTLBuffer
-    private let sceneCutPipeline: MTLComputePipelineState
     /// Share of the coarse blocks that match nothing in the other frame (0…1).
     private let sceneCut: MTLBuffer
     /// Above this share, the two frames are taken for two different scenes (same value in `dsFlowComposite`).
@@ -3365,12 +3825,12 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
 
     /// Motion Predict (beta): frames are extrapolated past `current` instead of interpolated before it.
     let predictive: Bool
-    private let predictPipeline: MTLComputePipelineState
-    private let errorPipeline: MTLComputePipelineState
     private let errorPartials: MTLBuffer
     private let errorGroups: MTLSize
     /// The motion field in `pixelFlow` belongs to the pair just before `lastCurrent`.
     private var hasFlow = false
+    /// The last job also measured how good the prediction before it was.
+    private var isMeasuring = false
     /// Set on the generation queue before `generate`: share of the motion applied, and whether frames are
     /// produced at all (the motion and the accuracy are measured either way).
     var predictionStrength: Float = 1
@@ -3378,56 +3838,27 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     /// Called (GPU completion thread) with (prediction error, repeat error): mean luma differences between the
     /// new frame and the previous one moved along the previous motion, or left as is.
     var onPredictionError: ((Double, Double) -> Void)?
+    /// Lines of the made frame that are read afterwards (nil = all). The motion is searched over the whole picture
+    /// either way; only the per-pixel work, most of the time spent, is limited to these lines. They come out the same.
+    var neededLines: Range<Int>?
+    /// This engine works on a part of the frames it is given, as wide as they are: the lines from this one on.
+    var firstLine = 0
 
-    init?(width: Int, height: Int, count: Int, predictive: Bool = false) {
-        guard width >= 64, height >= 64, count >= 1,
-              let images = MetalImagePipeline(),
-              var library = try? images.device.makeLibrary(source: Self.shaderSource, options: nil) else { return nil }
-        let device = images.device
-        // The block search runs on 32-lane SIMD groups, the size Apple GPUs have. Intel and AMD GPUs have other
-        // sizes: the same search then shares its results through threadgroup memory.
-        let width32 = library.makeFunction(name: "dsFlowSearch")
-            .flatMap { try? device.makeComputePipelineState(function: $0) }?.threadExecutionWidth == 32
-        if !width32 || Self.forcePortableSearch {
-            let options = MTLCompileOptions()
-            options.preprocessorMacros = ["DS_PORTABLE_SEARCH": NSNumber(value: 1)]
-            guard let portable = try? device.makeLibrary(source: Self.shaderSource, options: options) else { return nil }
-            library = portable
-        }
-        func make(_ name: String) -> MTLComputePipelineState? {
-            library.makeFunction(name: name).flatMap { try? device.makeComputePipelineState(function: $0) }
-        }
-        guard let luma = make("dsFlowLumaFromRGB"), let down = make("dsFlowDown2"), let search = make("dsFlowSearch"),
-              let composite = make("dsFlowComposite"),
-              let gCost = make("dsFlowGlobalCost"), let gPick = make("dsFlowGlobalPick"),
-              let cutPipeline = make("dsFlowSceneCut"), let clean = make("dsFlowClean"), let agree = make("dsFlowAgree"),
-              let cutBuffer = device.makeBuffer(length: 16, options: .storageModeShared),
-              let predict = make("dsPredictComposite"), let predError = make("dsPredictError"),
+    init?(width: Int, height: Int, count: Int, predictive: Bool = false, sharing other: MetalOpticalFlowFrameGenerator? = nil) {
+        guard width >= 64, height >= 64, count >= 1, let shared = other?.shared ?? Shared() else { return nil }
+        let images = shared.images, device = images.device
+        guard let cutBuffer = device.makeBuffer(length: 16, options: .storageModeShared),
               let gCosts = device.makeBuffer(length: 4 * 64 * 64, options: .storageModePrivate),
               let gVec = device.makeBuffer(length: 8, options: .storageModeShared),
-              let gCoarse = device.makeBuffer(length: 8, options: .storageModeShared),
-              let queue = device.makeCommandQueue() else { return nil }
+              let gCoarse = device.makeBuffer(length: 8, options: .storageModeShared) else { return nil }
         memset(gVec.contents(), 0, 8)
         memset(gCoarse.contents(), 0, 8)
-        self.images = images
-        self.device = device
-        self.queue = queue
-        self.lumaPipeline = luma
-        self.downPipeline = down
-        self.searchPipeline = search
-        self.compositePipeline = composite
-        self.globalCostPipeline = gCost
-        self.globalPickPipeline = gPick
+        self.shared = shared
         self.globalCosts = gCosts
         self.globalVector = gVec
         self.globalCoarseVector = gCoarse
-        self.sceneCutPipeline = cutPipeline
-        self.cleanPipeline = clean
-        self.agreePipeline = agree
         self.sceneCut = cutBuffer
         self.predictive = predictive
-        self.predictPipeline = predict
-        self.errorPipeline = predError
         self.width = width
         self.height = height
         self.count = count
@@ -3469,6 +3900,8 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         rawPixelFlow = rf
         pixelFlow = pf
 
+        // An engine that works for another one draws into the textures it is given.
+        if other != nil { return }
         let attrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: width,
@@ -3487,17 +3920,49 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             return
         }
         cb.label = predictive ? "Motion Predict" : "Motion Flow"
-        guard let (enc, frames, reusePrevious) = encodeFrames(previous: previous, current: current, commandBuffer: cb) else {
+        var generated: [CVPixelBuffer] = [], targets: [MTLTexture] = [], keep: [AnyObject] = []
+        for _ in 0..<(predictive && !emitFrames ? 0 : count) {
+            var pb: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
+            guard let pb, let (texture, ref) = images.texture(from: pb, plane: 0, format: .bgra8Unorm) else { completion(nil); return }
+            generated.append(pb)
+            targets.append(texture)
+            keep.append(ref)
+        }
+        guard let frames = encodeBetween(previous: previous, current: current, into: targets, commandBuffer: cb) else {
             completion(nil)
             return
         }
-        var keep = frames
+        keep += frames
+        let partials = errorPartials
+        let groupCount = errorGroups.width * errorGroups.height
+        let report = isMeasuring ? onPredictionError : nil
+        let made = generated
+        let hold = GPUHold(keep, owner: images)
+        cb.addCompletedHandler { buffer in
+            _ = hold
+            if let report, buffer.status == .completed {
+                // Per threadgroup: (sum of prediction errors, sum of repeat errors, pixels counted, 0).
+                let p = partials.contents().bindMemory(to: SIMD4<Float>.self, capacity: groupCount)
+                var sum = SIMD3<Double>(0, 0, 0)
+                for g in 0..<groupCount { sum += SIMD3<Double>(Double(p[g].x), Double(p[g].y), Double(p[g].z)) }
+                if sum.z > 0 { report(sum.x / sum.z, sum.y / sum.z) }
+            }
+            completion(buffer.status == .completed ? made : nil)
+        }
+        cb.commit()
+    }
+
+    /// Adds the making of the frames to a GPU job, one per texture of `targets` (none: the motion is only measured).
+    /// Returns what must stay alive until it is done.
+    func encodeBetween(previous: CVPixelBuffer, current: CVPixelBuffer, into targets: [MTLTexture], commandBuffer cb: MTLCommandBuffer) -> [AnyObject]? {
+        guard let (enc, keep, reusePrevious) = encodeFrames(previous: previous, current: current, commandBuffer: cb) else { return nil }
         // Motion Predict: how good the last prediction was, now that the frame it predicted is here (the
         // previous motion field is still in `pixelFlow`; it is replaced just below).
-        let measure = predictive && reusePrevious && hasFlow
-        if measure {
+        isMeasuring = predictive && reusePrevious && hasFlow
+        if isMeasuring {
             var toLevel = Float(levels[1].width) / Float(levels[0].width)
-            enc.setComputePipelineState(errorPipeline)
+            enc.setComputePipelineState(shared.error)
             enc.setTexture(prevLuma[1], index: 0)
             enc.setTexture(curLuma[1], index: 1)
             enc.setTexture(pixelFlow, index: 2)
@@ -3517,76 +3982,83 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         if !predictive {
             encodeSceneCut(enc)
         }
+        // Lines each pass must write for the next one to find what it reads. Only halfway between the frames: at another
+        // phase, the composite looks for its motion further away.
+        var lines: (made: Range<Int>, half: Range<Int>, raw: Range<Int>, quarter: [Range<Int>])?
+        if let made = neededLines, count == 1, !predictive {
+            func around(_ r: Range<Int>, _ margin: Int, _ height: Int) -> Range<Int> { max(0, r.lowerBound - margin)..<min(height, r.upperBound + margin) }
+            func halved(_ r: Range<Int>, _ height: Int) -> Range<Int> { max(0, r.lowerBound / 2 - 1)..<min(height, r.upperBound / 2 + 2) }
+            let half = halved(around(made, 8, height), levels[0].height), raw = around(half, 1, levels[0].height)
+            var quarter = [around(halved(raw, levels[1].height), 1, levels[1].height)]
+            for reach in Self.quarterReach.reversed() { quarter.insert(around(quarter[0], Int(reach), levels[1].height), at: 0) }
+            lines = (made, half, raw, quarter)
+        }
         // 4. Per-pixel motion. Alone, a pixel often finds a wrong vector that suits it better than the right one:
         // bodywork and signs were torn into patches. Here it takes a vector its neighbours agree with.
-        encodeAgreement(enc, level: 1, from: flows[0], to: quarterFlow[0], reach: 1)
+        encodeAgreement(enc, level: 1, from: flows[0], to: quarterFlow[0], reach: 1, lines: lines?.quarter[0])
         var last = 0
-        for reach in Self.quarterReach {
-            encodeAgreement(enc, level: 1, from: quarterFlow[last], to: quarterFlow[1 - last], reach: reach)
+        for (i, reach) in Self.quarterReach.enumerated() {
+            encodeAgreement(enc, level: 1, from: quarterFlow[last], to: quarterFlow[1 - last], reach: reach, lines: lines?.quarter[i + 1])
             last = 1 - last
         }
-        encodeAgreement(enc, level: 0, from: quarterFlow[last], to: rawPixelFlow, reach: 1)
+        encodeAgreement(enc, level: 0, from: quarterFlow[last], to: rawPixelFlow, reach: 1, lines: lines?.raw)
 
-        enc.setComputePipelineState(cleanPipeline)
+        enc.setComputePipelineState(shared.clean)
         enc.setTexture(rawPixelFlow, index: 0)
         enc.setTexture(pixelFlow, index: 1)
-        dispatch(enc, cleanPipeline, pixelFlow.width, pixelFlow.height)
+        dispatch(enc, shared.clean, pixelFlow.width, pixelFlow.height, lines: lines?.half, firstLineIndex: 0)
 
         hasFlow = true
         // 6. One composite per in-between (or, predicting, per following) frame.
-        var outputs: [CVPixelBuffer] = []
         let flowScale = Float(width) / Float(levels[0].width)
-        for i in 1...count where !predictive || emitFrames {
-            var pb: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb)
-            guard let pb, let (outTex, outRef) = images.texture(from: pb, plane: 0, format: .bgra8Unorm) else {
-                enc.endEncoding()
-                completion(nil)
-                return
-            }
-            keep.append(outRef)
-            let phase = Float(i) / Float(count + 1)
+        for (i, target) in targets.enumerated() {
+            let phase = Float(i + 1) / Float(count + 1)
             if predictive {
                 // Phase past the current frame, scaled by the prediction strength.
                 var params = SIMD4<Float>(phase * predictionStrength, flowScale, 0, 0)
-                enc.setComputePipelineState(predictPipeline)
+                enc.setComputePipelineState(shared.predict)
                 enc.setTexture(curRGB, index: 0)
                 enc.setTexture(pixelFlow, index: 1)
-                enc.setTexture(outTex, index: 2)
+                enc.setTexture(target, index: 2)
                 enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
-                dispatch(enc, predictPipeline, width, height)
+                dispatch(enc, shared.predict, width, height)
             } else {
                 // z: camera motion, from pixels of the 1/8 level to pixels of the motion field.
                 var params = SIMD4<Float>(phase, flowScale, exp2(Float(globalLevel)), 0)
-                enc.setComputePipelineState(compositePipeline)
+                enc.setComputePipelineState(shared.composite)
                 enc.setTexture(prevRGB, index: 0)
                 enc.setTexture(curRGB, index: 1)
                 enc.setTexture(pixelFlow, index: 2)
-                enc.setTexture(outTex, index: 3)
+                enc.setTexture(target, index: 3)
                 enc.setBytes(&params, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
                 enc.setBuffer(sceneCut, offset: 0, index: 1)
                 enc.setBuffer(globalVector, offset: 0, index: 2)
-                dispatch(enc, compositePipeline, width, height)
+                dispatch(enc, shared.composite, width, height, lines: lines?.made, firstLineIndex: 3)
             }
-            outputs.append(pb)
         }
         enc.endEncoding()
-        let partials = errorPartials
-        let groupCount = errorGroups.width * errorGroups.height
-        let report = measure ? onPredictionError : nil
-        let generated = outputs
-        cb.addCompletedHandler { [keep] buffer in
-            _ = keep
-            if let report, buffer.status == .completed {
-                // Per threadgroup: (sum of prediction errors, sum of repeat errors, pixels counted, 0).
-                let p = partials.contents().bindMemory(to: SIMD4<Float>.self, capacity: groupCount)
-                var sum = SIMD3<Double>(0, 0, 0)
-                for g in 0..<groupCount { sum += SIMD3<Double>(Double(p[g].x), Double(p[g].y), Double(p[g].z)) }
-                if sum.z > 0 { report(sum.x / sum.z, sum.y / sum.z) }
-            }
-            completion(buffer.status == .completed ? generated : nil)
+        return keep
+    }
+
+    /// Lines of the frames just made, as an 8-bit 4:2:0 video frame stores them: brightness then colours, frame after frame.
+    func encodeVideoLines(_ frames: [MTLTexture], first: Int, lines: Int, into out: MTLBuffer, weights: SIMD4<Float>, toBlue: Float, toRed: Float,
+                          fullRange: Bool, commandBuffer cb: MTLCommandBuffer) -> Bool {
+        guard let enc = cb.makeComputeCommandEncoder() else { return false }
+        enc.label = "Video lines"
+        enc.setComputePipelineState(shared.videoLines)
+        for (i, frame) in frames.enumerated() {
+            var weights = weights, place = SIMD4<UInt32>(UInt32(first), UInt32(lines), UInt32(width), 0)
+            // Offset and range of the brightness, then the range of the colours over what they are divided by.
+            var ranges = fullRange ? SIMD4<Float>(0, 255, 255 / toBlue, 255 / toRed) : SIMD4<Float>(16, 219, 224 / toBlue, 224 / toRed)
+            enc.setTexture(frame, index: 0)
+            enc.setBuffer(out, offset: i * width * lines * 3 / 2, index: 0)
+            enc.setBytes(&weights, length: 16, index: 1)
+            enc.setBytes(&ranges, length: 16, index: 2)
+            enc.setBytes(&place, length: 16, index: 3)
+            dispatch(enc, shared.videoLines, width / 2, lines / 2)
         }
-        cb.commit()
+        enc.endEncoding()
+        return true
     }
 
     /// Brings the two frames on the GPU (RGB and luma pyramids). Returns the open encoder, what must stay alive
@@ -3596,16 +4068,17 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         var keep: [AnyObject] = [previous, current]
 
         // The previous "current" is this call's "previous": reuse its RGB conversion and luma pyramid.
-        let reusePrevious = lastCurrent.map { $0 === previous } ?? false
+        let reusePrevious = !lastHasNoColour && lastCurrent.map { $0 === previous } ?? false
+        lastHasNoColour = false
         if reusePrevious {
             swap(&prevRGB, &curRGB)
             swap(&prevLuma, &curLuma)
         } else {
             hasFlow = false
-            guard let k = images.encodeConversion(previous, into: prevRGB, commandBuffer: cb) else { return nil }
+            guard let k = images.encodeConversion(previous, into: prevRGB, firstLine: firstLine, commandBuffer: cb) else { return nil }
             keep += k
         }
-        guard let k2 = images.encodeConversion(current, into: curRGB, commandBuffer: cb) else {
+        guard let k2 = images.encodeConversion(current, into: curRGB, firstLine: firstLine, commandBuffer: cb) else {
             lastCurrent = nil
             return nil
         }
@@ -3616,18 +4089,52 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         // 1. Luma pyramids (only the new frame's when the previous one is reused).
         enc.label = "Motion"
         for (rgb, pyr) in reusePrevious ? [(curRGB, curLuma)] : [(prevRGB, prevLuma), (curRGB, curLuma)] {
-            enc.setComputePipelineState(lumaPipeline)
+            enc.setComputePipelineState(shared.luma)
             enc.setTexture(rgb, index: 0)
             enc.setTexture(pyr[0], index: 1)
-            dispatch(enc, lumaPipeline, pyr[0].width, pyr[0].height)
-            for i in 1..<pyr.count {
-                enc.setComputePipelineState(downPipeline)
-                enc.setTexture(pyr[i - 1], index: 0)
-                enc.setTexture(pyr[i], index: 1)
-                dispatch(enc, downPipeline, pyr[i].width, pyr[i].height)
-            }
+            dispatch(enc, shared.luma, pyr[0].width, pyr[0].height)
+            encodeReductions(enc, pyr)
         }
         return (enc, keep, reusePrevious)
+    }
+
+    /// The brightness pyramids alone, for `isSceneChange`: straight from the decoded frame, whose first plane is its
+    /// brightness. The colour picture took most of the time of this check, which has no use for it.
+    private func encodeBrightness(previous: CVPixelBuffer, current: CVPixelBuffer, commandBuffer cb: MTLCommandBuffer) -> (MTLComputeCommandEncoder, [AnyObject])? {
+        guard CVPixelBufferGetPlaneCount(current) == 2, CVPixelBufferGetPlaneCount(previous) == 2 else {
+            return encodeFrames(previous: previous, current: current, commandBuffer: cb).map { ($0.0, $0.1) }
+        }
+        var keep: [AnyObject] = [previous, current]
+        let reusePrevious = lastCurrent.map { $0 === previous } ?? false
+        if reusePrevious { swap(&prevLuma, &curLuma) }
+        lastCurrent = nil
+        guard let enc = cb.makeComputeCommandEncoder() else { return nil }
+        enc.label = "Motion"
+        for (buffer, pyramid) in reusePrevious ? [(current, curLuma)] : [(previous, prevLuma), (current, curLuma)] {
+            let format = CVPixelBufferGetPixelFormatType(buffer)
+            let eightBit = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            guard let (plane, ref) = images.texture(from: buffer, plane: 0, format: eightBit ? .r8Unorm : .r16Unorm) else { enc.endEncoding(); return nil }
+            keep.append(ref)
+            var code = YCbCrDescription.of(buffer).shaderParams.code
+            enc.setComputePipelineState(shared.brightness)
+            enc.setTexture(plane, index: 0)
+            enc.setTexture(pyramid[0], index: 1)
+            enc.setBytes(&code, length: MemoryLayout<SIMD4<Float>>.size, index: 0)
+            dispatch(enc, shared.brightness, pyramid[0].width, pyramid[0].height)
+            encodeReductions(enc, pyramid)
+        }
+        lastCurrent = current
+        lastHasNoColour = true
+        return (enc, keep)
+    }
+
+    private func encodeReductions(_ enc: MTLComputeCommandEncoder, _ pyramid: [MTLTexture]) {
+        for i in 1..<pyramid.count {
+            enc.setComputePipelineState(shared.down)
+            enc.setTexture(pyramid[i - 1], index: 0)
+            enc.setTexture(pyramid[i], index: 1)
+            dispatch(enc, shared.down, pyramid[i].width, pyramid[i].height)
+        }
     }
 
     private func encodeSearch(_ enc: MTLComputeCommandEncoder, level i: Int, globalLevel: Int) {
@@ -3642,7 +4149,7 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
             subpixel: i == 0 ? 1 : 0,
             globalScale: exp2(Float(globalLevel - i))
         )
-        enc.setComputePipelineState(searchPipeline)
+        enc.setComputePipelineState(shared.search)
         enc.setTexture(prevLuma[i], index: 0)
         enc.setTexture(curLuma[i], index: 1)
         enc.setTexture(i == levels.count - 1 ? flow : flows[i + 1], index: 2)
@@ -3655,11 +4162,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     }
 
     /// One round of agreement on a level. `reach` counts pixels of `from`, which may be coarser than `to`.
-    private func encodeAgreement(_ enc: MTLComputeCommandEncoder, level: Int, from: MTLTexture, to: MTLTexture, reach: Int32) {
+    private func encodeAgreement(_ enc: MTLComputeCommandEncoder, level: Int, from: MTLTexture, to: MTLTexture, reach: Int32, lines: Range<Int>? = nil) {
         var reach = reach
         // Vectors are in pixels of the finest level, the camera's in pixels of the 1/8 level.
         var scales = SIMD2<Float>(exp2(-Float(level)), exp2(Float(levels.count - 2)))
-        enc.setComputePipelineState(agreePipeline)
+        enc.setComputePipelineState(shared.agree)
         enc.setTexture(prevLuma[level], index: 0)
         enc.setTexture(curLuma[level], index: 1)
         enc.setTexture(from, index: 2)
@@ -3667,11 +4174,11 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         enc.setBytes(&reach, length: 4, index: 0)
         enc.setBuffer(globalVector, offset: 0, index: 1)
         enc.setBytes(&scales, length: 8, index: 2)
-        dispatch(enc, agreePipeline, to.width, to.height)
+        dispatch(enc, shared.agree, to.width, to.height, lines: lines, firstLineIndex: 3)
     }
 
     private func encodeSceneCut(_ enc: MTLComputeCommandEncoder) {
-        enc.setComputePipelineState(sceneCutPipeline)
+        enc.setComputePipelineState(shared.sceneCut)
         enc.setTexture(flows[levels.count - 1], index: 0)
         enc.setBuffer(sceneCut, offset: 0, index: 0)
         enc.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
@@ -3682,12 +4189,26 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     /// Tells whether the two frames belong to two different scenes, whatever the motion between them.
     /// Coarsest levels only: a fraction of a full motion search.
     func isSceneChange(previous: CVPixelBuffer, current: CVPixelBuffer, completion: @escaping (Bool) -> Void) {
-        guard CVPixelBufferGetWidth(current) == width, CVPixelBufferGetHeight(current) == height, let cb = queue.makeCommandBuffer(),
-              let (enc, keep, _) = encodeFrames(previous: previous, current: current, commandBuffer: cb) else {
+        guard let cb = queue.makeCommandBuffer(), let keep = encodeSceneCheck(previous: previous, current: current, commandBuffer: cb) else {
             completion(false)
             return
         }
         cb.label = "Scene change"
+        let hold = GPUHold(keep, owner: images)
+        cb.addCompletedHandler { buffer in
+            _ = hold
+            completion(buffer.status == .completed && self.sceneChanged)
+        }
+        cb.commit()
+    }
+
+    /// The answer of the last check, once its GPU job is done.
+    var sceneChanged: Bool { sceneCut.contents().load(as: Float.self) > Self.sceneCutShare }
+
+    /// Adds the check to a GPU job. Returns what must stay alive until it is done.
+    func encodeSceneCheck(previous: CVPixelBuffer, current: CVPixelBuffer, commandBuffer cb: MTLCommandBuffer) -> [AnyObject]? {
+        guard CVPixelBufferGetWidth(current) == width, CVPixelBufferGetHeight(current) == height,
+              let (enc, keep) = encodeBrightness(previous: previous, current: current, commandBuffer: cb) else { return nil }
         hasFlow = false
         let globalLevel = levels.count - 2
         encodeGlobalSearch(enc, level: levels.count - 1, range: Self.globalCoarseRange, center: globalCoarseVector, centerScale: 0, output: globalCoarseVector)
@@ -3695,19 +4216,14 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         encodeSearch(enc, level: levels.count - 1, globalLevel: globalLevel)
         encodeSceneCut(enc)
         enc.endEncoding()
-        let cut = sceneCut
-        cb.addCompletedHandler { buffer in
-            _ = keep
-            completion(buffer.status == .completed && cut.contents().load(as: Float.self) > Self.sceneCutShare)
-        }
-        cb.commit()
+        return keep
     }
 
     private func encodeGlobalSearch(_ enc: MTLComputeCommandEncoder, level: Int, range: Int32, center: MTLBuffer, centerScale: Float, output: MTLBuffer) {
         var range = range
         var scale = centerScale
         let side = Int(2 * range + 1)
-        enc.setComputePipelineState(globalCostPipeline)
+        enc.setComputePipelineState(shared.globalCost)
         enc.setTexture(prevLuma[level], index: 0)
         enc.setTexture(curLuma[level], index: 1)
         enc.setBuffer(globalCosts, offset: 0, index: 0)
@@ -3715,9 +4231,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         enc.setBuffer(center, offset: 0, index: 2)
         enc.setBytes(&scale, length: 4, index: 3)
         enc.dispatchThreadgroups(MTLSize(width: side * side, height: 1, depth: 1),
-                                 threadsPerThreadgroup: MTLSize(width: min(256, globalCostPipeline.maxTotalThreadsPerThreadgroup), height: 1, depth: 1))
+                                 threadsPerThreadgroup: MTLSize(width: min(256, shared.globalCost.maxTotalThreadsPerThreadgroup), height: 1, depth: 1))
         enc.memoryBarrier(scope: .buffers)
-        enc.setComputePipelineState(globalPickPipeline)
+        enc.setComputePipelineState(shared.globalPick)
         enc.setBuffer(globalCosts, offset: 0, index: 0)
         enc.setBuffer(output, offset: 0, index: 1)
         enc.setBytes(&range, length: 4, index: 2)
@@ -3725,6 +4241,14 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         enc.setBytes(&scale, length: 4, index: 4)
         enc.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
         enc.memoryBarrier(scope: .buffers)
+    }
+
+    /// `lines` limits the work to a part of the picture; the kernel gets the first one at `firstLineIndex`.
+    private func dispatch(_ enc: MTLComputeCommandEncoder, _ pipeline: MTLComputePipelineState, _ w: Int, _ h: Int,
+                          lines: Range<Int>?, firstLineIndex: Int) {
+        var first = UInt32(lines?.lowerBound ?? 0)
+        enc.setBytes(&first, length: 4, index: firstLineIndex)
+        dispatch(enc, pipeline, w, lines?.count ?? h)
     }
 
     private func dispatch(_ enc: MTLComputeCommandEncoder, _ pipeline: MTLComputePipelineState, _ w: Int, _ h: Int) {
@@ -3752,6 +4276,17 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
         float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
         dst.write(float4(dsFlowCurve(dot(src.sample(s, uv).rgb, kLuma))), gid);
+    }
+
+    // The same from the brightness plane of a decoded frame (code: see DSYUVParams).
+    kernel void dsFlowLumaFromPlane(texture2d<float, access::sample> src [[texture(0)]],
+                                    texture2d<float, access::write> dst [[texture(1)]],
+                                    constant float4 &code [[buffer(0)]],
+                                    uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
+        constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+        float2 uv = (float2(gid) + 0.5) / float2(dst.get_width(), dst.get_height());
+        dst.write(float4(dsFlowCurve(saturate((src.sample(s, uv).r * code.x - code.y) / code.z))), gid);
     }
 
     kernel void dsFlowDown2(texture2d<float, access::sample> src [[texture(0)]],
@@ -3993,6 +4528,13 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         return onScreen ? abs(a.sample(ps, from).r - b.sample(ps, to).r) : 0.03;
     }
 
+    // Where a pixel looks for neighbours, and where it compares the two frames: a 5-tap cross and, lighter, a ring
+    // 4.5 pixels around it. In constant memory: written inside the kernel, each thread made its own copy.
+    constant int2 kFlowAround[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
+    constant float2 kFlowTaps[13] = { float2(0, 0), float2(-1.5, 0), float2(1.5, 0), float2(0, -1.5), float2(0, 1.5),
+                                      float2(4.5, 0), float2(-4.5, 0), float2(0, 4.5), float2(0, -4.5),
+                                      float2(3.15, 3.15), float2(-3.15, 3.15), float2(3.15, -3.15), float2(-3.15, -3.15) };
+
     // One round of agreement between neighbours. Each pixel tries its own vector, those of 8 pixels
     // `reach` away, no motion and the camera motion, and keeps the one that matches best while staying close to
     // what its near neighbours have. Real motion edges survive: beyond 8 pixels, a difference costs no more.
@@ -4005,46 +4547,51 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                             constant int &reach [[buffer(0)]],
                             device const float2 *global [[buffer(1)]],
                             constant float2 &scales [[buffer(2)]],
+                            constant uint &firstLine [[buffer(3)]],
                             uint2 gid [[thread_position_in_grid]]) {
+        gid.y += firstLine;
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         int2 maxC = int2(src.get_width() - 1, src.get_height() - 1);
         float2 pos = float2(gid) + 0.5;
         float2 size = float2(prevL.get_width(), prevL.get_height());
         // The field read may be coarser than the one written.
         int2 at = clamp(int2(pos / float2(dst.get_width(), dst.get_height()) * float2(src.get_width(), src.get_height())), int2(0), maxC);
-        const int2 around[8] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1) };
-        // A 5-tap cross and, lighter, a ring 4.5 pixels around it.
-        const float2 taps[13] = { float2(0, 0), float2(-1.5, 0), float2(1.5, 0), float2(0, -1.5), float2(0, 1.5),
-                                  float2(4.5, 0), float2(-4.5, 0), float2(0, 4.5), float2(0, -4.5),
-                                  float2(3.15, 3.15), float2(-3.15, 3.15), float2(3.15, -3.15), float2(-3.15, -3.15) };
         float2 cand[11], near[8];
         cand[0] = src.read(uint2(at)).xy;
         for (int i = 0; i < 8; i++) {
-            cand[i + 1] = src.read(uint2(clamp(at + around[i] * reach, int2(0), maxC))).xy;
-            near[i] = src.read(uint2(clamp(at + around[i] * max(reach / 2, 1), int2(0), maxC))).xy;
+            cand[i + 1] = src.read(uint2(clamp(at + kFlowAround[i] * reach, int2(0), maxC))).xy;
+            near[i] = src.read(uint2(clamp(at + kFlowAround[i] * max(reach / 2, 1), int2(0), maxC))).xy;
         }
         cand[9] = float2(0.0);
-        cand[10] = global[0] * scales.y;
+        const float2 camera = global[0] * scales.y;
+        cand[10] = camera;
+        // Each motion once, side by side: the threads of a group then compare their first one together, then their second...
+        int n = 1;
+        for (int i = 1; i < 11; i++) {
+            bool seen = false;
+            for (int j = 0; j < n; j++) seen = seen || all(cand[i] == cand[j]);
+            if (!seen) cand[n++] = cand[i];
+        }
+        constexpr sampler ps(coord::pixel, filter::linear, address::clamp_to_edge);
         float bestCost = 1e9;
         float2 best = cand[0];
-        for (int i = 0; i < 11; i++) {
-            bool seen = false;
-            for (int j = 0; j < i; j++) seen = seen || all(cand[i] == cand[j]);
-            if (seen) continue;
+        for (int i = 0; i < n; i++) {
             float c = 0.0;
             for (int j = 0; j < 8; j++) c += 0.02 * min(distance(cand[i], near[j]), 8.0);
             float2 h = 0.5 * scales.x * cand[i];
+            // The whole neighbourhood on screen: no need to ask again for each point.
+            const bool whole = all(pos - abs(h) >= 4.5) && all(pos + abs(h) <= size - 4.5);
             for (int k = 0; k < 13 && c < bestCost; k++) {
-                float2 q = pos + taps[k];
+                float2 q = pos + kFlowTaps[k];
                 // Limited: a point hidden in one of the frames must not decide for the others.
-                c += (k < 5 ? 1.7 : 0.9) * min(dsFlowDifference(prevL, curL, q, h, size), 0.15);
+                c += (k < 5 ? 1.7 : 0.9) * min(whole ? abs(prevL.sample(ps, q - h).r - curL.sample(ps, q + h).r) : dsFlowDifference(prevL, curL, q, h, size), 0.15);
             }
             if (c < bestCost) { bestCost = c; best = cand[i]; }
         }
         // Nothing matches, and the camera's motion brings this place onto the screen or takes it away: that is why.
-        float2 ga = pos - 0.5 * scales.x * cand[10], gb = pos + 0.5 * scales.x * cand[10];
+        float2 ga = pos - 0.5 * scales.x * camera, gb = pos + 0.5 * scales.x * camera;
         bool gInA = all(ga >= 0.0) && all(ga <= size), gInB = all(gb >= 0.0) && all(gb <= size);
-        if (bestCost > 1.3 && gInA != gInB) best = cand[10];
+        if (bestCost > 1.3 && gInA != gInB) best = camera;
         float2 a = pos - 0.5 * scales.x * best, b = pos + 0.5 * scales.x * best;
         bool inA = all(a >= 0.0) && all(a <= size), inB = all(b >= 0.0) && all(b <= size);
         dst.write(float4(best, inA == inB ? 0.5 : (inA ? 0.0 : 1.0), 0.0), gid);
@@ -4054,7 +4601,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
     // motion edges stay where they are.
     kernel void dsFlowClean(texture2d<float, access::read> src [[texture(0)]],
                             texture2d<float, access::write> dst [[texture(1)]],
+                            constant uint &firstLine [[buffer(0)]],
                             uint2 gid [[thread_position_in_grid]]) {
+        gid.y += firstLine;
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
         int2 maxC = int2(src.get_width() - 1, src.get_height() - 1);
         float4 n[9];
@@ -4176,6 +4725,27 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
         return d * 0.2;
     }
 
+    // Lines of a made frame, as an 8-bit 4:2:0 video frame stores them. One thread for four pixels and their colour.
+    kernel void dsFlowVideoLines(texture2d<float, access::read> src [[texture(0)]],
+                                 device uchar *out [[buffer(0)]],
+                                 constant float4 &weights [[buffer(1)]],
+                                 constant float4 &ranges [[buffer(2)]],
+                                 constant uint4 &place [[buffer(3)]],
+                                 uint2 gid [[thread_position_in_grid]]) {
+        const uint lines = place.y, width = place.z;
+        float3 sum = 0.0;
+        for (uint j = 0; j < 2; j++) for (uint i = 0; i < 2; i++) {
+            const uint2 at = gid * 2 + uint2(i, j);
+            const float3 c = src.read(uint2(at.x, at.y + place.x)).rgb;
+            const float y = dot(c, weights.xyz);
+            out[at.y * width + at.x] = uchar(clamp(ranges.x + y * ranges.y + 0.5, 0.0, 255.0));
+            sum += float3(c.b, c.r, y);
+        }
+        device uchar *colour = out + (lines + gid.y) * width + gid.x * 2;
+        colour[0] = uchar(clamp(128.0 + (sum.x - sum.z) * 0.25 * ranges.z + 0.5, 0.0, 255.0));
+        colour[1] = uchar(clamp(128.0 + (sum.y - sum.z) * 0.25 * ranges.w + 0.5, 0.0, 255.0));
+    }
+
     static bool dsFlowInside(float2 pos, float2 v, float t, float2 size) {
         float2 from = pos - t * v, to = pos + (1.0 - t) * v;
         return all(from >= 0.0) && all(from <= size) && all(to >= 0.0) && all(to <= size);
@@ -4189,7 +4759,9 @@ final class MetalOpticalFlowFrameGenerator: FrameGenerator {
                                 constant float4 &params [[buffer(0)]],
                                 device const float *cut [[buffer(1)]],
                                 device const float2 *global [[buffer(2)]],
+                                constant uint &firstLine [[buffer(3)]],
                                 uint2 gid [[thread_position_in_grid]]) {
+        gid.y += firstLine;
         if (gid.x >= outTex.get_width() || gid.y >= outTex.get_height()) return;
         // Scene change: the old scene stays until the new one arrives, nothing is mixed.
         if (cut[0] > 0.6) { outTex.write(float4(prevRGB.read(gid).rgb, 1.0), gid); return; }

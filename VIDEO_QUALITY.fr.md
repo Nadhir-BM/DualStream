@@ -35,6 +35,7 @@ paquets → FEC → Annex-B → VTDecompressionSession (matériel, NV12 8 ou 10 
                     chroma Catmull-Rom à la vraie position d'échantillonnage, anti-ringing
                  2. dsDering (option) : bilatéral 5×5 limité aux zones plates / bords de contours
                  3. dsTemporal (option) : mélange avec l'image précédente + clamp de voisinage
+                 3a. dsEdges : escalier des contours lissé dans leur longueur (section 11)
                  3b. dsDetail (option) : textures et relief renforcés, avant l'agrandissement
                  4. FSR 1 EASU + RCAS avec FSR_RCAS_DENOISE, ou MetalFX spatial
                     cible = résolution de sortie choisie (jusqu'à 2× la fenêtre), flux × facteur FSR
@@ -146,9 +147,9 @@ En présentation réelle, les temps GPU sont gonflés par les fréquences basses
   | Profil | Passes GPU | Agrandissement | Filtres | Netteté | Débit auto |
   |---|---|---|---|---|---|
   | Performance | 2 | bicubique dans l'affichage | aucun | 30 % | normal ; sortie auto un cran sous la recommandation |
-  | Équilibré | 4 | FSR 1 | détails 30 % | 30 % | normal |
-  | Haute qualité | 4 | FSR 1 | détails 50 % | 50 % | normal |
-  | Qualité maximale | 4 | IA Apple (MetalFX pendant la génération d'images) | détails 20 % ; artefacts faible avec MetalFX | 20 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
+  | Équilibré | 5 | FSR 1 | détails 30 % | 30 % | normal |
+  | Haute qualité | 5 | FSR 1 | détails 50 % | 50 % | normal |
+  | Qualité maximale | 5 | IA Apple (MetalFX pendant la génération d'images) | détails 20 % ; artefacts faible avec MetalFX | 20 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
 
   MetalFX spatial et le débruitage restent des choix manuels : les mesures ci-dessous ne montrent pas de gain de fidélité pour eux.
 - **Passes fusionnées** :
@@ -255,3 +256,143 @@ Dix scènes d'un vrai clip de GTA VI, MacBook Air M3. « Détail » : finesse pa
 - **Motion Flow** : là où plusieurs mouvements se touchent, leurs versions sont mélangées selon leur accord entre les deux images. Moins de coutures en escalier (SSIM 0,908 → 0,913), mais une image un peu plus douce (détail 88 → 81 %). La mini-carte peut encore se dédoubler, plus faiblement. Le moteur Apple reste nettement meilleur (29,96 contre 27,95 dB).
 - **Essayé et écarté** : mélanger les images d'Apple et de Motion Flow, figer les zones immobiles, repérer l'interface sur plusieurs images. Aucun gain.
 - **Non testé** : session PS5/PS4 réelle, écran à 120 Hz, autres puces que le M3.
+
+## 11. Contours (30 décembre 2026)
+
+- **`dsEdges`** : chaque contour oblique est moyenné dans sa longueur, jamais en travers, avant l'agrandissement. Ce n'est pas de la netteté. Les coins, les lettres, les feuillages et les lignes droites sont laissés tels quels. Actif avec FSR 1 et MetalFX ; l'IA d'Apple lisse déjà les contours.
+- **Mesure** (trois scènes de GTA VI, MetalFX, 2560×1440) : escalier −27 à −31 %, netteté en travers −5 %, +0,7 ms de GPU par image sur un M3 (4,8 → 5,5 ms, médiane à 60 images/s).
+- **Non testé** : session PS5/PS4 réelle.
+
+## 12. Moins de travail pour le GPU (30 décembre 2026)
+
+Sur un MacBook Air M3, 1080p 30 → 60 images/s avec le moteur Apple, MetalFX en 2560×1440. Aucun réglage ni filtre retiré.
+
+| Étape (temps GPU) | Avant | Après |
+|---|---|---|
+| Bandes du haut et du bas des images d'Apple (deux par image) | 3,04 ms | 1,12 ms |
+| Détection des changements de scène | 0,78 ms | 0,38 ms |
+| Conversion et filtre anti-artefacts, image du jeu | 1,17 ms | 0,86 ms |
+| Conversion, image ajoutée | 0,53 ms | 0,31 ms |
+| **Total pour deux images affichées** | **12,3 ms** | **9,5 ms (−23 %)** |
+
+- **Bandes** : seules les 20 et 32 lignes utilisées sont calculées, au lieu de 256 (`neededLines`).
+- **Changement de scène** : la luminosité vient directement de l'image décodée, sans conversion en couleurs. 59 réponses identiques sur 59.
+- **Conversion** : les couleurs sont lues une fois par bloc de 16×16 pixels. Le filtre s'arrête là où il n'aurait rien changé.
+- **Puissance du GPU** au rythme du jeu, sans le repos du Mac : environ 1,1 → 0,86 W (médianes de sept et huit mesures).
+- **Image** : conversion à 2/1023 près au plus. Image finale : PSNR de 59 à 62 dB avec l'ancienne, 0,4 % des pixels au plus changent de plus d'un niveau sur 255.
+- **Non testé** : session PS5/PS4 réelle, durée avant que le Mac chauffe.
+
+## 13. Super résolution DualStream et fluidité (30 décembre 2026)
+
+- **Réseau** (`SuperResolutionNetwork`, 2 632 poids) : lit la luminosité et calcule ce qu'il faut ajouter à un agrandissement simple, au double de la taille. Il tourne sur le GPU, y compris sur les images ajoutées, sans délai en plus. Il est précédé des passes Contours et Détails (70 % du réglage) et remplace MetalFX. Réduction d'artefacts et débruitage sont ignorés avec lui.
+- **Fidélité** : sept images de GTA VI absentes de l'entraînement, flux 480×270 simulé à la douceur du vrai flux, agrandies ×2 (réseau d'essai, 170 s d'entraînement, sans Contours ni Détails) : bicubique 32,2 dB, réglage MetalFX actuel 32,8 dB, réseau 34,4 dB. Le réseau livré, entraîné plus longtemps, gagne 0,06 dB de plus à l'entraînement. Sur un dessin de synthèse : 32,1 dB contre 30,2 (MetalFX) et 29,5 (FSR 1).
+- **Coût (M3, 1080p vers 1440p)** : 3,2 ms par image contre 4,2. Puissance du GPU : 1,18 W contre 1,31 W, écart inférieur à la dispersion des mesures : pas plus de chaleur, pas moins non plus.
+- **Images ajoutées** : 98 % du détail des vraies après le réseau ; leur netteté est relevée de 15 % pour arriver vers 100 %.
+- **Fluidité** (jeu 30 FPS doublé, vrai affichage, 16 s) : quand la fenêtre prend un rafraîchissement de plus, le tampon suit tout de suite. Images jetées : 17 à 34 avant, 0 à 3 après (arrivée régulière). Arrivée « internet » : 1 (un seul essai, écart important d'un essai à l'autre).
+- **Démarrage** : un modèle un peu lent la première seconde ne coupe plus les images ajoutées ; au tout premier lancement, la pause dure 1 s au lieu de 5.
+- **Écarté** : réseaux plus gros (aucun gain net pour 2 à 25 fois le coût).
+- **Non fait** : HDR, Mac Intel. Profils inchangés : le réseau se choisit à la main.
+
+### Première vraie partie (31 décembre 2026, GTA VI, PS5 par internet, MacBook Air M3 en charge)
+
+| | MetalFX (version 1.0.9) | Réseau DualStream |
+|---|---|---|
+| Durée, débit moyen | 6 min 34, 16,5 Mbps | 14 min 27, 9,5 Mbps |
+| Latence moyenne / p95 | 110 / 146 ms | 95 / 136 ms |
+| Images jetées, par seconde sans allègement | 1,8 | 1,3 |
+| Première alerte de chaleur | 3 min 11 | 3 min 52 |
+| Temps en image allégée | 27 % | 42 % |
+
+Scènes différentes (débit presque deux fois plus bas avec le réseau) : ni la latence ni la fluidité ne prouvent un gain. **La chaleur n'est pas réglée** : une alerte toutes les 2 à 4 minutes, qui coupe l'agrandissement et les images ajoutées.
+
+Batterie presque vide (7 %), même branché : macOS ralentit le GPU (12 ms par image au lieu de 3 à 4, réseau comme MetalFX). La résolution automatique abaissée dans ce cas ne vaut plus que pour la partie en cours.
+
+### Chaleur : les effets partent un par un (31 décembre 2026)
+
+Puissance du Mac entier, clip GTA VI 1080p 30 FPS vers 1440p en plein écran, MacBook Air M3 (deux mesures de 11 s ; sans images ajoutées : quatre, dont une aberrante à 10,0 W écartée) :
+
+| Effets | Mac entier |
+|---|---|
+| Aucun | 6,0 et 6,1 W |
+| Réseau DualStream, sans images ajoutées | 7,3 à 7,7 W |
+| MetalFX, sans images ajoutées | 7,1 W |
+| Images ajoutées, sans agrandissement | 9,0 W (l'autre mesure, 8,3 W, avait des images ajoutées en pause) |
+| Tout (réseau DualStream et images ajoutées) | 11,4 et 11,5 W |
+
+- Les images ajoutées font environ les trois quarts du coût des effets. À la première alerte, elles partent seules : l'agrandissement reste.
+- Toujours chaud 4 minutes après, ou niveau de chaleur au-dessus : les autres effets partent aussi (`HeatStep`).
+- Retour dans l'autre sens, une étape à la fois, après au moins une minute au frais.
+- **À vérifier** : une vraie partie longue. Rien ne prouve encore que la première étape suffise à refroidir le Mac.
+
+### Images jetées et un plantage (31 décembre 2026)
+
+Chaque vraie partie jetait 1 à 2 images par seconde. Des compteurs écrits en fin de partie (« Images jetées : … ») disent pourquoi : 471 sur 486, dans une partie de 704 s, étaient deux images prévues pour le même rafraîchissement. L'affichage, lui, était à l'heure (15 réveils tardifs, 5 ms au pire).
+
+Cause : quand la connexion prend du retard, toutes les images arrivent 20 à 80 ms plus tard qu'avant, et le tampon ne suivait que de 1 ms par image. Une image sur deux était perdue en attendant.
+
+- Après deux groupes en retard de suite, `FramePacer` augmente maintenant son délai d'un coup, de ce qui manque, et le tient 5 s. Quand l'horloge lissée suit le retard, le délai rend d'autant.
+- La première version ne le rendait pas. En vraie partie (237 s, `test-fluide`), elle jetait 0,5 image par seconde, mais la latence moyenne était de 124,5 ms, contre 100 à 111 avant : le retard était compté deux fois.
+- Fluidité « Très stable » : le délai peut atteindre 150 ms au lieu de 120.
+
+| Heures d'arrivée enregistrées en vraie partie (109 s), rejouées | Avant | Après |
+|---|---|---|
+| Images jetées | 156 | 26 |
+| Rafraîchissements avec une image répétée | 201 | 71 |
+| Latence moyenne (simulée) | 106,5 ms | 102,3 ms |
+
+Ce sont des chiffres simulés, sur un seul enregistrement (quatre variantes plus dures vont dans le même sens : moins de latence qu'avant, environ trois fois moins de pertes) : **une longue vraie partie avec la version finale reste à mesurer.** Une courte (89 s, `test-fluide2`) : 0,5 image jetée par seconde, 33 ms dans le tampon au lieu de 49, 116 ms en tout avec une réception plus lente (20 ms au lieu de 13).
+
+La tâche qui dessine demande aussi la priorité temps réel, comme les tâches audio. Les parties ne montrent pas qu'elle était nécessaire.
+
+Plantage corrigé : à la fermeture d'un flux, si le GPU finissait sa dernière image, le cache de textures CoreVideo pouvait partir avant ses textures (`GPUHold` le garde maintenant). Vu une fois, dans `testResetWhileDrawing`.
+
+### Moins de travail pour la même image (31 décembre 2026)
+
+Relecture de toute la chaîne d'image, sur MacBook Air M3 avec le clip GTA VI 1080p à 30 FPS. Aucun réglage retiré, aucune baisse de qualité choisie.
+
+| Temps par image | Avant | Après |
+|---|---|---|
+| Motion Flow (30 → 60) | 9,56 ms | 6,35 ms (−34 %) |
+| Motion Flow (×4) | 12,6 ms | 9,35 ms (−26 %) |
+| Motion Predict | 8,4 ms | 5,1 ms (−38 %) |
+| Moteur Apple, délai de génération | 14,6 à 15,0 ms | 14,3 ms |
+| Réseau DualStream | 2,17 ms | 2,08 ms (−4 %) |
+
+MetalFX et FSR 1 sont inchangés : rien à retirer sans toucher à l'image.
+
+**Image** : 15 modes sur 15 identiques au bit près à l'ancien code (tous les agrandissements, Motion Flow, Motion Predict). Moteur Apple : 77,2 dB, 1 niveau sur 255 d'écart au plus, sur 0,13 % des valeurs.
+
+**Mac entier**, plein écran, moteur Apple 30 → 60 et réseau DualStream (5 mesures avant, 4 après, celles où d'autres programmes chargeaient le Mac écartées) :
+
+| | Avant | Après |
+|---|---|---|
+| Processeur utilisé par DualStream | 34,8 % d'un cœur | 27,3 % (−22 %) |
+| Mac entier | 10,8 W (10,6 à 11,2) | 10,6 W (10,4 à 10,8) |
+| Tampon | 76 à 101 ms | 77 à 102 ms |
+
+**Image immobile** (pause, menu, écran fixe) : le nouveau code ne fabrique plus d'images entre deux images pareilles et ne retraite pas la même image. Mac entier : 10,9 W avant (une seconde mesure à 11,5 W, faite pendant que d'autres programmes travaillaient), 5,0 à 5,2 W après ; processeur 34 % puis 8,5 %. Mesuré avec une image répétée à l'identique : dans un vrai flux, une pause dont le fond bouge encore ne profite pas de ce gain.
+
+- **Mesures avec Motion Flow** : 10,0 et 12,3 W avant, 9,3 et 10,0 W après. **Motion Predict** : 7,4 W avant, 6,8 W après (une mesure chacun).
+- **Moteur Apple** : ses images ajoutées coûtent environ 4 W dans le Mac entier, dont environ 2,6 W pour le modèle d'Apple lui-même, que DualStream ne peut pas alléger. Quand l'image bouge, **le gain sur la chaleur est donc faible avec ce moteur**.
+- **Réception** : la boucle réseau ne se réveille plus 500 fois par seconde quand rien n'est en attente. Un paquet la réveille toujours tout de suite.
+- **Fenêtres** : les vagues de l'accueil passent à 20 images par seconde et s'arrêtent quand une autre app est au premier plan (6,5 % d'un cœur, puis environ 0). Trois flous posés sur le jeu sont devenus des fonds sombres unis. La courbe des statistiques est redessinée 30 fois par seconde au lieu de 60.
+
+**Première vraie partie** (GTA VI, PS5 par internet, 417 s, `test-optimise`), comparée à une partie du matin avec les mêmes réglages (704 s) :
+
+| | 09:32, avant | 14:06, après |
+|---|---|---|
+| Alerte de chaleur | à 10 min 41 | aucune en 6 min 57 |
+| Images jetées par seconde | 0,69 | 0,42 |
+| Latence moyenne / p95 | 100 / 122 ms | 105 / 131 ms |
+| Latence moyenne sans la réception | 94 ms | 96 ms |
+| Débit moyen reçu | 7,5 Mbps | 10,7 Mbps |
+
+La baisse des images jetées vient au moins en partie du tampon corrigé juste avant (0,53 par seconde avec `test-fluide2`, sur 89 s). Pour la chaleur, **rien n'est prouvé** : partie trop courte, Mac sorti de veille et sur batterie. Deux parties du matin de 6 à 7 min, avec MetalFX, n'avaient pas eu d'alerte non plus. **À refaire** : 15 à 20 min.
+
+**Essai de chaleur** (clip GTA VI décodé en direct, 10,8 Mbps, plein écran, moteur Apple et réseau DualStream, règle `HeatStep` active, Mac sur batterie) : 17 min 26 sans aucune alerte, arrêté à la main. Mac entier stable à 12,7 W, écran compris. 9 images jetées dans les 16 premières minutes, puis un à-coup de cause inconnue (62 en 20 s).
+
+**La charge de la batterie est la cause la plus probable des alertes.** Toutes les parties du 31 décembre avec alerte se jouaient Mac branché, batterie en charge (de 2 % dans la nuit, de 50 à 84 % le matin). Sur batterie, aucune : quatre parties du matin avec l'ancien code (18 min en tout, entre 9 h 02 et 9 h 26), celle de 14 h 06 et cet essai. L'absence d'alerte ne prouve donc pas l'effet du nouveau code. C'est une corrélation : **le même essai en charge reste à faire.**
+
+**Conseil ajouté** (`adviseUnplugging`) : Mac chaud, batterie en charge et à 40 % ou plus, DualStream propose de débrancher, une fois par partie, sans toucher à l'image. En dessous de 40 %, rien : débranché, il resterait moins de 50 minutes environ avant 20 %. Même explication dans le tableau de bord et dans Réglages › Général.
+
+**Deuxième vraie partie** (14 h 48, 383 s, `test-conseil`, sur batterie) : aucune alerte, donc pas de conseil. Latence 119 / 153 ms (moyenne / p95), 107 ms sans la réception, contre 96 ms à 14 h 06 : le réseau était moins régulier (réception p99 à 39 ms contre 30) et le tampon est monté de 37 à 47 ms. 0,55 image jetée par seconde. Le conseil n'a toujours pas été vu en vraie partie.

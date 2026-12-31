@@ -1008,6 +1008,36 @@ internal struct DSInputHistory {
     }
 }
 
+/// Copies of the last history packet, sent again shortly after a change. History packets are plain UDP: when the
+/// one carrying a press was lost, the console only learnt of it with the next change (often the release, so the
+/// press was late by its whole length). A copy keeps the number of its newest event, so the console takes from it
+/// only what it has not applied yet: nothing when the first packet arrived.
+internal struct DSHistoryTail {
+    /// The first copy fits before the controller's next report (7.5 ms on Bluetooth); the others are spread out
+    /// because Wi-Fi losses come in bursts.
+    static let delaysNs: [UInt64] = [4_000_000, 12_000_000, 30_000_000, 60_000_000, 120_000_000, 250_000_000]
+
+    private var changedAtNs: UInt64 = 0
+    private var step = DSHistoryTail.delaysNs.count
+
+    var nextDeadlineNs: UInt64? { step < Self.delaysNs.count ? changedAtNs &+ Self.delaysNs[step] : nil }
+
+    mutating func restart(nowNs: UInt64) {
+        changedAtNs = nowNs
+        step = 0
+    }
+
+    /// True when a copy has to leave now. Several delays passed at once ask for a single copy.
+    mutating func takeDue(nowNs: UInt64) -> Bool {
+        var due = false
+        while let next = nextDeadlineNs, nowNs >= next {
+            step += 1
+            due = true
+        }
+        return due
+    }
+}
+
 internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private static let stateIntervalNs: UInt64 = 8_000_000 // 8 ms = 125 Hz continuous motion/sticks
     private static let minStateSpacingNs: UInt64 = 1_000_000
@@ -1021,6 +1051,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
     private var stateSeq: UInt16 = 0
     private var history = DSInputHistory()
     private var reassert = DSInputReassertSchedule()
+    private var tail = DSHistoryTail()
     private let wake = DispatchSemaphore(value: 0)
 
     init(transport: DSTakionTransport) {
@@ -1113,6 +1144,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             pushed = true
         }
         reassert.track(from: prev, to: newState, nowNs: nowNs)
+        if pushed { tail.restart(nowNs: nowNs) }
         let changed = newState != prev
         lock.unlock()
 
@@ -1194,6 +1226,7 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
                 history.push(ev)
                 dueHistoryTail = true
             }
+            if tail.takeDue(nowNs: nowNs) { dueHistoryTail = true }
             let sSeq: UInt16
             let sinceLast = nowNs >= lastStateSentNs ? (nowNs - lastStateSentNs) : Self.stateIntervalNs
             let shouldSendState = sinceLast >= Self.stateIntervalNs
@@ -1211,7 +1244,8 @@ internal final class DSFeedbackLoopSender: @unchecked Sendable {
             if !shouldSendState && curState != previousState {
                 waitNs = min(waitNs, Self.minStateSpacingNs - min(sinceLast, Self.minStateSpacingNs))
             }
-            if let next = reassert.nextDeadlineNs {
+            for next in [reassert.nextDeadlineNs, tail.nextDeadlineNs] {
+                guard let next else { continue }
                 waitNs = min(waitNs, next > nowNs ? next - nowNs : 0)
             }
             lock.unlock()
@@ -2041,9 +2075,11 @@ public final class DSRemotePlaySession: @unchecked Sendable {
         let pathMTU = min(mtuIn, mtuOut)
 
         transport.onPeriodicTick = { [weak self] in
-            guard let self else { return }
-            self.videoAssembler.pollTimeouts()
+            guard let self else { return false }
+            let isAssembling = self.videoAssembler.pollTimeouts()
             self.updateRumble { $0.hapticsRumble.tick(now: ProcessInfo.processInfo.systemUptime) != nil }
+            // Motors that are on have to stop in time.
+            return isAssembling || self.lock.withLock { self.hapticsRumble.level != (0, 0) }
         }
 
         transport.onMediaUnit = { [weak self] unit in

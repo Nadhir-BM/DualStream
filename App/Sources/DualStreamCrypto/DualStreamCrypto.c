@@ -85,6 +85,37 @@ size_t ds_scan_annexb_units(
     return count;
 }
 
+bool ds_bytes_match(const uint8_t *a, const uint8_t *b, size_t count, uint8_t tolerance) {
+    if (tolerance == 0) {
+        return memcmp(a, b, count) == 0;
+    }
+    for (size_t done = 0; done < count;) {
+        size_t block = count - done < 960 ? count - done : 960;
+        /* No early exit inside a block: the compiler turns it into vector instructions. */
+        uint8_t apart = 0;
+        for (size_t i = done; i < done + block; i++) {
+            uint8_t hi = a[i] > b[i] ? a[i] : b[i], lo = a[i] > b[i] ? b[i] : a[i];
+            apart |= (uint8_t)(hi - lo) > tolerance;
+        }
+        if (apart) {
+            return false;
+        }
+        done += block;
+    }
+    return true;
+}
+
+void ds_blend_bytes(uint8_t *dst, const uint8_t *src, size_t count, int32_t share) {
+    if (share >= 256) {
+        memcpy(dst, src, count);
+        return;
+    }
+    const uint16_t own = (uint16_t)(share < 0 ? 0 : share), kept = (uint16_t)(256 - own);
+    for (size_t i = 0; i < count; i++) {
+        dst[i] = (uint8_t)((uint16_t)(dst[i] * kept + src[i] * own + 128) >> 8);
+    }
+}
+
 /* ============================================================================
  * 2. GF(2^8) Cauchy Reed-Solomon Erasure Codec (Primitive Poly 0x11d + NEON)
  * ============================================================================ */

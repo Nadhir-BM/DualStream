@@ -32,7 +32,7 @@
 "Code d'accès PlayStation requis" = "PlayStation passcode required";
 "macOS n'a pas autorisé l'accès au micro." = "macOS didn't allow access to the microphone.";
 "Rechercher des mises à jour…" = "Check for Updates…";
-"Rafraîchir l'image (Image clé IDR)" = "Refresh picture (IDR keyframe)";
+"Demander une image complète à la console" = "Ask the Console for a Full Picture";
 "Activer le son" = "Unmute";
 "Couper le son" = "Mute";
 "Bouton PlayStation (Accueil)" = "PlayStation button (Home)";
@@ -178,7 +178,7 @@
 "Actualiser PSN" = "Refresh PSN";
 "Ajouter par IP" = "Add by IP";
 "Associer (PIN)" = "Pair (PIN)";
-"Téléchargez et installez la mise à jour en un clic." = "Download and install the update in one click.";
+"DualStream peut la télécharger et l'installer." = "DualStream can download and install it for you.";
 "Voir la mise à jour" = "View update";
 "AirDrop est coupé tant que DualStream est ouvert, pour éviter les petites coupures du Wi-Fi. Il revient quand vous quittez DualStream." = "AirDrop is off while DualStream is open, to avoid short Wi-Fi drops. It comes back when you quit DualStream.";
 "Réactiver" = "Turn back on";
@@ -381,9 +381,9 @@
 "UPnP désactivé ou absent sur la box" = "UPnP disabled or missing on the router";
 
 /* Video quality (image pipeline) */
-"Pas de passe d'agrandissement : bicubique (Catmull-Rom) directement dans la passe d'affichage, la moins coûteuse." = "No enlargement pass: bicubic (Catmull-Rom) directly in the display pass, the cheapest option.";
-"Agrandissement spatial MetalFX d'Apple, calculé en plus grand puis réduit : contours nets, sans excès. Mesuré sur M3 : presque aussi fidèle que FSR 1, pour un coût proche." = "Apple MetalFX spatial upscaling, computed larger then reduced: crisp edges, not overdone. Measured on M3: almost as faithful as FSR 1, for a similar cost.";
-"Agrandissement AMD FSR 1 (EASU) + netteté adaptative (RCAS avec anti-bruit, qui n'amplifie pas les blocs de compression). Fonctionne sur tous les Mac." = "AMD FSR 1 upscaling (EASU) + adaptive sharpening (RCAS with denoise, which doesn't amplify compression blocks). Works on every Mac.";
+"Pas de passe d'agrandissement. L'image est agrandie en bicubique (Catmull-Rom) au moment de l'affichage. C'est l'option la moins coûteuse." = "No enlargement pass. The picture is enlarged with bicubic (Catmull-Rom) as it's displayed. This is the cheapest option.";
+"Agrandissement spatial MetalFX d'Apple, calculé en plus grand puis réduit pour des contours nets, sans excès. Mesuré sur un M3, il est presque aussi fidèle que FSR 1, pour un coût proche." = "Apple's MetalFX spatial upscaling, computed larger then reduced for crisp edges that aren't overdone. Measured on an M3, it's almost as faithful as FSR 1, for a similar cost.";
+"Agrandissement AMD FSR 1 (EASU), suivi d'une netteté adaptative (RCAS avec anti-bruit) qui n'amplifie pas les blocs de compression. Fonctionne sur tous les Mac." = "AMD FSR 1 upscaling (EASU), followed by adaptive sharpening (RCAS with denoise) that doesn't amplify compression blocks. Works on every Mac.";
 "Automatique (vers la résolution de sortie)" = "Automatic (to the output resolution)";
 "Ultra Qualité (×1,3)" = "Ultra Quality (×1.3)";
 "Qualité (×1,5)" = "Quality (×1.5)";
@@ -470,12 +470,12 @@
 "%@ %@ (%@)" = "%@ %@ (%@)";
 "%@ (plus grande que cet écran)" = "%@ (larger than this screen)";
 "%@ — recommandé" = "%@ — recommended";
-"%@ — recommandée" = "%@ — recommended";
+"%@ (recommandée)" = "%@ (recommended)";
 "%@ • %ld Hz (bureau rendu en %@)" = "%@ • %ld Hz (desktop rendered at %@)";
 "%@p → %@p (×%@), %@" = "%@p → %@p (×%@), %@";
 "%@p → %@p, bicubique dans la passe d'affichage" = "%@p → %@p, bicubic in the display pass";
 "%ld Go" = "%ld GB";
-"2 passes GPU : conversion puis agrandissement bicubique avec netteté légère. Aucun filtre. Résolution automatique un cran sous la recommandation." = "2 GPU passes: conversion, then bicubic enlargement with light sharpening. No filter. Automatic resolution one step below the recommendation.";
+"2 passes GPU : conversion, puis agrandissement bicubique avec une netteté légère, sans filtre. La résolution automatique est un cran sous la recommandation." = "2 GPU passes: conversion, then bicubic enlargement with light sharpening and no filter. The automatic resolution is one step below the recommendation.";
 "3 passes : conversion, agrandissement FSR 1 (le plus fidèle mesuré), netteté RCAS légère. Aucun filtre." = "3 passes: conversion, FSR 1 enlargement (the most faithful measured), light RCAS sharpening. No filter.";
 "3 passes : conversion, agrandissement FSR 1, netteté RCAS plus marquée. Aucun filtre." = "3 passes: conversion, FSR 1 enlargement, stronger RCAS sharpening. No filter.";
 "8 Go de mémoire : 1440p au plus." = "8 GB of memory: 1440p at most.";
@@ -553,7 +553,7 @@
 "%@ (recommandé)" = "%@ (recommended)";
 "Réglages modifiés à la main en mode Avancé." = "Settings changed by hand in Advanced mode.";
 "Tableau de bord des performances pendant le jeu" = "In-game performance dashboard";
-"Affiche en haut à droite, dans la couleur de l'interface, les FPS du jeu et de l'écran, le GPU, le processeur, la mémoire, le décodage, la latence, le débit et les pertes. « 1 % » et « 0,1 % » sont les FPS pendant les moments les plus lents." = "Shows game and screen FPS, GPU, CPU, memory, decoding, latency, bitrate and loss at the top right, in the interface colour. “1%” and “0.1%” are the FPS during the slowest moments.";
+"Affiche en haut à droite, dans la couleur de l'interface, les FPS du jeu et de l'écran, le GPU, le processeur, la mémoire, le décodage, la latence, le débit et les pertes. « 1 % » et « 0,1 % » sont les FPS pendant les moments les plus lents." = "Shows game and screen FPS, GPU, CPU, memory, decoding, latency, bitrate and loss at the top right, in the interface color. “1%” and “0.1%” are the FPS during the slowest moments.";
 "Fluidité et réactivité" = "Smoothness and responsiveness";
 "Aucune de ces options ne baisse la résolution ou le débit du flux envoyé par la console." = "None of these options lowers the resolution or bitrate of the stream sent by the console.";
 "Baisser la résolution de sortie automatique si le GPU n'arrive plus à suivre" = "Lower the automatic output resolution if the GPU can't keep up";
@@ -676,7 +676,7 @@
 "Flux HDR (écran compatible HDR)" = "HDR stream (HDR-capable screen)";
 "Flux pour Wi-Fi faible / instable" = "Stream for weak / unstable Wi-Fi";
 "PS5 1080p, PS4 720p, 12 Mbps. Le plus stable quand le Wi-Fi est loin ou chargé." = "PS5 1080p, PS4 720p, 12 Mbps. The most stable when Wi-Fi is far or busy.";
-"Désactivé : moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. À choisir pour les jeux compétitifs." = "Off: less delay, but a few frames may stay on screen a little longer when Wi-Fi varies. Pick this for competitive games.";
+"Désactivé : il y a moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. À choisir pour les jeux compétitifs." = "Off: there's less delay, but a few frames may stay on screen a little longer when Wi-Fi varies. Pick this for competitive games.";
 "Aucune image à générer avec ces réglages : le flux reçu atteint déjà les FPS affichés. Passez à 30 FPS reçus (jeux à 30 FPS) ou utilisez un écran plus rapide." = "No frame to generate with these settings: the received stream already reaches the displayed FPS. Switch to 30 received FPS (30 FPS games) or use a faster screen.";
 "1080p, 22 Mbps (PS4 : 15 Mbps). Un bon équilibre entre netteté et stabilité." = "1080p, 22 Mbps (PS4: 15 Mbps). Good balance of quality and stability.";
 "1080p, 30 Mbps (PS4 : 20 Mbps). L'image la plus nette, à choisir en Ethernet ou en Wi-Fi 6." = "1080p, 30 Mbps (PS4: 20 Mbps). The sharpest picture. Pick it on Ethernet or Wi-Fi 6.";
@@ -963,8 +963,8 @@
 "Vos amis Discord voient « Joue à DualStream », avec le jeu en cours et son image quand la console l'indique (réseau local). L'app Discord doit être ouverte sur ce Mac ; sans elle, rien n'est envoyé." = "Your Discord friends see “Playing DualStream”, with the current game and its picture when the console reports it (local network). The Discord app must be open on this Mac; without it, nothing is sent.";
 "Call of Duty · latence minimale" = "Call of Duty · minimum latency";
 "Les Sims · qualité d'image" = "The Sims · picture quality";
-"Pour les jeux de tir en ligne (Call of Duty…). 60 FPS, aucune image générée, plus petit tampon anti-saccades même en Wi-Fi, image en qualité Performance (2 passes GPU, sans filtre). C'est le réglage qui garde le moins de retard possible entre la manette et l'image. En Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie." = "For online shooters (Call of Duty…). 60 FPS, no generated frames, smallest anti-stutter buffer even on Wi-Fi, Performance picture quality (2 GPU passes, no filter). This keeps the delay between controller and picture as short as possible. On Wi-Fi, you may see a few micro-stutters when the network varies.";
-"Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. 60 FPS, anti-saccades renforcé pour une image régulière et profil d'image Haute qualité (FSR 1, netteté). La résolution de sortie ne baisse jamais en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4." = "For calm games (The Sims…), where you won't feel a few milliseconds. 60 FPS, stronger anti-stutter for an even picture and the High quality picture profile (FSR 1, sharpening). The output resolution never goes down during a game. The Sims 4 runs at about 60 FPS on PS5 and 30 FPS on PS4.";
+"Pour les jeux de tir en ligne (Call of Duty…). C'est le réglage qui garde le moins de retard possible entre la manette et l'image : 60 FPS, aucune image générée, le plus petit tampon anti-saccades même en Wi-Fi, et une image en qualité Performance (2 passes GPU, sans filtre). En Wi-Fi, quelques micro-saccades peuvent apparaître quand le réseau varie." = "For online shooters (Call of Duty…). This keeps the delay between controller and picture as short as possible: 60 FPS, no generated frames, the smallest anti-stutter buffer even on Wi-Fi, and Performance picture quality (2 GPU passes, no filter). On Wi-Fi, you may see a few micro-stutters when the network varies.";
+"Pour les jeux calmes (Les Sims…), où quelques millisecondes ne se sentent pas. DualStream affiche 60 FPS, renforce l'anti-saccades pour une image régulière et prend le profil d'image Haute qualité (FSR 1, netteté). La résolution de sortie ne baisse jamais en cours de partie. Les Sims 4 tournent à environ 60 FPS sur PS5 et à 30 FPS sur PS4." = "For calm games (The Sims…), where you won't feel a few milliseconds. DualStream shows 60 FPS, uses stronger anti-stutter for an even picture and picks the High quality picture profile (FSR 1, sharpening). The output resolution never goes down during a game. The Sims 4 runs at about 60 FPS on PS5 and 30 FPS on PS4.";
 "Adresse de %@ inconnue : impossible de la réveiller." = "DualStream doesn't know the address of %@, so it can't wake it.";
 "%@ répond, mais refuse de s'allumer. Allumez-la à la main, puis : Paramètres › Système › Économie d'énergie › Fonctions disponibles en mode repos › activez « Rester connecté à Internet » et « Activer l'allumage de la PS5 depuis le réseau ». Si c'est déjà fait, associez-la de nouveau à DualStream." = "%@ answers but won't turn on. Turn it on by hand, then: Settings › System › Power Saving › Features Available in Rest Mode › turn on “Stay Connected to the Internet” and “Enable Turning On PS5 from Network”. If you've already done that, pair it with DualStream again.";
 "%@ répond, mais refuse de s'allumer. Allumez-la à la main, puis : Paramètres › Paramètres d'économie d'énergie › Définir les fonctions disponibles en mode repos › cochez « Rester connecté à Internet » et « Activer l'allumage de la PS4 depuis le réseau ». Si c'est déjà fait, associez-la de nouveau à DualStream." = "%@ answers but won't turn on. Turn it on by hand, then: Settings › Power Save Settings › Set Features Available in Rest Mode › check “Stay Connected to the Internet” and “Enable Turning On PS4 from Network”. If you've already done that, pair it with DualStream again.";
@@ -1202,7 +1202,7 @@
 "Retour" = "Back";
 "Plus d'actions" = "More actions";
 "Ouvrir le chat" = "Open Chat";
-"Le plus simple : appliquez la recommandation, puis choisissez une carte dans « Image et fluidité » si besoin." = "The easiest way: apply the recommendation, then pick a card in “Picture & Smoothness” if needed.";
+"Commencez par appliquer la recommandation, puis choisissez une carte dans « Image et fluidité » si besoin." = "Start by applying the recommendation, then pick a card in “Picture & Smoothness” if needed.";
 "Image et fluidité" = "Picture & Smoothness";
 "Réactif" = "Responsive";
 "Belle image" = "Best Picture";
@@ -1371,18 +1371,8 @@
 "Cette manette n'indique pas sa batterie." = "This controller doesn't report its battery.";
 "En charge" = "Charging";
 "Veille" = "Sleep";
-"Prenez une photo" = "Take a picture";
-"Filmez votre partie" = "Record your game";
-"Gardez les 30 dernières secondes" = "Keep the last 30 seconds";
-"Retrouvez tout dans la galerie" = "Find everything in the gallery";
 "Ajoutez des widgets au bureau" = "Add widgets to your desktop";
-"Pendant le jeu, appuyez brièvement sur Create (Share sur PS4) ou faites %@. L'image est rangée dans le dossier de votre console." = "During a game, press Create briefly (Share on PS4) or use %@. The picture goes into your console's folder.";
-"Pendant le jeu, le bouton Filmer (⇧⌘E) démarre la vidéo. Appuyez encore pour l'arrêter. Le son du jeu est enregistré aussi." = "During a game, the Record button (⇧⌘E) starts the video. Press it again to stop. The game's sound is recorded too.";
-"Une belle action ? Appuyez deux fois sur Create ou faites ⇧⌘K. L'option doit être activée avant l'action. Elle prend environ 100 Mo de mémoire pendant le jeu." = "A great move? Press Create twice or use ⇧⌘K. The option must be on before it happens. It takes about 100 MB of memory during a game.";
-"La page Galerie regroupe vos photos et vos vidéos. C'est là que vous pouvez les revoir, les modifier ou les supprimer." = "The Gallery page has all your photos and videos. That's where you can look at them again, edit them or delete them.";
 "Dernier jeu, trophées, amis, captures, consoles ou batterie de la manette : faites un clic droit sur le bureau, puis « Modifier les widgets »." = "Last game, trophies, friends, captures, consoles or controller battery: right-click the desktop, then choose “Edit Widgets”.";
-"Option activée" = "Option on";
-"Activer cette option" = "Turn this option on";
 "Passer" = "Skip";
 "Terminer" = "Done";
 "Suivant" = "Next";
@@ -1600,9 +1590,13 @@
 "Casque reconnecté : le son est revenu" = "Headphones reconnected: sound is back";
 "Casque déconnecté : son coupé, touche Options envoyée" = "Headphones disconnected: sound muted, Options pressed";
 "Casque déconnecté : son coupé" = "Headphones disconnected: sound muted";
+"Le Mac chauffe : images ajoutées coupées" = "Your Mac is hot: added frames off";
 "Le Mac chauffe : image allégée" = "Your Mac is hot: picture effects reduced";
+"La recharge fait chauffer le Mac : débranchez-le si vous pouvez" = "Charging heats your Mac: unplug it if you can";
+"Génération d'images coupée : le Mac est trop chaud, et la recharge le fait chauffer aussi. Débranchez-le si vous pouvez." = "Frame generation is off: the Mac is too hot, and charging heats it as well. Unplug it if you can.";
+"Recharger la batterie fait aussi chauffer le Mac. Si vous pouvez, rechargez-le avant de jouer, puis débranchez-le." = "Charging the battery also heats your Mac. If you can, charge it before you play, then unplug it.";
 "Alléger l'image quand le Mac chauffe" = "Reduce picture effects when the Mac gets hot";
-"Quand le Mac chauffe trop, il ralentit et le jeu saccade. DualStream retire les effets d'image avant d'en arriver là, puis les remet quand le Mac a refroidi depuis au moins une minute. Vos réglages ne changent pas." = "When the Mac gets too hot, it slows down and the game stutters. DualStream removes the picture effects before it comes to that, then puts them back once the Mac has been cool for at least a minute. Your settings do not change.";
+"Quand le Mac chauffe trop, il ralentit et le jeu saccade. DualStream retire d'abord les images ajoutées, qui chauffent le plus, puis les autres effets si ça ne suffit pas. Tout revient quand le Mac a refroidi depuis au moins une minute. Vos réglages ne changent pas." = "When the Mac gets too hot, it slows down and the game stutters. DualStream first removes the added frames, which heat it the most, then the other effects if that isn't enough. Everything comes back once the Mac has been cool for at least a minute. Your settings do not change.";
 "Barre de jeu" = "Game bar";
 "Place à l'écran" = "Place on screen";
 "Remettre la barre d'origine" = "Restore the original bar";
@@ -1706,18 +1700,27 @@
 /* Upscaling with Apple's network, details, 4K */
 "IA Apple (super résolution)" = "Apple AI (super resolution)";
 "IA Apple" = "Apple AI";
-"La plus belle image. Une IA d'Apple redessine chaque image du jeu sur le Neural Engine : contours nets, blocs de compression effacés. Ajoute environ 30 ms de délai. Nécessite macOS 26. Quand DualStream ajoute des images entre celles du jeu, MetalFX prend le relais." = "The best picture. An Apple AI redraws every game frame on the Neural Engine: clean edges, compression blocks removed. Adds about 30 ms of delay. Requires macOS 26. When DualStream adds frames between the game's own, MetalFX takes over.";
+"IA DualStream" = "DualStream AI";
+"Super résolution DualStream (recommandé)" = "DualStream super resolution (recommended)";
+"L'image la plus fidèle. Une petite IA, entraînée sur des jeux compressés comme un flux Remote Play, retrouve les contours et les textures sans durcir l'image. Elle n'ajoute aucun délai et traite aussi les images ajoutées." = "The most faithful picture. A small AI, trained on games compressed like a Remote Play stream, brings back outlines and textures without making the picture look harsh. It adds no delay and also works on the added frames.";
+"La plus belle image. Une IA d'Apple redessine chaque image du jeu sur le Neural Engine, avec des contours nets et sans blocs de compression. Elle ajoute environ 30 ms de délai et nécessite macOS 26. Quand DualStream ajoute des images entre celles du jeu, MetalFX prend le relais." = "The best picture. An Apple AI redraws every game frame on the Neural Engine, with clean edges and no compression blocks. It adds about 30 ms of delay and requires macOS 26. When DualStream adds frames between the game's own, MetalFX takes over.";
 "Agrandissement FSR 1, avec des détails et une netteté légers." = "FSR 1 upscaling, with light details and sharpness.";
-"Agrandissement FSR 1, avec des détails et une netteté bien visibles. Pas de délai en plus." = "FSR 1 upscaling, with clearly visible details and sharpness. No added delay.";
-"La plus belle image : l'IA d'Apple redessine chaque image (macOS 26), l'image reste naturelle et le débit augmente en qualité automatique (26 Mbps en Wi-Fi, 40 Mbps en Ethernet). Ajoute environ 30 ms de délai." = "The best picture: Apple's AI redraws every frame (macOS 26), the picture stays natural, and the bitrate goes up in automatic quality (26 Mbps on Wi-Fi, 40 Mbps on Ethernet). Adds about 30 ms of delay.";
+"Agrandissement FSR 1, avec des détails et une netteté bien visibles, sans délai en plus." = "FSR 1 upscaling, with clearly visible details and sharpness and no added delay.";
+"La plus belle image. L'IA d'Apple redessine chaque image (macOS 26) en gardant un rendu naturel. En qualité automatique, le débit augmente aussi : 26 Mbps en Wi-Fi, 40 Mbps en Ethernet. Ajoute environ 30 ms de délai." = "The best picture. Apple's AI redraws every frame (macOS 26) and keeps it looking natural. In automatic quality, the bitrate goes up too: 26 Mbps on Wi-Fi, 40 Mbps on Ethernet. Adds about 30 ms of delay.";
 "Choisissez une qualité avec agrandissement pour aller jusqu'à la 4K." = "Pick a quality with upscaling to go up to 4K.";
 "Cet écran a moins de pixels : l'image est calculée en %@ puis réduite, ce qui affine les contours. Sur un écran 4K, tous les pixels sont affichés." = "This screen has fewer pixels: the picture is computed at %@ then reduced, which refines edges. On a 4K screen, every pixel is shown.";
 "Détails (textures et relief)" = "Details (texture and relief)";
-"C'est ce qui se voit le plus : feuillages, visages, façades et routes ressortent, sans contour blanc ni bruit en plus." = "This is what shows the most: leaves, faces, buildings and roads stand out, with no white outline or extra noise.";
+"C'est le réglage qui se voit le plus. Il fait ressortir les feuillages, les visages, les façades et les routes, sans contour blanc ni bruit en plus." = "This setting makes the most visible difference. It brings out leaves, faces, buildings and roads, with no white outline or extra noise.";
 "MetalFX temporel et FSR 2/3 ont besoin de la profondeur et des vecteurs de mouvement du jeu, qu'un flux vidéo ne contient pas. L'IA d'Apple, MetalFX spatial et FSR 1 travaillent sur l'image seule. Ces traitements sont ignorés en HDR10." = "Temporal MetalFX and FSR 2/3 need the game's depth and motion vectors, which a video stream doesn't contain. Apple's AI, spatial MetalFX and FSR 1 work on the picture alone. This processing is ignored in HDR10.";
 
-/* 1.0.9, build 4 */
-"Une image plus nette, plus fluide" = "A sharper, smoother picture";
-"DualStream agrandit mieux l'image, avec des contours plus naturels. Et les images ajoutées entre celles du jeu sont moins floues quand la caméra tourne. Pour choisir, ouvrez Réglages, Image et fluidité." = "DualStream enlarges the picture better, with more natural edges. And the frames added between the game's own are less blurry when the camera turns. To choose, open Settings, Picture & Smoothness.";
-"Image reçue" = "Received picture";
-"Image améliorée" = "Improved picture";
+/* An update of the same version */
+"Une nouvelle version de DualStream est prête à être téléchargée." = "A new version of DualStream is ready to download.";
+"Une nouvelle version de DualStream est disponible" = "A new version of DualStream is available";
+
+/* Presentation of the fifth build */
+"Plus de détails, moins de latence" = "More detail, less latency";
+"Une nouvelle IA redessine les contours et les textures, même sur les images ajoutées pour passer de 30 à 60 FPS. Avec une DualSense, vos gestes sur les sticks partent aussi plus tôt vers la console. Pour essayer l'IA, passez les réglages en mode Avancé et ouvrez Image et fluidité." = "A new AI redraws edges and textures, even on the frames added to go from 30 to 60 FPS. With a DualSense, your stick moves also leave for the console sooner. To try the AI, switch the settings to Advanced and open Picture & Smoothness.";
+"Maintenant" = "Now";
+"Au ralenti" = "Slowed down";
+"Plus de détails" = "More detail";
+"Moins de latence" = "Less latency";

@@ -631,6 +631,18 @@ struct HomeBackdrop: View {
     var moves = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isVisible = true
+    @State private var clock = WaveClock()
+
+    /// Time of the waves. It stops with them, so that they start again from where they were.
+    final class WaveClock {
+        private var time = Date.timeIntervalSinceReferenceDate, last: Double?
+
+        func time(at date: Double) -> Double {
+            if let last, date > last, date - last < 0.5 { time += date - last }
+            last = max(last ?? date, date)
+            return time
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -638,9 +650,9 @@ struct HomeBackdrop: View {
                 sky
                 Group {
                     glow
-                    // The waves are slow enough for 30 images a second.
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moves || reduceMotion || !isVisible)) { timeline in
-                        ribbons(at: reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate)
+                    // At their fastest, the waves move by less than a pixel from one of these 20 images a second to the next.
+                    TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moves || reduceMotion || !isVisible)) { timeline in
+                        ribbons(at: reduceMotion ? 0 : clock.time(at: timeline.date.timeIntervalSinceReferenceDate))
                     }
                 }
                 .opacity(strength)
@@ -763,23 +775,29 @@ struct HomeBackdrop: View {
     }
 }
 
-/// Tells whether the window can be seen: the waves stop when it is closed, minimized or covered.
+/// Tells whether the window is being used: the waves stop when it is closed, minimized or covered, and while the user
+/// works in another app (they cost a tenth of a processor core).
 private struct WindowVisibilityReader: NSViewRepresentable {
     @Binding var isVisible: Bool
 
     final class Probe: NSView {
         var onChange: (Bool) -> Void = { _ in }
-        private var observer: NSObjectProtocol?
+        private var observers: [NSObjectProtocol] = []
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
             guard let window else { return }
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] note in
-                self?.onChange((note.object as? NSWindow)?.occlusionState.contains(.visible) ?? false)
+            let changes: [(Notification.Name, AnyObject?)] = [(NSWindow.didChangeOcclusionStateNotification, window),
+                                                              (NSApplication.didBecomeActiveNotification, nil), (NSApplication.didResignActiveNotification, nil)]
+            observers = changes.map { name, object in
+                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.update() }
+                }
             }
         }
-        deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+        private func update() { onChange(NSApplication.shared.isActive && window?.occlusionState.contains(.visible) ?? false) }
+        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 
     func makeNSView(context: Context) -> Probe {

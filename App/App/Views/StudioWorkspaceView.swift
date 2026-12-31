@@ -192,7 +192,7 @@ public struct StudioWorkspaceView: View {
         .animation(.easeOut(duration: 0.25), value: showsUpdatePrompt)
         .overlay {
             if isPresenting {
-                WhatsNewView(photoShortcut: appState.settings.preferences.screenshotShortcut.display, keepsReplay: $appState.settings.preferences.keepReplay) {
+                WhatsNewView {
                     WhatsNew.markPresented()
                     showsWhatsNew = false
                 }
@@ -600,15 +600,16 @@ public struct StudioWorkspaceView: View {
                     }
                 }
 
-                if case .updateAvailable(let version, _, _) = updateManager.state {
+                if case .updateAvailable(let label, _, _) = updateManager.state {
+                    let version = UpdateManager.withoutBuild(label)
                     HStack(spacing: 12) {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.title3)
                             .foregroundStyle(.tint)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L("DualStream v%@ est disponible", version))
+                            Text(version == updateManager.currentAppVersion ? L("Une nouvelle version de DualStream est disponible") : L("DualStream v%@ est disponible", version))
                                 .font(.headline)
-                            Text("Téléchargez et installez la mise à jour en un clic.")
+                            Text("DualStream peut la télécharger et l'installer.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -1063,7 +1064,7 @@ public struct StudioWorkspaceView: View {
                 }
                 caption(isAdvanced
                         ? L("Appliquer la recommandation règle la qualité vidéo, la résolution de sortie et les performances sur « Automatique ». Vous pouvez ensuite tout personnaliser.")
-                        : L("Le plus simple : appliquez la recommandation, puis choisissez une carte dans « Image et fluidité » si besoin."))
+                        : L("Commencez par appliquer la recommandation, puis choisissez une carte dans « Image et fluidité » si besoin."))
             } header: {
                 Text("Recommandation pour ce Mac")
             }
@@ -1076,7 +1077,10 @@ public struct StudioWorkspaceView: View {
                     caption(L("Mac débranché et batterie à 20 % ou moins : le Mac arrête d'agrandir et de retoucher l'image, et de créer des images en plus. Tout redevient normal une fois le Mac branché. Vos réglages ne changent pas."))
                 }
                 Toggle("Alléger l'image quand le Mac chauffe", isOn: $appState.settings.preferences.heatSaver)
-                caption(L("Quand le Mac chauffe trop, il ralentit et le jeu saccade. DualStream retire les effets d'image avant d'en arriver là, puis les remet quand le Mac a refroidi depuis au moins une minute. Vos réglages ne changent pas."))
+                caption(L("Quand le Mac chauffe trop, il ralentit et le jeu saccade. DualStream retire d'abord les images ajoutées, qui chauffent le plus, puis les autres effets si ça ne suffit pas. Tout revient quand le Mac a refroidi depuis au moins une minute. Vos réglages ne changent pas."))
+                if appState.batteryMonitor.status.percent != nil {
+                    caption(L("Recharger la batterie fait aussi chauffer le Mac. Si vous pouvez, rechargez-le avant de jouer, puis débranchez-le."))
+                }
                 if isAdvanced {
                     Toggle("Garder la barre de statistiques toujours visible", isOn: $appState.settings.preferences.keepHUDVisible)
                         .disabled(!prefs.showHUDStats)
@@ -2037,7 +2041,7 @@ public struct StudioWorkspaceView: View {
                     .tag(OutputResolution.automatic)
                 Text(L("Native de l'écran (%@)", pixelSize(display.backingWidth, display.backingHeight))).tag(OutputResolution.native)
                 ForEach(presets) { res in
-                    Text(res == rec.output ? L("%@ — recommandée", res.label) : res.label).tag(res)
+                    Text(res == rec.output ? L("%@ (recommandée)", res.label) : res.label).tag(res)
                 }
                 // A preset chosen on a larger screen stays selectable (and is clamped to the window).
                 if let size = prefs.outputResolution.size, !presets.contains(prefs.outputResolution) {
@@ -2131,7 +2135,7 @@ public struct StudioWorkspaceView: View {
                     Slider(value: qualityBinding({ Double($0.detail) }, { $0.upscalerDetail = Float($1) }), in: 0...1, step: 0.05)
                         .accessibilityLabel(L("Détails (textures et relief)"))
                 }
-                caption(L("C'est ce qui se voit le plus : feuillages, visages, façades et routes ressortent, sans contour blanc ni bruit en plus."))
+                caption(L("C'est le réglage qui se voit le plus. Il fait ressortir les feuillages, les visages, les façades et les routes, sans contour blanc ni bruit en plus."))
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -2313,7 +2317,7 @@ public struct StudioWorkspaceView: View {
             Picker("Génération d'images", selection: $appState.settings.preferences.frameGeneration) {
                 ForEach(FrameGenerationMode.allCases) { mode in
                     Text(mode == FrameGenerationMode.recommended(receiving: prefs.streamFrameRate == .fps30 && !prefs.lowLatencyMode ? 30 : 60)
-                         ? L("%@ — recommandée", mode.label) : mode.label).tag(mode)
+                         ? L("%@ (recommandée)", mode.label) : mode.label).tag(mode)
                         .selectionDisabledIfSupported(!mode.isAvailableOnThisMac)
                 }
             }
@@ -2341,7 +2345,7 @@ public struct StudioWorkspaceView: View {
                 .disabled(prefs.usesLowLatencyPacing)
             Text(prefs.strongFramePacing
                  ? L("Garde un peu d'avance pour absorber les variations du Wi-Fi et de la génération d'images. L'image reste régulière, avec environ 10 à 20 ms de latence en plus.")
-                 : L("Désactivé : moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. À choisir pour les jeux compétitifs."))
+                 : L("Désactivé : il y a moins de retard, mais quelques images peuvent rester affichées un peu plus longtemps quand le Wi-Fi varie. À choisir pour les jeux compétitifs."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -2909,7 +2913,9 @@ struct UpdatePromptView: View {
         switch state {
         case .updateAvailable(let version, _, _):
             title(L("Mise à jour disponible"), size)
-            detail(L("DualStream v%@ est prête à être téléchargée. Vous avez v%@.", version, installed))
+            let new = UpdateManager.withoutBuild(version), mine = UpdateManager.withoutBuild(installed)
+            // A new build of the same version: its number would only be confusing.
+            detail(new == mine ? L("Une nouvelle version de DualStream est prête à être téléchargée.") : L("DualStream v%@ est prête à être téléchargée. Vous avez v%@.", new, mine))
             if !notes.isEmpty {
                 Button { withAnimation(.easeInOut(duration: 0.25)) { showsNotes.toggle() } } label: {
                     Text(verbatim: showsNotes ? L("Masquer les nouveautés") : L("Voir les nouveautés")).font(.system(size: 13, weight: .semibold))
@@ -2933,7 +2939,7 @@ struct UpdatePromptView: View {
             .padding(.top, 10)
         case .readyToRestart(let version):
             title(L("Prête à installer"), size)
-            detail(L("DualStream v%@ est téléchargée. L'app redémarre pour l'installer.", version))
+            detail(L("DualStream v%@ est téléchargée. L'app redémarre pour l'installer.", UpdateManager.withoutBuild(version)))
             HStack(spacing: 22) {
                 NewsButton(title: L("Installer et redémarrer"), action: restart)
                 NewsQuietButton(title: L("Plus tard"), action: dismiss).keyboardShortcut(.cancelAction)
@@ -3263,7 +3269,7 @@ final class NotesTranslationCache: ObservableObject {
 /// framework, macOS 15+). Sentences are translated as they arrive and cached for next time.
 struct ReleaseNotesView: View {
     let notes: String
-    /// Show only the builds newer than this one; nil shows every build of the release.
+    /// Show only what is newer than this build, without naming the builds (update window); nil shows every build of the release.
     let installedBuild: Int?
     /// Invisible copy that only fills the translation cache.
     var prefetchOnly = false
@@ -3276,7 +3282,10 @@ struct ReleaseNotesView: View {
 
     enum TranslationState: Equatable { case idle, available, translating, unavailable }
 
-    private var parsed: ReleaseNotes { ReleaseNotes.parse(notes, newerThanBuild: installedBuild) }
+    private var parsed: ReleaseNotes {
+        let all = ReleaseNotes.parse(notes, newerThanBuild: installedBuild)
+        return installedBuild == nil ? all : all.withoutBuilds
+    }
     private var targetCode: String { languages.language.resolvedCode }
     private var needsTranslation: Bool { !targetCode.hasPrefix("en") }
 

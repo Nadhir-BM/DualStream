@@ -435,7 +435,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                     sendNotification(
                         identifier: "dualstream.update.available.\(remoteLabel)",
                         title: L("Mise à jour disponible"),
-                        subtitle: "Version \(remoteLabel)",
+                        subtitle: "Version \(cleanRemoteVersion)",
                         body: L("Une nouvelle version de DualStream est disponible. Cliquez pour mettre à jour.")
                     )
                 }
@@ -469,6 +469,11 @@ public final class UpdateManager: NSObject, ObservableObject {
     public nonisolated static func versionLabel(_ version: String, build: Int?) -> String {
         guard let build, build > 0 else { return version }
         return "\(version) (build \(build))"
+    }
+
+    /// "1.0.6 (build 32)" → "1.0.6": the notices of an update name the version only.
+    public nonisolated static func withoutBuild(_ label: String) -> String {
+        label.replacingOccurrences(of: #"(?i)\s*(-|\()?\s*build\s+\d+\)?$"#, with: "", options: .regularExpression)
     }
 
     public var installedVersionLabel: String {
@@ -667,7 +672,7 @@ public final class UpdateManager: NSObject, ObservableObject {
                 self.sendNotification(
                     identifier: "dualstream.update.ready.\(version)",
                     title: L("Prêt à redémarrer"),
-                    subtitle: "Version \(version)",
+                    subtitle: "Version \(Self.withoutBuild(version))",
                     body: L("La mise à jour est téléchargée. Cliquez pour redémarrer.")
                 )
             }
@@ -953,6 +958,20 @@ public struct ReleaseNotes: Equatable, Sendable {
             return parse(markdown, newerThanBuild: nil)
         }
         return ReleaseNotes(blocks: blocks)
+    }
+
+    /// The same notes with no build in the headings: "Build 36 — Profile card" → "Profile card", and "Build 5" alone goes.
+    var withoutBuilds: ReleaseNotes {
+        var kept: [Block] = []
+        for var block in blocks {
+            if block.kind == .heading {
+                block.text = block.text.replacingOccurrences(of: #"(?i)^build\s+\d+\s*[—–:-]?\s*"#, with: "", options: .regularExpression)
+                if block.text.isEmpty { continue }
+            }
+            block.id = kept.count
+            kept.append(block)
+        }
+        return ReleaseNotes(blocks: kept)
     }
 
     static func buildNumber(inHeading title: String) -> Int? {

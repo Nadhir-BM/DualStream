@@ -1,6 +1,7 @@
+import AVFoundation
 import SwiftUI
 
-/// Scenes of the presentation: the two pages about the editors, then those of the third and fourth builds. Each one plays
+/// Scenes of the presentation: the two pages about the editors, then those of the third and fifth builds. Each one plays
 /// again and again while its page is on screen.
 
 /// Plays `last` steps, waits, and starts again. `step` stays at the last one with reduced motion.
@@ -426,82 +427,295 @@ struct NewsCare<Clip: View>: View {
     private var motion: Animation { reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.78) }
 }
 
-/// The same picture of a game without, then with the enlargement (both made by the app). Then pictures come in
-/// between the game's own, and the rate doubles.
-struct NewsSharper: View {
-    let soft: CGImage?
-    let sharp: CGImage?
-    let isCurrent: Bool
-    let size: CGSize
-    @State private var step = 0
+// MARK: - Build 5
+
+/// The same moment of a game twice in one video, one above the other: as the console sends it (30 FPS), then as DualStream
+/// shows it (its network, and the added pictures: 60 FPS). Both halves are layers of one player: they cannot drift apart.
+@MainActor final class NewsPairPlayer: ObservableObject {
+    let player = AVQueuePlayer()
+    private var looper: AVPlayerLooper?
+
+    init() {
+        player.isMuted = true
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        if let url = WhatsNew.resource("News-pair", "mp4") { looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url)) }
+    }
+
+    func play(_ plays: Bool) { if plays { player.play() } else { player.pause() } }
+}
+
+/// One half of it, filling its frame.
+private struct NewsHalf: NSViewRepresentable {
+    let player: AVPlayer
+    let isAfter: Bool
+
+    func makeNSView(context: Context) -> HalfView { HalfView(player: player, isAfter: isAfter) }
+    func updateNSView(_ view: HalfView, context: Context) {}
+    static func dismantleNSView(_ view: HalfView, coordinator: ()) { view.picture.player = nil }
+
+    final class HalfView: NSView {
+        static let half = CGSize(width: 1120, height: 784)
+        let picture: AVPlayerLayer
+        private let isAfter: Bool
+
+        init(player: AVPlayer, isAfter: Bool) {
+            picture = AVPlayerLayer(player: player)
+            self.isAfter = isAfter
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            picture.videoGravity = .resize
+            layer?.addSublayer(picture)
+        }
+
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            let k = max(bounds.width / Self.half.width, bounds.height / Self.half.height), w = Self.half.width * k, h = Self.half.height * k
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            // The second half is the lower one.
+            picture.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2 - (isAfter ? 0 : h), width: w, height: 2 * h)
+            CATransaction.commit()
+        }
+    }
+}
+
+/// One half, over its still picture (all there is with reduced motion).
+private struct NewsGame: View {
+    let still: CGImage?
+    let player: AVPlayer
+    let isAfter: Bool
+    let area: CGSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let whole = CGSize(width: size.width + 40, height: size.height), isStrip = step > 1
-        ZStack {
-            ZStack(alignment: .leading) {
-                scene(soft, whole).overlay(alignment: .topTrailing) { label("Image reçue").padding(.trailing, 40) }
-                scene(sharp, whole).overlay(alignment: .topLeading) { label("Image améliorée") }
-                    .mask(alignment: .leading) { Rectangle().frame(width: step > 0 ? whole.width : 0) }
-                Rectangle().fill(Color.white).frame(width: 3).shadow(color: .black.opacity(0.5), radius: 6)
-                    .offset(x: step > 0 ? whole.width : -3)
-            }
-            .animation(reduceMotion ? .easeOut(duration: 0.2) : step == 1 ? .easeInOut(duration: 1.7) : .easeOut(duration: 0.4), value: step > 0)
-            .blur(radius: isStrip ? 22 : 0).overlay(Color.black.opacity(isStrip ? 0.55 : 0))
-            .frame(width: whole.width, height: whole.height).clipped().offset(x: 20)
-            strip.opacity(isStrip ? 1 : 0)
-        }
-        .frame(width: size.width, height: size.height)
-        .animation(motion(0), value: step)
-        .modifier(Steps(isPlaying: isCurrent, seconds: [1.1, 2.9, 1.5], step: $step))
+        Color(red: 0.08, green: 0.09, blue: 0.15)
+            .overlay { if let still { Image(decorative: still, scale: 1).resizable().interpolation(.high).scaledToFill() } }
+            .overlay { if !reduceMotion { NewsHalf(player: player, isAfter: isAfter) } }
+            .frame(width: area.width, height: area.height).clipped()
     }
+}
 
-    /// Three pictures of the game, then the two that DualStream adds.
-    private var strip: some View {
-        let slot = size.width * 0.185, height = slot * 1.25
-        return VStack(spacing: size.height * 0.08) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                ZStack {
-                    ForEach([30, 60], id: \.self) { rate in
-                        let isShown = (rate == 60) == (step > 2)
-                        Text(verbatim: "\(rate)").font(.system(size: size.height * 0.2, weight: .bold).monospacedDigit())
-                            .offset(y: isShown || reduceMotion ? 0 : rate == 60 ? 30 : -30).opacity(isShown ? 1 : 0)
-                    }
-                }
-                Text(verbatim: "FPS").font(.system(size: size.height * 0.07, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
-            }
-            ZStack {
-                ForEach(0..<5, id: \.self) { i in
-                    let isAdded = i % 2 == 1, isHere = isAdded ? step > 2 : step > 1
-                    scene(sharp, CGSize(width: slot * 1.7, height: height)).offset(x: CGFloat(2 - i) * slot * 0.12)
-                        .frame(width: slot - 10, height: height).clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(isAdded ? 1 : 0.25), lineWidth: isAdded ? 3 : 1))
-                        .overlay(alignment: .top) {
-                            if isAdded {
-                                Image(systemName: "plus").font(.system(size: 13, weight: .heavy)).foregroundStyle(.black)
-                                    .frame(width: 28, height: 28).background(Color.white, in: Circle()).offset(y: -14)
-                            }
-                        }
-                        .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
-                        .scaleEffect(isHere ? 1 : 0.6).offset(x: CGFloat(i - 2) * slot, y: isHere || reduceMotion ? 0 : isAdded ? 60 : 24).opacity(isHere ? 1 : 0)
-                        .animation(motion(isHere ? Double(i / 2) * 0.1 : 0), value: step)
-                }
-            }
-            .frame(height: height)
+private struct NewsLabel: View {
+    let text: LocalizedStringKey
+    let symbol: String
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+            Text(text).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
         }
+        .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.65), in: Capsule())
     }
+}
 
-    private func scene(_ picture: CGImage?, _ area: CGSize) -> some View {
-        Color(red: 0.08, green: 0.09, blue: 0.15).overlay {
-            if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high).scaledToFill().transition(.opacity) }
+/// Before on the left of the line, after on its right (`line`: 0…1 of the width).
+private struct NewsBeforeAfter: View {
+    let soft: CGImage?, sharp: CGImage?
+    let player: AVPlayer
+    let line: CGFloat
+    let area: CGSize
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            NewsGame(still: soft, player: player, isAfter: false, area: area)
+            NewsGame(still: sharp, player: player, isAfter: true, area: area)
+                .mask(alignment: .trailing) { Rectangle().frame(width: max(0, area.width * (1 - line))) }
+            Rectangle().fill(Color.white).frame(width: 3).shadow(color: .black.opacity(0.5), radius: 6)
+                .overlay {
+                    Image(systemName: "arrow.left.and.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.black)
+                        .frame(width: 36, height: 36).background(Color.white, in: Circle()).shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                }
+                .frame(width: 3).offset(x: area.width * line - 1.5)
         }
         .frame(width: area.width, height: area.height).clipped()
     }
+}
 
-    private func label(_ text: LocalizedStringKey) -> some View {
-        Text(text).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
-            .padding(.horizontal, 14).frame(height: 32).background(Color.black.opacity(0.65), in: Capsule()).padding(24)
+/// 30, then 60.
+private struct NewsRate: View {
+    let isDoubled: Bool
+    let height: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: height * 0.05) {
+            ZStack {
+                ForEach([30, 60], id: \.self) { rate in
+                    let isShown = (rate == 60) == isDoubled
+                    Text(verbatim: "\(rate)").font(.system(size: height, weight: .bold).monospacedDigit())
+                        .offset(y: isShown || reduceMotion ? 0 : rate == 60 ? height * 0.3 : -height * 0.3).opacity(isShown ? 1 : 0)
+                }
+            }
+            Text(verbatim: "FPS").font(.system(size: height * 0.36, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+        }
+    }
+}
+
+/// Three pictures of the game, then the two that DualStream adds.
+private struct NewsStrip: View {
+    let picture: CGImage?
+    let isHere: Bool, isDoubled: Bool
+    let slot: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let height = slot * 1.25
+        ZStack {
+            ForEach(0..<5, id: \.self) { i in
+                let isAdded = i % 2 == 1, isShown = isAdded ? isDoubled : isHere
+                Color(red: 0.08, green: 0.09, blue: 0.15)
+                    .overlay { if let picture { Image(decorative: picture, scale: 1).resizable().interpolation(.high).scaledToFill().offset(x: CGFloat(2 - i) * slot * 0.1) } }
+                    .frame(width: slot * 0.92, height: height).clipShape(RoundedRectangle(cornerRadius: slot * 0.1))
+                    .overlay(RoundedRectangle(cornerRadius: slot * 0.1).strokeBorder(Color.white.opacity(isAdded ? 1 : 0.25), lineWidth: isAdded ? 3 : 1))
+                    .overlay(alignment: .top) {
+                        if isAdded {
+                            Image(systemName: "plus").font(.system(size: slot * 0.11, weight: .heavy)).foregroundStyle(.black)
+                                .frame(width: slot * 0.23, height: slot * 0.23).background(Color.white, in: Circle()).offset(y: -slot * 0.115)
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+                    .scaleEffect(isShown ? 1 : 0.6).offset(x: CGFloat(i - 2) * slot, y: isShown || reduceMotion ? 0 : isAdded ? 60 : 24).opacity(isShown ? 1 : 0)
+                    .animation(NewsMove.spring(isShown ? Double(i / 2) * 0.1 : 0, reduced: reduceMotion), value: isShown)
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+private enum NewsMove {
+    static func spring(_ delay: Double = 0, reduced: Bool) -> Animation { reduced ? .easeOut(duration: 0.2) : .spring(response: 0.6, dampingFraction: 0.78).delay(delay) }
+}
+
+/// A DualSense whose left stick is pushed to the right.
+private struct NewsPad: View {
+    let isPushed: Bool
+    let width: CGFloat
+
+    var body: some View {
+        let k = width / ControllerGeometry.canvas.width, stick = ControllerGeometry.dualSense.leftStick, r = 58 * k
+        ControllerArt(model: .dualSense, light: ArtRGB(r: 0.35, g: 0.55, b: 1))
+            .frame(width: width, height: width * ControllerGeometry.canvas.height / ControllerGeometry.canvas.width)
+            .overlay(alignment: .topLeading) {
+                ZStack {
+                    Circle().strokeBorder(Color.white, lineWidth: max(2, 5 * k)).frame(width: r * 2.7, height: r * 2.7).opacity(isPushed ? 0.9 : 0.35)
+                    Circle().fill(Color.white).frame(width: r * 1.35, height: r * 1.35).shadow(color: .black.opacity(0.5), radius: 5, y: 2).offset(x: isPushed ? r * 0.75 : 0)
+                }
+                .position(x: stick.x * k, y: stick.y * k)
+            }
+    }
+}
+
+/// From the stick to the screen, before and now, slowed down about 17 times: 95 ms in all, 20 of them saved at the start.
+private struct NewsLag: View {
+    let isPushed: Bool
+    let width: CGFloat
+    static let late = 0.34, trip = 1.6
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 14) {
+            lane("Avant", late: Self.late, Color.white.opacity(0.75))
+            lane("Maintenant", late: 0, Color(red: 0.43, green: 0.86, blue: 0.49))
+            HStack(spacing: 5) {
+                Image(systemName: "tortoise.fill")
+                Text("Au ralenti")
+            }
+            .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.65)).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, -4)
+        }
+        .frame(width: width)
     }
 
-    private func motion(_ delay: Double) -> Animation { reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.6, dampingFraction: 0.78).delay(delay) }
+    private func lane(_ name: LocalizedStringKey, late: Double, _ color: Color) -> some View {
+        HStack(spacing: 12) {
+            Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize().frame(width: 86, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.18)).frame(height: 5)
+                    Capsule().fill(color).frame(width: isPushed ? geo.size.width : 5, height: 5).opacity(isPushed ? 1 : 0)
+                    Circle().fill(color).frame(width: 17, height: 17).offset(x: isPushed ? geo.size.width - 17 : 0)
+                }
+                .frame(maxHeight: .infinity)
+                .animation(isPushed && !reduceMotion ? .linear(duration: Self.trip).delay(late) : .easeOut(duration: 0.2), value: isPushed)
+            }
+            Image(systemName: "display").font(.system(size: 19, weight: .medium)).foregroundStyle(isPushed ? color : .white.opacity(0.35))
+                .scaleEffect(isPushed ? 1.15 : 1)
+                .animation(isPushed && !reduceMotion ? .spring(response: 0.3, dampingFraction: 0.5).delay(late + Self.trip) : .easeOut(duration: 0.2), value: isPushed)
+        }
+        .frame(height: 24)
+    }
+}
+
+private struct NewsBackdrop: View {
+    let picture: CGImage?
+    let size: CGSize
+    var body: some View {
+        if let picture {
+            Image(decorative: picture, scale: 1).resizable().scaledToFill().frame(width: size.width + 40, height: size.height).clipped()
+                .blur(radius: 30).brightness(0.04).overlay(Color.black.opacity(0.42)).offset(x: 20)
+        }
+    }
+}
+
+/// The three novelties at once, each one in its tile.
+struct NewsBetter: View {
+    let soft: CGImage?, sharp: CGImage?
+    let isCurrent: Bool
+    let size: CGSize
+    @State private var step = 0
+    @StateObject private var game = NewsPairPlayer()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let gap: CGFloat = 4, left = size.width * 0.54, right = size.width - left - gap + 40, half = (size.height - gap) / 2
+        let line: CGFloat = [1.05, 0.5, 0.2, 0.72, 0.45][step]
+        HStack(spacing: gap) {
+            NewsBeforeAfter(soft: soft, sharp: sharp, player: game.player, line: line, area: CGSize(width: left, height: size.height))
+                .animation(reduceMotion ? .easeOut(duration: 0.2) : .easeInOut(duration: 1.3), value: step)
+                .overlay(alignment: .bottomLeading) { NewsLabel(text: "Plus de détails", symbol: "sparkles").padding(16) }
+                .modifier(arrival(0))
+            VStack(spacing: gap) {
+                tile(CGSize(width: right, height: half), "30 → 60 FPS", "square.stack.3d.down.right.fill") {
+                    VStack(spacing: half * 0.09) {
+                        NewsRate(isDoubled: step > 1, height: half * 0.24)
+                        NewsStrip(picture: sharp, isHere: step > 0, isDoubled: step > 1, slot: (right - 40) * 0.178)
+                    }
+                    .padding(.bottom, 34)
+                }
+                .modifier(arrival(1))
+                tile(CGSize(width: right, height: half), "Moins de latence", "gamecontroller.fill") {
+                    VStack(spacing: 8) {
+                        NewsPad(isPushed: step > 2, width: half * 0.6)
+                        NewsLag(isPushed: step > 2, width: (right - 40) * 0.88)
+                    }
+                    .padding(.bottom, 40)
+                }
+                .modifier(arrival(2))
+            }
+        }
+        .offset(x: 20).frame(width: size.width, height: size.height)
+        .animation(NewsMove.spring(reduced: reduceMotion), value: step)
+        .onChange(of: isCurrent) { game.play($0) }.onAppear { game.play(isCurrent) }
+        .modifier(Steps(isPlaying: isCurrent, seconds: [0.4, 1.8, 1.8, 2.2], step: $step))
+    }
+
+    private func tile<C: View>(_ area: CGSize, _ name: LocalizedStringKey, _ symbol: String, @ViewBuilder _ content: () -> C) -> some View {
+        ZStack {
+            NewsBackdrop(picture: sharp, size: CGSize(width: area.width, height: area.height)).frame(width: area.width, height: area.height)
+            content().padding(.trailing, 40) // past the edge of the window
+        }
+        .frame(width: area.width, height: area.height).clipped()
+        .overlay(alignment: .bottomLeading) { NewsLabel(text: name, symbol: symbol).padding(16) }
+    }
+
+    private struct Arrival: ViewModifier {
+        let isHere: Bool, delay: Double, reduced: Bool
+        func body(content: Content) -> some View {
+            content.clipShape(RoundedRectangle(cornerRadius: isHere ? 0 : 14)).scaleEffect(isHere ? 1 : 0.9)
+                .animation(NewsMove.spring(delay, reduced: reduced), value: isHere)
+        }
+    }
+    private func arrival(_ i: Int) -> Arrival { Arrival(isHere: step > 0, delay: Double(i) * 0.09, reduced: reduceMotion) }
 }

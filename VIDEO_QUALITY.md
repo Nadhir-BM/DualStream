@@ -35,6 +35,7 @@ packets → FEC → Annex-B → VTDecompressionSession (hardware, NV12 8 or 10 b
                     Catmull-Rom chroma at the true sample position, anti-ringing
                  2. dsDering (option): 5×5 bilateral limited to flat areas / edge borders
                  3. dsTemporal (option): blend with the previous frame + neighbourhood clamp
+                 3a. dsEdges: staircase of the edges smoothed along them (section 11)
                  3b. dsDetail (option): stronger textures and relief, before the enlargement
                  4. FSR 1 EASU + RCAS with FSR_RCAS_DENOISE, or MetalFX spatial
                     target = chosen output resolution (up to 2× the window), stream × FSR factor
@@ -146,9 +147,9 @@ In real presentation, GPU times are inflated by low GPU clocks (DVFS) at light l
   | Profile | GPU passes | Enlargement | Filters | Sharpness | Auto bitrate |
   |---|---|---|---|---|---|
   | Performance | 2 | bicubic in the display pass | none | 30 % | normal; auto output one step below the recommendation |
-  | Balanced | 4 | FSR 1 | details 30 % | 30 % | normal |
-  | High quality | 4 | FSR 1 | details 50 % | 50 % | normal |
-  | Maximum quality | 4 | Apple AI (MetalFX during frame generation) | details 20 %; artifacts low with MetalFX | 20 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
+  | Balanced | 5 | FSR 1 | details 30 % | 30 % | normal |
+  | High quality | 5 | FSR 1 | details 50 % | 50 % | normal |
+  | Maximum quality | 5 | Apple AI (MetalFX during frame generation) | details 20 %; artifacts low with MetalFX | 20 % | 26 Mbps Wi-Fi / 40 Mbps Ethernet (PS5) |
 
   MetalFX spatial and denoise remain manual choices: the measurements below show no fidelity gain for them.
 - **Fused passes**:
@@ -255,3 +256,143 @@ Ten scenes of a real GTA VI clip, MacBook Air M3. "Detail": fineness compared wi
 - **Motion Flow**: where several motions meet, their versions are mixed according to how well the two frames agree. Fewer jagged seams (SSIM 0.908 → 0.913), but a slightly softer picture (detail 88 → 81 %). The minimap can still appear twice, more faintly. The Apple engine remains clearly better (29.96 against 27.95 dB).
 - **Tried and rejected**: mixing Apple and Motion Flow frames, freezing still areas, detecting the interface over several frames. No gain.
 - **Not tested**: real PS5/PS4 session, 120 Hz screen, chips other than the M3.
+
+## 11. Edges (30 December 2026)
+
+- **`dsEdges`**: each slanted edge is averaged along its length, never across it, before the enlargement. This is not sharpening. Corners, letters, foliage and straight lines are left alone. Active with FSR 1 and MetalFX; Apple's AI already smooths edges.
+- **Measured** (three GTA VI scenes, MetalFX, 2560×1440): staircase −27 to −31 %, crispness across −5 %, +0.7 ms of GPU per frame on an M3 (4.8 → 5.5 ms, median at 60 frames/s).
+- **Not tested**: a real PS5/PS4 session.
+
+## 12. Less work for the GPU (30 December 2026)
+
+On a MacBook Air M3, 1080p 30 → 60 frames/s with the Apple engine, MetalFX at 2560×1440. No setting or filter removed.
+
+| Step (GPU time) | Before | After |
+|---|---|---|
+| Top and bottom bands of Apple's frames (two per frame) | 3.04 ms | 1.12 ms |
+| Scene change detection | 0.78 ms | 0.38 ms |
+| Conversion and artifact filter, game frame | 1.17 ms | 0.86 ms |
+| Conversion, added frame | 0.53 ms | 0.31 ms |
+| **Total for two displayed pictures** | **12.3 ms** | **9.5 ms (−23 %)** |
+
+- **Bands**: only the 20 and 32 lines used are computed, instead of 256 (`neededLines`).
+- **Scene change**: the brightness comes straight from the decoded frame, with no colour conversion. 59 identical answers out of 59.
+- **Conversion**: colours are read once per block of 16×16 pixels. The filter stops where it would have changed nothing.
+- **GPU power** at the pace of the game, without the Mac's idle power: about 1.1 → 0.86 W (medians of seven and eight measurements).
+- **Picture**: conversion within 2/1023. Final picture: PSNR of 59 to 62 dB against the former one, at most 0.4 % of the pixels change by more than one level out of 255.
+- **Not tested**: a real PS5/PS4 session, how long before the Mac gets hot.
+
+## 13. DualStream super resolution and smoothness (30 December 2026)
+
+- **Network** (`SuperResolutionNetwork`, 2,632 weights): reads the brightness and computes what to add to a plain enlargement, at twice the size. It runs on the GPU, added frames included, with no added delay. The Edges and Details passes (70 % of the setting) come first; it replaces MetalFX. Artifact reduction and denoise are ignored with it.
+- **Fidelity**: seven GTA VI pictures not used for training, simulated 480×270 stream as soft as the real one, enlarged ×2 (trial network, 170 s of training, without Edges or Details): bicubic 32.2 dB, current MetalFX setting 32.8 dB, network 34.4 dB. The shipped network, trained longer, gains 0.06 dB more in training. On a synthetic drawing: 32.1 dB against 30.2 (MetalFX) and 29.5 (FSR 1).
+- **Cost (M3, 1080p to 1440p)**: 3.2 ms per picture against 4.2. GPU power: 1.18 W against 1.31 W, less than the spread of the measurements: no more heat, no less either.
+- **Added frames**: 98 % of the real ones' detail after the network; their crispness is raised by 15 % to come close to 100 %.
+- **Smoothness** (30 FPS game doubled, real display, 16 s): when the window takes one more refresh, the buffer follows at once. Pictures thrown away: 17 to 34 before, 0 to 3 after (even arrival). "Internet" arrival: 1 (single run, large spread between runs).
+- **Start**: a model slightly slow during the first second no longer removes the added frames; on the very first launch the pause lasts 1 s instead of 5.
+- **Ruled out**: larger networks (no clear gain for 2 to 25 times the cost).
+- **Not done**: HDR, Intel Macs. Profiles unchanged: the network is picked by hand.
+
+### First real session (31 December 2026, GTA VI, PS5 over the internet, MacBook Air M3 charging)
+
+| | MetalFX (version 1.0.9) | DualStream network |
+|---|---|---|
+| Length, average bitrate | 6 min 34, 16.5 Mbps | 14 min 27, 9.5 Mbps |
+| Latency, average / p95 | 110 / 146 ms | 95 / 136 ms |
+| Pictures thrown away per second, when not lightened | 1.8 | 1.3 |
+| First heat alert | 3 min 11 | 3 min 52 |
+| Time with a lightened picture | 27 % | 42 % |
+
+Different scenes (almost half the bitrate with the network): neither latency nor smoothness proves a gain. **Heat is not solved**: an alert every 2 to 4 minutes, which turns off the upscaling and the added frames.
+
+With a nearly empty battery (7 %), even plugged in, macOS slows the GPU down (12 ms per picture instead of 3 to 4, network and MetalFX alike). An automatic resolution lowered in that case now lasts for the current stream only.
+
+### Heat: the effects go one by one (31 December 2026)
+
+Power of the whole Mac, GTA VI clip 1080p 30 FPS to 1440p in full screen, MacBook Air M3 (two 11 s measurements; without added frames: four, one outlier at 10.0 W left out):
+
+| Effects | Whole Mac |
+|---|---|
+| None | 6.0 and 6.1 W |
+| DualStream network, no added frames | 7.3 to 7.7 W |
+| MetalFX, no added frames | 7.1 W |
+| Added frames, no upscaling | 9.0 W (added frames were paused in the other one, 8.3 W) |
+| Everything (DualStream network and added frames) | 11.4 and 11.5 W |
+
+- The added frames make up about three quarters of the cost of the effects. At the first alert they go alone: the upscaling stays.
+- Still hot 4 minutes later, or a higher heat level: the other effects go too (`HeatStep`).
+- They come back the other way, one step at a time, after at least one cool minute.
+- **To check**: a long real session. Nothing proves yet that the first step is enough to cool the Mac down.
+
+### Thrown-away pictures and a crash (31 December 2026)
+
+Every real session threw 1 to 2 pictures away per second. Counters written at the end of each session ("Images jetées : …") say why: 471 of 486 in a 704 s session were two pictures due at the same refresh. The display itself was on time (15 late wakes, 5 ms at worst).
+
+Cause: when the connection slips, every picture comes 20 to 80 ms later than before, and the buffer followed by 1 ms per picture only. One picture in two was lost meanwhile.
+
+- After two late groups in a row, `FramePacer` now raises its delay at once by what is missing, and holds it for 5 s. As the smoothed clock follows the slip, the delay gives the same amount back.
+- The first version did not give it back. In a real session (237 s, `test-fluide`) it threw away 0.5 picture per second, but latency averaged 124.5 ms, against 100 to 111 before: the slip was counted twice.
+- "Very stable" pacing: the delay may reach 150 ms instead of 120.
+
+| Arrival times recorded in a real session (109 s), replayed | Before | After |
+|---|---|---|
+| Pictures thrown away | 156 | 26 |
+| Refreshes with a repeated picture | 201 | 71 |
+| Average latency (simulated) | 106.5 ms | 102.3 ms |
+
+These are simulated figures, from one recording (four harder variants of it agree: less latency than before, about a third of the losses): **a long real session with the final version is still to be measured.** A short one (89 s, `test-fluide2`): 0.5 picture thrown away per second, 33 ms in the buffer instead of 49, 116 ms in all with a slower reception (20 ms instead of 13).
+
+The thread that draws also asks for real-time scheduling, as audio threads do. The sessions do not show that it was needed.
+
+Crash fixed: when a stream closed while the GPU was finishing its last picture, the CoreVideo texture cache could go before its textures (`GPUHold` now keeps it). Seen once, in `testResetWhileDrawing`.
+
+### Less work for the same picture (31 December 2026)
+
+The whole picture chain read again, on a MacBook Air M3 with the GTA VI clip, 1080p at 30 FPS. No setting removed, no quality given up on purpose.
+
+| Time per picture | Before | After |
+|---|---|---|
+| Motion Flow (30 → 60) | 9.56 ms | 6.35 ms (−34%) |
+| Motion Flow (×4) | 12.6 ms | 9.35 ms (−26%) |
+| Motion Predict | 8.4 ms | 5.1 ms (−38%) |
+| Apple engine, generation delay | 14.6 to 15.0 ms | 14.3 ms |
+| DualStream network | 2.17 ms | 2.08 ms (−4%) |
+
+MetalFX and FSR 1 are unchanged: nothing to remove without touching the picture.
+
+**Picture**: 15 modes out of 15 match the old code bit for bit (every upscaler, Motion Flow, Motion Predict). Apple engine: 77.2 dB, 1 level out of 255 apart at most, on 0.13% of the values.
+
+**Whole Mac**, full screen, Apple engine 30 → 60 and DualStream network (5 runs before, 4 after, leaving out those where other programs were loading the Mac):
+
+| | Before | After |
+|---|---|---|
+| Processor used by DualStream | 34.8% of a core | 27.3% (−22%) |
+| Whole Mac | 10.8 W (10.6 to 11.2) | 10.6 W (10.4 to 10.8) |
+| Buffer | 76 to 101 ms | 77 to 102 ms |
+
+**Still picture** (pause, menu, fixed screen): the new code no longer makes pictures between two equal ones, nor processes the same picture again. Whole Mac: 10.9 W before (a second run gave 11.5 W while other programs were busy), 5.0 to 5.2 W after; processor 34%, then 8.5%. Measured with one picture repeated exactly: in a real stream, a pause whose background still moves does not get this gain.
+
+- **Runs with Motion Flow**: 10.0 and 12.3 W before, 9.3 and 10.0 W after. **Motion Predict**: 7.4 W before, 6.8 W after (one run each).
+- **Apple engine**: its added pictures cost about 4 W for the whole Mac, about 2.6 W of it for Apple's own model, which DualStream cannot make lighter. While the picture moves, **the gain on heat is therefore small with this engine**.
+- **Receiving**: the network loop no longer wakes 500 times a second when nothing is pending. A packet still wakes it at once.
+- **Windows**: the home page waves run at 20 pictures per second and stop while another app is in front (6.5% of a core, then about 0). Three blurs over the game are now plain dark fills. The statistics curve is redrawn 30 times a second instead of 60.
+
+**First real session** (GTA VI, PS5 over the internet, 417 s, `test-optimise`), against a morning session with the same settings (704 s):
+
+| | 09:32, before | 14:06, after |
+|---|---|---|
+| Heat alert | at 10 min 41 | none in 6 min 57 |
+| Pictures thrown away per second | 0.69 | 0.42 |
+| Average latency / p95 | 100 / 122 ms | 105 / 131 ms |
+| Average latency without receiving | 94 ms | 96 ms |
+| Average bitrate received | 7.5 Mbps | 10.7 Mbps |
+
+Fewer pictures thrown away comes at least partly from the buffer fixed just before (0.53 per second with `test-fluide2`, over 89 s). For heat, **nothing is proven**: the session was too short, on a Mac just out of sleep and on battery. Two morning sessions of 6 to 7 min, with MetalFX, had no alert either. **To do again**: 15 to 20 min.
+
+**Heat test** (GTA VI clip decoded live, 10.8 Mbps, full screen, Apple engine and DualStream network, `HeatStep` rule on, Mac on battery): 17 min 26 without any alert, stopped by hand. Whole Mac steady at 12.7 W, screen included. 9 pictures thrown away in the first 16 minutes, then one hiccup of unknown cause (62 in 20 s).
+
+**Charging the battery is the most likely cause of the alerts.** Every session of 31 December with an alert was played plugged in, with the battery charging (from 2% at night, 50 to 84% in the morning). On battery, none: four morning sessions with the old code (18 min in all, between 9:02 and 9:26), the one at 14:06, and this test. So the absence of an alert does not prove the effect of the new code. This is a correlation: **the same test while charging is still to be done.**
+
+**Advice added** (`adviseUnplugging`): Mac hot, battery charging and at 40% or more, DualStream suggests unplugging, once per game, without touching the picture. Below 40%, nothing: unplugged, about 50 minutes at most would be left before 20%. Same explanation in the performance panel and in Settings › General.
+
+**Second real session** (14:48, 383 s, `test-conseil`, on battery): no alert, so no advice. Latency 119 / 153 ms (average / p95), 107 ms without receiving, against 96 ms at 14:06: the network was less steady (receiving p99 at 39 ms against 30) and the buffer went from 37 to 47 ms. 0.55 picture thrown away per second. The advice has still not been seen in a real session.

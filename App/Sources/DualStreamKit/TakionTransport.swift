@@ -320,7 +320,10 @@ public final class DSTakionTransport: @unchecked Sendable {
     // Hot-path callbacks
     public var onEvent: ((DSTakionEvent) -> Void)?
     public var onMediaUnit: ((DSTakionMediaUnit) -> Void)?
-    public var onPeriodicTick: (() -> Void)?
+    /// Called after every wake-up of the receive loop. Returns true when it has to be called again within 2 ms.
+    public var onPeriodicTick: (() -> Bool)?
+    /// Longest sleep of the receive loop when nothing is pending. A packet always wakes it at once.
+    private static let idleWaitMs: Int32 = 20
 
     public init(
         protocolVersion: UInt8,
@@ -974,11 +977,13 @@ public final class DSTakionTransport: @unchecked Sendable {
 
         // Reusable 2 KB stack-resident receive buffer: ZERO malloc/free per UDP packet
         var rxBuffer = [UInt8](repeating: 0, count: 2048)
+        var isPending = true
 
         while true {
             if stateLock.withLock({ isStopping }) { break }
 
-            let ready = waitReadable(timeoutMs: 2)
+            // Between two frames there is nothing to check: waking up 500 times a second kept a core from resting.
+            let ready = waitReadable(timeoutMs: isPending ? 2 : Self.idleWaitMs)
             if ready < 0 {
                 if !stateLock.withLock({ isStopping }) {
                     lastDisconnectReason = DSL("le socket réseau du flux a été fermé par macOS")
@@ -1015,7 +1020,7 @@ public final class DSTakionTransport: @unchecked Sendable {
             }
 
             retransmitPendingControlPacketsIfNeeded()
-            onPeriodicTick?()
+            isPending = onPeriodicTick?() ?? false
         }
 
         onEvent?(.disconnected)

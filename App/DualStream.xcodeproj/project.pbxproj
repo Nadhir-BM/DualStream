@@ -51,6 +51,8 @@
 		1B65767E1D620EDCE2E928DA /* StreamStageView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */; };
 		D5C0DE000000000000000F11 /* PerformanceOverlay.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000F10 /* PerformanceOverlay.swift */; };
 		D5C0DE000000000000000F21 /* NeuralUpscaler.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000F20 /* NeuralUpscaler.swift */; };
+		D5C0DE000000000000000F2D /* SuperResolutionWeights.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000F2C /* SuperResolutionWeights.swift */; };
+		D5C0DE000000000000000F2B /* SuperResolution.swift in DualStream */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000F2A /* SuperResolution.swift */; };
 		60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in DualStream */ = {isa = PBXBuildFile; fileRef = 1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */; };
 		1E58868705708F8E8AF8F42E /* DualStreamCrypto.c in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */; };
 		2860E38D057A81D1B6FA5491 /* ConsoleDiscoveryAndPairing.swift in DualStreamKit */ = {isa = PBXBuildFile; fileRef = 49C964D1DF3EDFDE4234184F /* ConsoleDiscoveryAndPairing.swift */; };
@@ -131,11 +133,11 @@
 		D5C0DE000000000000000935 /* News-replay.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000934 /* News-replay.jpg */; };
 		D5C0DE000000000000000939 /* News-walk.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000938 /* News-walk.jpg */; };
 		D5C0DE000000000000000941 /* News-car.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000940 /* News-car.jpg */; };
-		A58512FFC199E17F113209EB /* News-sharp.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 04BF84F6346B05E8A4455528 /* News-sharp.jpg */; };
-		0309538EFA4FCCA25654F027 /* News-soft.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 844B3F5FDF06E0B063FD2042 /* News-soft.jpg */; };
+		A58512FFC199E17F113209EB /* News-pair-sharp.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 04BF84F6346B05E8A4455528 /* News-pair-sharp.jpg */; };
+		0309538EFA4FCCA25654F027 /* News-pair-soft.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 844B3F5FDF06E0B063FD2042 /* News-pair-soft.jpg */; };
 		D5C0DE000000000000000943 /* News-road.jpg in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000942 /* News-road.jpg */; };
-		D5C0DE000000000000000951 /* News-photo.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000950 /* News-photo.mp4 */; };
 		D5C0DE000000000000000953 /* News-walk.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000952 /* News-walk.mp4 */; };
+		D5C0DE000000000000000957 /* News-pair.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000956 /* News-pair.mp4 */; };
 		D5C0DE000000000000000955 /* News-drive.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = D5C0DE000000000000000954 /* News-drive.mp4 */; };
 /* End PBXBuildFile section */
 
@@ -229,6 +231,8 @@
 		3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StreamStageView.swift"; path = "App/Views/StreamStageView.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000F10 /* PerformanceOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PerformanceOverlay.swift"; path = "App/Views/PerformanceOverlay.swift"; sourceTree = "<group>"; };
 		D5C0DE000000000000000F20 /* NeuralUpscaler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NeuralUpscaler.swift"; path = "App/Media/NeuralUpscaler.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000F2C /* SuperResolutionWeights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SuperResolutionWeights.swift"; path = "App/Media/SuperResolutionWeights.swift"; sourceTree = "<group>"; };
+		D5C0DE000000000000000F2A /* SuperResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SuperResolution.swift"; path = "App/Media/SuperResolution.swift"; sourceTree = "<group>"; };
 		1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "StudioWorkspaceView.swift"; path = "App/Views/StudioWorkspaceView.swift"; sourceTree = "<group>"; };
 		70E526DA11EDB0AC1365B370 /* DualStreamCrypto.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = "DualStreamCrypto.c"; path = "Sources/DualStreamCrypto/DualStreamCrypto.c"; sourceTree = "<group>"; };
 		F3C1D64703D38115C6D8B57D /* DualStreamCrypto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "DualStreamCrypto.h"; path = "Sources/DualStreamCrypto/include/DualStreamCrypto.h"; sourceTree = "<group>"; };
@@ -299,11 +303,11 @@
 		D5C0DE000000000000000934 /* News-replay.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-replay.jpg"; path = "App/Resources/News-replay.jpg"; sourceTree = "<group>"; };
 		D5C0DE000000000000000938 /* News-walk.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-walk.jpg"; path = "App/Resources/News-walk.jpg"; sourceTree = "<group>"; };
 		D5C0DE000000000000000940 /* News-car.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-car.jpg"; path = "App/Resources/News-car.jpg"; sourceTree = "<group>"; };
-		04BF84F6346B05E8A4455528 /* News-sharp.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-sharp.jpg"; path = "App/Resources/News-sharp.jpg"; sourceTree = "<group>"; };
-		844B3F5FDF06E0B063FD2042 /* News-soft.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-soft.jpg"; path = "App/Resources/News-soft.jpg"; sourceTree = "<group>"; };
+		04BF84F6346B05E8A4455528 /* News-pair-sharp.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-pair-sharp.jpg"; path = "App/Resources/News-pair-sharp.jpg"; sourceTree = "<group>"; };
+		844B3F5FDF06E0B063FD2042 /* News-pair-soft.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-pair-soft.jpg"; path = "App/Resources/News-pair-soft.jpg"; sourceTree = "<group>"; };
 		D5C0DE000000000000000942 /* News-road.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "News-road.jpg"; path = "App/Resources/News-road.jpg"; sourceTree = "<group>"; };
-		D5C0DE000000000000000950 /* News-photo.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-photo.mp4"; path = "App/Resources/News-photo.mp4"; sourceTree = "<group>"; };
 		D5C0DE000000000000000952 /* News-walk.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-walk.mp4"; path = "App/Resources/News-walk.mp4"; sourceTree = "<group>"; };
+		D5C0DE000000000000000956 /* News-pair.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-pair.mp4"; path = "App/Resources/News-pair.mp4"; sourceTree = "<group>"; };
 		D5C0DE000000000000000954 /* News-drive.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "News-drive.mp4"; path = "App/Resources/News-drive.mp4"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -413,17 +417,19 @@
 				3D1F416E0B518D4AF083FE53 /* StreamStageView.swift */,
 				D5C0DE000000000000000F10 /* PerformanceOverlay.swift */,
 				D5C0DE000000000000000F20 /* NeuralUpscaler.swift */,
+				D5C0DE000000000000000F2C /* SuperResolutionWeights.swift */,
+				D5C0DE000000000000000F2A /* SuperResolution.swift */,
 				1EB4CB59770A9058A5E0C72D /* StudioWorkspaceView.swift */,
 				AF7463A94F0C1411B2A00070 /* AppIcon.icns */,
 				A1B2C3D4E5F60718293A4B04 /* Localizable.strings */,
 				18C3233B52FAE149CA1B7828 /* AppIcon-Violet.png */,
 				D5C0DE000000000000000954 /* News-drive.mp4 */,
 				D5C0DE000000000000000952 /* News-walk.mp4 */,
-				D5C0DE000000000000000950 /* News-photo.mp4 */,
+				D5C0DE000000000000000956 /* News-pair.mp4 */,
 				D5C0DE000000000000000942 /* News-road.jpg */,
 				D5C0DE000000000000000940 /* News-car.jpg */,
-				04BF84F6346B05E8A4455528 /* News-sharp.jpg */,
-				844B3F5FDF06E0B063FD2042 /* News-soft.jpg */,
+				04BF84F6346B05E8A4455528 /* News-pair-sharp.jpg */,
+				844B3F5FDF06E0B063FD2042 /* News-pair-soft.jpg */,
 				D5C0DE000000000000000938 /* News-walk.jpg */,
 				D5C0DE000000000000000934 /* News-replay.jpg */,
 				D5C0DE000000000000000932 /* News-video.jpg */,
@@ -578,11 +584,11 @@
 				7DC872504CB6A8BBB2659CCC /* AppIcon-Violet.png in Resources */,
 				D5C0DE000000000000000955 /* News-drive.mp4 in Resources */,
 				D5C0DE000000000000000953 /* News-walk.mp4 in Resources */,
-				D5C0DE000000000000000951 /* News-photo.mp4 in Resources */,
+				D5C0DE000000000000000957 /* News-pair.mp4 in Resources */,
 				D5C0DE000000000000000943 /* News-road.jpg in Resources */,
 				D5C0DE000000000000000941 /* News-car.jpg in Resources */,
-				A58512FFC199E17F113209EB /* News-sharp.jpg in Resources */,
-				0309538EFA4FCCA25654F027 /* News-soft.jpg in Resources */,
+				A58512FFC199E17F113209EB /* News-pair-sharp.jpg in Resources */,
+				0309538EFA4FCCA25654F027 /* News-pair-soft.jpg in Resources */,
 				D5C0DE000000000000000939 /* News-walk.jpg in Resources */,
 				D5C0DE000000000000000935 /* News-replay.jpg in Resources */,
 				D5C0DE000000000000000933 /* News-video.jpg in Resources */,
@@ -719,6 +725,8 @@
 				1B65767E1D620EDCE2E928DA /* StreamStageView.swift in Sources */,
 				D5C0DE000000000000000F11 /* PerformanceOverlay.swift in Sources */,
 				D5C0DE000000000000000F21 /* NeuralUpscaler.swift in Sources */,
+				D5C0DE000000000000000F2D /* SuperResolutionWeights.swift in Sources */,
+				D5C0DE000000000000000F2B /* SuperResolution.swift in Sources */,
 				60454FB487EFDA22EA5AEB24 /* StudioWorkspaceView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

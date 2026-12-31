@@ -8,12 +8,13 @@ extension AppState {
     /// Picture settings really applied: the user's own, lightened on a nearly empty battery, on a hot Mac and in the
     /// mini window, where nobody could see the difference.
     func appliedEnhancement(_ prefs: SettingsStore.StoredPreferences) -> FrameEnhancementSettings {
-        isSavingBattery || isCooling || isMiniWindow ? prefs.frameEnhancement.lightened : prefs.frameEnhancement
+        isSavingBattery || isMiniWindow ? prefs.frameEnhancement.lightened : prefs.frameEnhancement.cooled(heatStep)
     }
 
     /// Why no frame is generated although the setting asks for it (nil: nothing prevents it).
     var generationStop: String? {
         if isSavingBattery { return L("Génération d'images coupée : il reste %ld %% de batterie ou moins. Branchez le Mac pour la retrouver.", PowerStatus.lowCharge) }
+        if isCooling, batteryMonitor.status.shouldUnplugWhenHot { return L("Génération d'images coupée : le Mac est trop chaud, et la recharge le fait chauffer aussi. Débranchez-le si vous pouvez.") }
         if isCooling { return L("Génération d'images coupée : le Mac est trop chaud. Elle reviendra quand il aura refroidi.") }
         if isMiniWindow { return L("Pas de génération d'images dans la mini-fenêtre.") }
         if presenterDiagnostics.generationPaused { return L("Génération d'images en pause : le Mac n'arrive pas à suivre. DualStream réessaiera dans un instant.") }
@@ -39,15 +40,42 @@ extension AppState {
 extension AppState {
     /// Called when the Mac gets hot, has cooled down, or when the setting changes. The user's settings are never written.
     func updateCooling(_ prefs: SettingsStore.StoredPreferences) {
-        let cools = prefs.heatSaver && heatMonitor.guardian.isCooling
-        guard cools != isCooling else { return }
-        isCooling = cools
+        let step = prefs.heatSaver ? heatMonitor.guardian.step : .none
+        guard step != heatStep else { return }
+        let before = prefs.frameEnhancement.cooled(heatStep), after = prefs.frameEnhancement.cooled(step)
+        heatStep = step
         applyPicture(prefs)
-        telemetryLogger.info(cools ? "Mac chaud : image allégée" : "Mac refroidi : image normale", subsystem: "Video")
+        telemetryLogger.info(["Mac refroidi : image normale", "Mac chaud : images ajoutées coupées", "Mac chaud : image allégée"][step.rawValue], subsystem: "Video")
         // Nothing changes on screen when the effects are off, or already off for the battery.
-        guard isStreaming, usesEnhancedPresentation, !isSavingBattery, !isMiniWindow, prefs.frameEnhancement != prefs.frameEnhancement.lightened else { return }
-        showStreamNotice(cools ? L("Le Mac chauffe : image allégée") : L("Retour à l'image normale"),
-                         systemImage: cools ? "thermometer.medium" : "sparkles", seconds: 3)
+        guard isStreaming, usesEnhancedPresentation, !isSavingBattery, !isMiniWindow, before != after else { return }
+        let text: String
+        switch step {
+        case .none: text = L("Retour à l'image normale")
+        case .noAddedFrames: text = L("Le Mac chauffe : images ajoutées coupées")
+        case .plainPicture: text = L("Le Mac chauffe : image allégée")
+        }
+        showStreamNotice(text, systemImage: step == .none ? "sparkles" : "thermometer.medium", seconds: Self.heatNoticeSeconds)
+    }
+
+    static let heatNoticeSeconds = 3.0
+
+    private var shouldUnplugNow: Bool {
+        isStreaming && !isMiniWindow && heatMonitor.guardian.isCooling && batteryMonitor.status.shouldUnplugWhenHot
+    }
+
+    /// The Mac is hot while its battery charges: unplugging it cools it down and costs nothing to the picture.
+    /// Said once per game, even when the effects stay on a hot Mac. `delay`: after another notice.
+    func adviseUnplugging(after delay: Double) {
+        guard !unplugAdviceGiven, shouldUnplugNow else { return }
+        unplugAdviceGiven = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self else { return }
+            // Unplugged meanwhile, or another game: it may be said again later.
+            guard self.shouldUnplugNow else { self.unplugAdviceGiven = false; return }
+            self.telemetryLogger.info("Mac chaud pendant la recharge : conseil de le débrancher", subsystem: "Video")
+            self.showStreamNotice(L("La recharge fait chauffer le Mac : débranchez-le si vous pouvez"), systemImage: "powerplug.fill", seconds: 6)
+        }
     }
 }
 

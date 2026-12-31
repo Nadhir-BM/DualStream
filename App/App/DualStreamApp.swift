@@ -187,7 +187,7 @@ struct DualStreamApp: App {
                 }
             }
             CommandMenu("Streaming") {
-                Button(L("Rafraîchir l'image (Image clé IDR)")) {
+                Button(L("Demander une image complète à la console")) {
                     appState.requestIDRKeyframe()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
